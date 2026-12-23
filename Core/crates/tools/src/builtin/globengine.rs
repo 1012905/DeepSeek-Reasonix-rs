@@ -233,6 +233,33 @@ pub fn match_doublestar_checked(pattern: &str, name: &str) -> Result<bool, BadPa
     do_match(pattern, name, -1isize, -1isize, -1isize, -1isize, 0, 0)
 }
 
+/// Cursor state the backtracking matcher threads through one pattern walk.
+/// The two backtrack pairs are restart points, not positions reached: a
+/// literal mismatch consults them to decide whether the walk has another try.
+struct MatchState {
+    pat_idx: usize,
+    name_idx: usize,
+    /// `**/` restart: pattern index and the name index the star began at.
+    ds_pat_bt: isize,
+    ds_name_bt: isize,
+    /// `*` restart: pattern index just past the star, name index at its start.
+    star_pat_bt: isize,
+    star_name_bt: isize,
+    /// True while the cursor sits at a segment's first rune, which is what
+    /// distinguishes `**/` from a run of `*`.
+    start_of_segment: bool,
+}
+
+/// What one pattern token tells the match loop to do next.
+enum Step {
+    /// Token consumed: keep walking.
+    Advance,
+    /// Literal mismatch: fall through to the backtrack pairs.
+    Mismatch,
+    /// Terminal verdict for this walk.
+    Verdict(Result<bool, BadPattern>),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn do_match(
     pattern: &str,
@@ -244,225 +271,272 @@ fn do_match(
     pat_idx: usize,
     name_idx: usize,
 ) -> Result<bool, BadPattern> {
+    let mut st = MatchState {
+        pat_idx,
+        name_idx,
+        ds_pat_bt,
+        ds_name_bt,
+        star_pat_bt,
+        star_name_bt,
+        start_of_segment: true,
+    };
     let pat = pattern.as_bytes();
-    let nam = name.as_bytes();
-    let pat_len = pat.len();
-    let name_len = nam.len();
-    let mut ds_pat_bt = ds_pat_bt;
-    let mut ds_name_bt = ds_name_bt;
-    let mut star_pat_bt = star_pat_bt;
-    let mut star_name_bt = star_name_bt;
-    let mut pat_idx = pat_idx;
-    let mut name_idx = name_idx;
-    let mut start_of_segment = true;
-    'match_loop: while name_idx < name_len {
-        // Go's switch `break` exits the switch and falls into the backtrack
-        // section below, still inside the loop; the labeled block mirrors it.
-        'switch_blk: {
-            if pat_idx < pat_len {
-                match pat[pat_idx] {
-                    b'*' => {
-                        pat_idx += 1;
-                        if pat_idx < pat_len && pat[pat_idx] == b'*' {
-                            pat_idx += 1;
-                            if start_of_segment {
-                                if pat_idx >= pat_len {
-                                    return Ok(true);
-                                }
-                                let (pr, prl) =
-                                    decode_rune(&pattern[pat_idx..]).unwrap_or(('/', 1));
-                                if pr == '/' {
-                                    pat_idx += prl;
-                                    ds_pat_bt = pat_idx as isize;
-                                    ds_name_bt = name_idx as isize;
-                                    star_pat_bt = -1;
-                                    star_name_bt = -1;
-                                    continue 'match_loop;
-                                }
-                            }
-                        }
-                        start_of_segment = false;
-                        star_pat_bt = pat_idx as isize;
-                        star_name_bt = name_idx as isize;
-                        continue 'match_loop;
-                    }
-                    b'?' => {
-                        start_of_segment = false;
-                        let (nr, nrl) = decode_rune(&name[name_idx..]).unwrap_or(('\u{FFFD}', 1));
-                        if nr == '/' {
-                            break 'switch_blk;
-                        }
-                        pat_idx += 1;
-                        name_idx += nrl;
-                        continue 'match_loop;
-                    }
-                    b'[' => {
-                        start_of_segment = false;
-                        pat_idx += 1;
-                        if pat_idx >= pat_len {
-                            return Err(BadPattern);
-                        }
-                        let (nr, nrl) = decode_rune(&name[name_idx..]).unwrap_or(('\u{FFFD}', 1));
-                        let mut matched = false;
-                        let negate = pat[pat_idx] == b'!' || pat[pat_idx] == b'^';
-                        if negate {
-                            pat_idx += 1;
-                        }
-                        if pat_idx >= pat_len || pat[pat_idx] == b']' {
-                            return Err(BadPattern);
-                        }
-                        let mut last = '\u{10FFFF}';
-                        while pat_idx < pat_len && pat[pat_idx] != b']' {
-                            let (mut pr, mut prl) =
-                                decode_rune(&pattern[pat_idx..]).unwrap_or(('\u{FFFD}', 1));
-                            pat_idx += prl;
-                            if last < '\u{10FFFF}'
-                                && pr == '-'
-                                && pat_idx < pat_len
-                                && pat[pat_idx] != b']'
-                            {
-                                if pat[pat_idx] == b'\\' {
-                                    pat_idx += 1;
-                                }
-                                let (pr2, prl2) =
-                                    decode_rune(&pattern[pat_idx..]).unwrap_or(('\u{FFFD}', 1));
-                                pr = pr2;
-                                prl = prl2;
-                                pat_idx += prl;
-                                if last <= nr && nr <= pr {
-                                    matched = true;
-                                    break;
-                                }
-                                continue 'match_loop;
-                            }
-                            if pr == '\\' {
-                                let (pr2, prl2) =
-                                    decode_rune(&pattern[pat_idx..]).unwrap_or(('\u{FFFD}', 1));
-                                pr = pr2;
-                                prl = prl2;
-                                pat_idx += prl;
-                            }
-                            if pr == nr {
-                                matched = true;
-                                break;
-                            }
-                            last = pr;
-                        }
-                        if matched == negate {
-                            if pat_idx >= pat_len {
-                                return Err(BadPattern);
-                            }
-                            break 'switch_blk;
-                        }
-                        match index_unescaped_byte(&pattern[pat_idx..], b']', true) {
-                            Some(ci) => pat_idx += ci + 1,
-                            None => return Err(BadPattern),
-                        }
-                        name_idx += nrl;
-                        continue 'match_loop;
-                    }
-                    b'{' => {
-                        let before_idx = pat_idx;
-                        pat_idx += 1;
-                        let closing = index_matched_closing_alt(&pattern[pat_idx..], true)
-                            .ok_or(BadPattern)?
-                            + pat_idx;
-                        let mut alt_pat_idx = pat_idx;
-                        while let Some(cio) = index_next_alt(&pattern[alt_pat_idx..closing], true) {
-                            let comma = cio + alt_pat_idx;
-                            let rewritten = format!(
-                                "{}{}{}",
-                                &pattern[..before_idx],
-                                &pattern[alt_pat_idx..comma],
-                                &pattern[closing + 1..]
-                            );
-                            if do_match(
-                                &rewritten,
-                                name,
-                                ds_pat_bt,
-                                ds_name_bt,
-                                star_pat_bt,
-                                star_name_bt,
-                                before_idx,
-                                name_idx,
-                            )? {
-                                return Ok(true);
-                            }
-                            alt_pat_idx = comma + 1;
-                        }
-                        let rewritten = format!(
-                            "{}{}{}",
-                            &pattern[..before_idx],
-                            &pattern[alt_pat_idx..closing],
-                            &pattern[closing + 1..]
-                        );
-                        return do_match(
-                            &rewritten,
-                            name,
-                            ds_pat_bt,
-                            ds_name_bt,
-                            star_pat_bt,
-                            star_name_bt,
-                            before_idx,
-                            name_idx,
-                        );
-                    }
-                    b'\\' => {
-                        pat_idx += 1;
-                        if pat_idx >= pat_len {
-                            return Err(BadPattern);
-                        }
-                        let (pr, prl) = decode_rune(&pattern[pat_idx..]).unwrap_or(('\u{FFFD}', 1));
-                        let (nr, nrl) = decode_rune(&name[name_idx..]).unwrap_or(('\u{FFFD}', 1));
-                        if pr != nr {
-                            break 'switch_blk;
-                        }
-                        pat_idx += prl;
-                        name_idx += nrl;
-                        start_of_segment = pr == '/';
-                        continue 'match_loop;
-                    }
-                    c => {
-                        let (pr, prl) = decode_rune(&pattern[pat_idx..]).unwrap_or(('\u{FFFD}', 1));
-                        let (nr, nrl) = decode_rune(&name[name_idx..]).unwrap_or(('\u{FFFD}', 1));
-                        let _ = c;
-                        if pr != nr {
-                            break 'switch_blk;
-                        }
-                        pat_idx += prl;
-                        name_idx += nrl;
-                        start_of_segment = pr == '/';
-                        continue 'match_loop;
-                    }
-                }
+    let name_len = name.len();
+    while st.name_idx < name_len {
+        let step = if st.pat_idx < pat.len() {
+            match pat[st.pat_idx] {
+                b'*' => star_step(pattern, &mut st),
+                b'?' => any_step(name, &mut st),
+                b'[' => class_step(pattern, name, &mut st),
+                b'{' => return alt_step(pattern, name, &st),
+                b'\\' => escaped_step(pattern, name, &mut st),
+                _ => literal_step(pattern, name, &mut st),
             }
+        } else {
+            Step::Mismatch
+        };
+        match step {
+            Step::Advance => continue,
+            Step::Verdict(verdict) => return verdict,
+            Step::Mismatch => {}
         }
-        if star_pat_bt >= 0 {
-            let (nr, nrl) = decode_rune(&name[star_name_bt as usize..]).unwrap_or(('\u{FFFD}', 1));
-            if nr != '/' {
-                star_name_bt += nrl as isize;
-                pat_idx = star_pat_bt as usize;
-                name_idx = star_name_bt as usize;
-                start_of_segment = false;
-                continue 'match_loop;
-            }
+        if !try_backtrack(name, name_len, &mut st) {
+            return Ok(false);
         }
-        if ds_pat_bt >= 0 {
-            name_idx = ds_name_bt as usize;
-            while name_idx < name_len {
-                let (nr, nrl) = decode_rune(&name[name_idx..]).unwrap_or(('\u{FFFD}', 1));
-                name_idx += nrl;
-                if nr == '/' {
-                    ds_name_bt = name_idx as isize;
-                    pat_idx = ds_pat_bt as usize;
-                    start_of_segment = true;
-                    continue 'match_loop;
-                }
-            }
-        }
-        return Ok(false);
     }
-    is_zero_length_pattern(&pattern[pat_idx..])
+    is_zero_length_pattern(&pattern[st.pat_idx..])
+}
+
+/// `*`, and `**` when it opens a segment: either records a restart point.
+fn star_step(pattern: &str, st: &mut MatchState) -> Step {
+    let pat = pattern.as_bytes();
+    let mut pi = st.pat_idx + 1;
+    if pi < pat.len() && pat[pi] == b'*' {
+        pi += 1;
+        if st.start_of_segment {
+            if pi >= pat.len() {
+                return Step::Verdict(Ok(true));
+            }
+            let (pr, prl) = decode_rune(&pattern[pi..]).unwrap_or(('/', 1));
+            if pr == '/' {
+                pi += prl;
+                st.pat_idx = pi;
+                st.ds_pat_bt = pi as isize;
+                st.ds_name_bt = st.name_idx as isize;
+                st.star_pat_bt = -1;
+                st.star_name_bt = -1;
+                return Step::Advance;
+            }
+        }
+    }
+    st.start_of_segment = false;
+    st.pat_idx = pi;
+    st.star_pat_bt = pi as isize;
+    st.star_name_bt = st.name_idx as isize;
+    Step::Advance
+}
+
+/// `?` consumes one non-separator rune.
+fn any_step(name: &str, st: &mut MatchState) -> Step {
+    st.start_of_segment = false;
+    let (nr, nrl) = decode_rune(&name[st.name_idx..]).unwrap_or(('\u{FFFD}', 1));
+    if nr == '/' {
+        return Step::Mismatch;
+    }
+    st.pat_idx += 1;
+    st.name_idx += nrl;
+    Step::Advance
+}
+
+/// `[...]`: one name rune against the class body, honouring `!`/`^` negation.
+fn class_step(pattern: &str, name: &str, st: &mut MatchState) -> Step {
+    let pat = pattern.as_bytes();
+    let pat_len = pat.len();
+    st.start_of_segment = false;
+    let mut pi = st.pat_idx + 1;
+    if pi >= pat_len {
+        return Step::Verdict(Err(BadPattern));
+    }
+    let (nr, nrl) = decode_rune(&name[st.name_idx..]).unwrap_or(('\u{FFFD}', 1));
+    let negate = pat[pi] == b'!' || pat[pi] == b'^';
+    if negate {
+        pi += 1;
+    }
+    if pi >= pat_len || pat[pi] == b']' {
+        return Step::Verdict(Err(BadPattern));
+    }
+    let scan = match scan_class(pattern, &mut pi, nr) {
+        Ok(scan) => scan,
+        Err(bad) => return Step::Verdict(Err(bad)),
+    };
+    if scan == ClassScan::Restart {
+        st.pat_idx = pi;
+        return Step::Advance;
+    }
+    if (scan == ClassScan::Hit) == negate {
+        if pi >= pat_len {
+            return Step::Verdict(Err(BadPattern));
+        }
+        st.pat_idx = pi;
+        return Step::Mismatch;
+    }
+    match index_unescaped_byte(&pattern[pi..], b']', true) {
+        Some(ci) => st.pat_idx = pi + ci + 1,
+        None => return Step::Verdict(Err(BadPattern)),
+    }
+    st.name_idx += nrl;
+    Step::Advance
+}
+
+/// How a class body ended against the name rune.
+#[derive(PartialEq, Eq)]
+enum ClassScan {
+    Hit,
+    Miss,
+    /// Go's `continue` out of the class scan: the range test consumed the
+    /// pattern cursor, so the match loop resumes from it.
+    Restart,
+}
+
+/// Walk the class body's literals and ranges, leaving `pi` past the last
+/// consumed byte.
+fn scan_class(pattern: &str, pi: &mut usize, nr: char) -> Result<ClassScan, BadPattern> {
+    let pat = pattern.as_bytes();
+    let pat_len = pat.len();
+    let mut last = '\u{10FFFF}';
+    while *pi < pat_len && pat[*pi] != b']' {
+        let (mut pr, prl) = decode_rune(&pattern[*pi..]).unwrap_or(('\u{FFFD}', 1));
+        *pi += prl;
+        if last < '\u{10FFFF}' && pr == '-' && *pi < pat_len && pat[*pi] != b']' {
+            if pat[*pi] == b'\\' {
+                *pi += 1;
+            }
+            let (hi, hil) = decode_rune(&pattern[*pi..]).unwrap_or(('\u{FFFD}', 1));
+            *pi += hil;
+            if last <= nr && nr <= hi {
+                return Ok(ClassScan::Hit);
+            }
+            return Ok(ClassScan::Restart);
+        }
+        if pr == '\\' {
+            let (escaped, el) = decode_rune(&pattern[*pi..]).unwrap_or(('\u{FFFD}', 1));
+            pr = escaped;
+            *pi += el;
+        }
+        if pr == nr {
+            return Ok(ClassScan::Hit);
+        }
+        last = pr;
+    }
+    Ok(ClassScan::Miss)
+}
+
+/// `{a,b}`: each alternative is spliced into the pattern and the walk restarts
+/// before the brace, which is how doublestar avoids alt-matching state.
+fn alt_step(pattern: &str, name: &str, st: &MatchState) -> Result<bool, BadPattern> {
+    let before_idx = st.pat_idx;
+    let body_idx = before_idx + 1;
+    let closing =
+        index_matched_closing_alt(&pattern[body_idx..], true).ok_or(BadPattern)? + body_idx;
+    let mut alt_idx = body_idx;
+    while let Some(offset) = index_next_alt(&pattern[alt_idx..closing], true) {
+        let comma = alt_idx + offset;
+        let rewritten = splice_alt(pattern, before_idx, alt_idx, comma, closing);
+        if do_match(
+            &rewritten,
+            name,
+            st.ds_pat_bt,
+            st.ds_name_bt,
+            st.star_pat_bt,
+            st.star_name_bt,
+            before_idx,
+            st.name_idx,
+        )? {
+            return Ok(true);
+        }
+        alt_idx = comma + 1;
+    }
+    let rewritten = splice_alt(pattern, before_idx, alt_idx, closing, closing);
+    do_match(
+        &rewritten,
+        name,
+        st.ds_pat_bt,
+        st.ds_name_bt,
+        st.star_pat_bt,
+        st.star_name_bt,
+        before_idx,
+        st.name_idx,
+    )
+}
+
+fn splice_alt(pattern: &str, before_idx: usize, from: usize, to: usize, closing: usize) -> String {
+    format!(
+        "{}{}{}",
+        &pattern[..before_idx],
+        &pattern[from..to],
+        &pattern[closing + 1..]
+    )
+}
+
+/// An escaped pattern rune, compared literally against the name rune.
+fn escaped_step(pattern: &str, name: &str, st: &mut MatchState) -> Step {
+    let pat = pattern.as_bytes();
+    let mut pi = st.pat_idx + 1;
+    if pi >= pat.len() {
+        return Step::Verdict(Err(BadPattern));
+    }
+    let (pr, prl) = decode_rune(&pattern[pi..]).unwrap_or(('\u{FFFD}', 1));
+    let (nr, nrl) = decode_rune(&name[st.name_idx..]).unwrap_or(('\u{FFFD}', 1));
+    pi += prl;
+    st.pat_idx = pi;
+    if pr != nr {
+        return Step::Mismatch;
+    }
+    st.name_idx += nrl;
+    st.start_of_segment = pr == '/';
+    Step::Advance
+}
+
+/// A plain pattern rune, compared literally against the name rune.
+fn literal_step(pattern: &str, name: &str, st: &mut MatchState) -> Step {
+    let (pr, prl) = decode_rune(&pattern[st.pat_idx..]).unwrap_or(('\u{FFFD}', 1));
+    let (nr, nrl) = decode_rune(&name[st.name_idx..]).unwrap_or(('\u{FFFD}', 1));
+    if pr != nr {
+        return Step::Mismatch;
+    }
+    st.pat_idx += prl;
+    st.name_idx += nrl;
+    st.start_of_segment = pr == '/';
+    Step::Advance
+}
+
+/// Take the nearest live restart point: `*` swallows one more non-separator
+/// rune, else `**/` skips to the next separator. False means the walk is done.
+fn try_backtrack(name: &str, name_len: usize, st: &mut MatchState) -> bool {
+    if st.star_pat_bt >= 0 {
+        let (nr, nrl) = decode_rune(&name[st.star_name_bt as usize..]).unwrap_or(('\u{FFFD}', 1));
+        if nr != '/' {
+            st.star_name_bt += nrl as isize;
+            st.pat_idx = st.star_pat_bt as usize;
+            st.name_idx = st.star_name_bt as usize;
+            st.start_of_segment = false;
+            return true;
+        }
+    }
+    if st.ds_pat_bt >= 0 {
+        st.name_idx = st.ds_name_bt as usize;
+        while st.name_idx < name_len {
+            let (nr, nrl) = decode_rune(&name[st.name_idx..]).unwrap_or(('\u{FFFD}', 1));
+            st.name_idx += nrl;
+            if nr == '/' {
+                st.ds_name_bt = st.name_idx as isize;
+                st.pat_idx = st.ds_pat_bt as usize;
+                st.start_of_segment = true;
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn is_zero_length_pattern(pattern: &str) -> Result<bool, BadPattern> {
@@ -710,5 +784,972 @@ mod tests {
             ("/abs".into(), "**/*.go".into())
         );
         assert_eq!(split_pattern("meta*/**"), (".".into(), "meta*/**".into()));
+    }
+
+    /// Verdicts captured from the pre-split matcher over a pattern x name matrix;
+    /// the golden for `do_match`'s step extraction. E = BadPattern.
+    const GOLDEN_MATRIX: &[(&str, &str, char)] = &[
+        ("a/b", "", '0'),
+        ("a/b", "a", '0'),
+        ("a/b", "ab", '0'),
+        ("a/b", "a/b", '1'),
+        ("a/b", "a/b/c", '0'),
+        ("a/b", "b", '0'),
+        ("a/b", "abc/def", '0'),
+        ("a/b", "é", '0'),
+        ("a/b", "a/é", '0'),
+        ("a/b", "é/a", '0'),
+        ("a/b", "a-b", '0'),
+        ("a/b", "ac", '0'),
+        ("a/b", "{a,b}", '0'),
+        ("a/b", "[a]", '0'),
+        ("a/b", "a\\b", '0'),
+        ("a/b", "a/", '0'),
+        ("a/b", "/a", '0'),
+        ("a/b", "a//b", '0'),
+        ("a/b", "aa/bb", '0'),
+        ("a*", "", '0'),
+        ("a*", "a", '1'),
+        ("a*", "ab", '1'),
+        ("a*", "a/b", '0'),
+        ("a*", "a/b/c", '0'),
+        ("a*", "b", '0'),
+        ("a*", "abc/def", '0'),
+        ("a*", "é", '0'),
+        ("a*", "a/é", '0'),
+        ("a*", "é/a", '0'),
+        ("a*", "a-b", '1'),
+        ("a*", "ac", '1'),
+        ("a*", "{a,b}", '0'),
+        ("a*", "[a]", '0'),
+        ("a*", "a\\b", '1'),
+        ("a*", "a/", '0'),
+        ("a*", "/a", '0'),
+        ("a*", "a//b", '0'),
+        ("a*", "aa/bb", '0'),
+        ("a/*", "", '0'),
+        ("a/*", "a", '0'),
+        ("a/*", "ab", '0'),
+        ("a/*", "a/b", '1'),
+        ("a/*", "a/b/c", '0'),
+        ("a/*", "b", '0'),
+        ("a/*", "abc/def", '0'),
+        ("a/*", "é", '0'),
+        ("a/*", "a/é", '1'),
+        ("a/*", "é/a", '0'),
+        ("a/*", "a-b", '0'),
+        ("a/*", "ac", '0'),
+        ("a/*", "{a,b}", '0'),
+        ("a/*", "[a]", '0'),
+        ("a/*", "a\\b", '0'),
+        ("a/*", "a/", '1'),
+        ("a/*", "/a", '0'),
+        ("a/*", "a//b", '0'),
+        ("a/*", "aa/bb", '0'),
+        ("*/b", "", '0'),
+        ("*/b", "a", '0'),
+        ("*/b", "ab", '0'),
+        ("*/b", "a/b", '1'),
+        ("*/b", "a/b/c", '0'),
+        ("*/b", "b", '0'),
+        ("*/b", "abc/def", '0'),
+        ("*/b", "é", '0'),
+        ("*/b", "a/é", '0'),
+        ("*/b", "é/a", '0'),
+        ("*/b", "a-b", '0'),
+        ("*/b", "ac", '0'),
+        ("*/b", "{a,b}", '0'),
+        ("*/b", "[a]", '0'),
+        ("*/b", "a\\b", '0'),
+        ("*/b", "a/", '0'),
+        ("*/b", "/a", '0'),
+        ("*/b", "a//b", '0'),
+        ("*/b", "aa/bb", '0'),
+        ("**", "", '1'),
+        ("**", "a", '1'),
+        ("**", "ab", '1'),
+        ("**", "a/b", '1'),
+        ("**", "a/b/c", '1'),
+        ("**", "b", '1'),
+        ("**", "abc/def", '1'),
+        ("**", "é", '1'),
+        ("**", "a/é", '1'),
+        ("**", "é/a", '1'),
+        ("**", "a-b", '1'),
+        ("**", "ac", '1'),
+        ("**", "{a,b}", '1'),
+        ("**", "[a]", '1'),
+        ("**", "a\\b", '1'),
+        ("**", "a/", '1'),
+        ("**", "/a", '1'),
+        ("**", "a//b", '1'),
+        ("**", "aa/bb", '1'),
+        ("**/b", "", '0'),
+        ("**/b", "a", '0'),
+        ("**/b", "ab", '0'),
+        ("**/b", "a/b", '1'),
+        ("**/b", "a/b/c", '0'),
+        ("**/b", "b", '1'),
+        ("**/b", "abc/def", '0'),
+        ("**/b", "é", '0'),
+        ("**/b", "a/é", '0'),
+        ("**/b", "é/a", '0'),
+        ("**/b", "a-b", '0'),
+        ("**/b", "ac", '0'),
+        ("**/b", "{a,b}", '0'),
+        ("**/b", "[a]", '0'),
+        ("**/b", "a\\b", '0'),
+        ("**/b", "a/", '0'),
+        ("**/b", "/a", '0'),
+        ("**/b", "a//b", '1'),
+        ("**/b", "aa/bb", '0'),
+        ("a/**", "", '0'),
+        ("a/**", "a", '1'),
+        ("a/**", "ab", '0'),
+        ("a/**", "a/b", '1'),
+        ("a/**", "a/b/c", '1'),
+        ("a/**", "b", '0'),
+        ("a/**", "abc/def", '0'),
+        ("a/**", "é", '0'),
+        ("a/**", "a/é", '1'),
+        ("a/**", "é/a", '0'),
+        ("a/**", "a-b", '0'),
+        ("a/**", "ac", '0'),
+        ("a/**", "{a,b}", '0'),
+        ("a/**", "[a]", '0'),
+        ("a/**", "a\\b", '0'),
+        ("a/**", "a/", '1'),
+        ("a/**", "/a", '0'),
+        ("a/**", "a//b", '1'),
+        ("a/**", "aa/bb", '0'),
+        ("a/**/b", "", '0'),
+        ("a/**/b", "a", '0'),
+        ("a/**/b", "ab", '0'),
+        ("a/**/b", "a/b", '1'),
+        ("a/**/b", "a/b/c", '0'),
+        ("a/**/b", "b", '0'),
+        ("a/**/b", "abc/def", '0'),
+        ("a/**/b", "é", '0'),
+        ("a/**/b", "a/é", '0'),
+        ("a/**/b", "é/a", '0'),
+        ("a/**/b", "a-b", '0'),
+        ("a/**/b", "ac", '0'),
+        ("a/**/b", "{a,b}", '0'),
+        ("a/**/b", "[a]", '0'),
+        ("a/**/b", "a\\b", '0'),
+        ("a/**/b", "a/", '0'),
+        ("a/**/b", "/a", '0'),
+        ("a/**/b", "a//b", '1'),
+        ("a/**/b", "aa/bb", '0'),
+        ("a/**/**/b", "", '0'),
+        ("a/**/**/b", "a", '0'),
+        ("a/**/**/b", "ab", '0'),
+        ("a/**/**/b", "a/b", '1'),
+        ("a/**/**/b", "a/b/c", '0'),
+        ("a/**/**/b", "b", '0'),
+        ("a/**/**/b", "abc/def", '0'),
+        ("a/**/**/b", "é", '0'),
+        ("a/**/**/b", "a/é", '0'),
+        ("a/**/**/b", "é/a", '0'),
+        ("a/**/**/b", "a-b", '0'),
+        ("a/**/**/b", "ac", '0'),
+        ("a/**/**/b", "{a,b}", '0'),
+        ("a/**/**/b", "[a]", '0'),
+        ("a/**/**/b", "a\\b", '0'),
+        ("a/**/**/b", "a/", '0'),
+        ("a/**/**/b", "/a", '0'),
+        ("a/**/**/b", "a//b", '1'),
+        ("a/**/**/b", "aa/bb", '0'),
+        ("?", "", '0'),
+        ("?", "a", '1'),
+        ("?", "ab", '0'),
+        ("?", "a/b", '0'),
+        ("?", "a/b/c", '0'),
+        ("?", "b", '1'),
+        ("?", "abc/def", '0'),
+        ("?", "é", '1'),
+        ("?", "a/é", '0'),
+        ("?", "é/a", '0'),
+        ("?", "a-b", '0'),
+        ("?", "ac", '0'),
+        ("?", "{a,b}", '0'),
+        ("?", "[a]", '0'),
+        ("?", "a\\b", '0'),
+        ("?", "a/", '0'),
+        ("?", "/a", '0'),
+        ("?", "a//b", '0'),
+        ("?", "aa/bb", '0'),
+        ("?*", "", '0'),
+        ("?*", "a", '1'),
+        ("?*", "ab", '1'),
+        ("?*", "a/b", '0'),
+        ("?*", "a/b/c", '0'),
+        ("?*", "b", '1'),
+        ("?*", "abc/def", '0'),
+        ("?*", "é", '1'),
+        ("?*", "a/é", '0'),
+        ("?*", "é/a", '0'),
+        ("?*", "a-b", '1'),
+        ("?*", "ac", '1'),
+        ("?*", "{a,b}", '1'),
+        ("?*", "[a]", '1'),
+        ("?*", "a\\b", '1'),
+        ("?*", "a/", '0'),
+        ("?*", "/a", '0'),
+        ("?*", "a//b", '0'),
+        ("?*", "aa/bb", '0'),
+        ("[a-c]", "", '0'),
+        ("[a-c]", "a", '1'),
+        ("[a-c]", "ab", '0'),
+        ("[a-c]", "a/b", '0'),
+        ("[a-c]", "a/b/c", '0'),
+        ("[a-c]", "b", '1'),
+        ("[a-c]", "abc/def", '0'),
+        ("[a-c]", "é", '0'),
+        ("[a-c]", "a/é", '0'),
+        ("[a-c]", "é/a", '0'),
+        ("[a-c]", "a-b", '0'),
+        ("[a-c]", "ac", '0'),
+        ("[a-c]", "{a,b}", '0'),
+        ("[a-c]", "[a]", '0'),
+        ("[a-c]", "a\\b", '0'),
+        ("[a-c]", "a/", '0'),
+        ("[a-c]", "/a", '0'),
+        ("[a-c]", "a//b", '0'),
+        ("[a-c]", "aa/bb", '0'),
+        ("[!a-c]", "", '0'),
+        ("[!a-c]", "a", '0'),
+        ("[!a-c]", "ab", '0'),
+        ("[!a-c]", "a/b", '0'),
+        ("[!a-c]", "a/b/c", '0'),
+        ("[!a-c]", "b", '0'),
+        ("[!a-c]", "abc/def", '0'),
+        ("[!a-c]", "é", '0'),
+        ("[!a-c]", "a/é", '0'),
+        ("[!a-c]", "é/a", '0'),
+        ("[!a-c]", "a-b", '0'),
+        ("[!a-c]", "ac", '0'),
+        ("[!a-c]", "{a,b}", '0'),
+        ("[!a-c]", "[a]", '0'),
+        ("[!a-c]", "a\\b", '0'),
+        ("[!a-c]", "a/", '0'),
+        ("[!a-c]", "/a", '0'),
+        ("[!a-c]", "a//b", '0'),
+        ("[!a-c]", "aa/bb", '0'),
+        ("[^a-c]", "", '0'),
+        ("[^a-c]", "a", '0'),
+        ("[^a-c]", "ab", '0'),
+        ("[^a-c]", "a/b", '0'),
+        ("[^a-c]", "a/b/c", '0'),
+        ("[^a-c]", "b", '0'),
+        ("[^a-c]", "abc/def", '0'),
+        ("[^a-c]", "é", '0'),
+        ("[^a-c]", "a/é", '0'),
+        ("[^a-c]", "é/a", '0'),
+        ("[^a-c]", "a-b", '0'),
+        ("[^a-c]", "ac", '0'),
+        ("[^a-c]", "{a,b}", '0'),
+        ("[^a-c]", "[a]", '0'),
+        ("[^a-c]", "a\\b", '0'),
+        ("[^a-c]", "a/", '0'),
+        ("[^a-c]", "/a", '0'),
+        ("[^a-c]", "a//b", '0'),
+        ("[^a-c]", "aa/bb", '0'),
+        ("[]a]", "", '0'),
+        ("[]a]", "a", 'E'),
+        ("[]a]", "ab", 'E'),
+        ("[]a]", "a/b", 'E'),
+        ("[]a]", "a/b/c", 'E'),
+        ("[]a]", "b", 'E'),
+        ("[]a]", "abc/def", 'E'),
+        ("[]a]", "é", 'E'),
+        ("[]a]", "a/é", 'E'),
+        ("[]a]", "é/a", 'E'),
+        ("[]a]", "a-b", 'E'),
+        ("[]a]", "ac", 'E'),
+        ("[]a]", "{a,b}", 'E'),
+        ("[]a]", "[a]", 'E'),
+        ("[]a]", "a\\b", 'E'),
+        ("[]a]", "a/", 'E'),
+        ("[]a]", "/a", 'E'),
+        ("[]a]", "a//b", 'E'),
+        ("[]a]", "aa/bb", 'E'),
+        ("[a-", "", '0'),
+        ("[a-", "a", 'E'),
+        ("[a-", "ab", 'E'),
+        ("[a-", "a/b", 'E'),
+        ("[a-", "a/b/c", 'E'),
+        ("[a-", "b", 'E'),
+        ("[a-", "abc/def", 'E'),
+        ("[a-", "é", 'E'),
+        ("[a-", "a/é", 'E'),
+        ("[a-", "é/a", 'E'),
+        ("[a-", "a-b", 'E'),
+        ("[a-", "ac", 'E'),
+        ("[a-", "{a,b}", 'E'),
+        ("[a-", "[a]", 'E'),
+        ("[a-", "a\\b", 'E'),
+        ("[a-", "a/", 'E'),
+        ("[a-", "/a", 'E'),
+        ("[a-", "a//b", 'E'),
+        ("[a-", "aa/bb", 'E'),
+        ("[a\\]", "", '0'),
+        ("[a\\]", "a", 'E'),
+        ("[a\\]", "ab", 'E'),
+        ("[a\\]", "a/b", 'E'),
+        ("[a\\]", "a/b/c", 'E'),
+        ("[a\\]", "b", 'E'),
+        ("[a\\]", "abc/def", 'E'),
+        ("[a\\]", "é", 'E'),
+        ("[a\\]", "a/é", 'E'),
+        ("[a\\]", "é/a", 'E'),
+        ("[a\\]", "a-b", 'E'),
+        ("[a\\]", "ac", 'E'),
+        ("[a\\]", "{a,b}", 'E'),
+        ("[a\\]", "[a]", 'E'),
+        ("[a\\]", "a\\b", 'E'),
+        ("[a\\]", "a/", 'E'),
+        ("[a\\]", "/a", 'E'),
+        ("[a\\]", "a//b", 'E'),
+        ("[a\\]", "aa/bb", 'E'),
+        ("[[:alpha:]]", "", '0'),
+        ("[[:alpha:]]", "a", '0'),
+        ("[[:alpha:]]", "ab", '0'),
+        ("[[:alpha:]]", "a/b", '0'),
+        ("[[:alpha:]]", "a/b/c", '0'),
+        ("[[:alpha:]]", "b", '0'),
+        ("[[:alpha:]]", "abc/def", '0'),
+        ("[[:alpha:]]", "é", '0'),
+        ("[[:alpha:]]", "a/é", '0'),
+        ("[[:alpha:]]", "é/a", '0'),
+        ("[[:alpha:]]", "a-b", '0'),
+        ("[[:alpha:]]", "ac", '0'),
+        ("[[:alpha:]]", "{a,b}", '0'),
+        ("[[:alpha:]]", "[a]", '0'),
+        ("[[:alpha:]]", "a\\b", '0'),
+        ("[[:alpha:]]", "a/", '0'),
+        ("[[:alpha:]]", "/a", '0'),
+        ("[[:alpha:]]", "a//b", '0'),
+        ("[[:alpha:]]", "aa/bb", '0'),
+        ("{a,b}", "", '0'),
+        ("{a,b}", "a", '1'),
+        ("{a,b}", "ab", '0'),
+        ("{a,b}", "a/b", '0'),
+        ("{a,b}", "a/b/c", '0'),
+        ("{a,b}", "b", '1'),
+        ("{a,b}", "abc/def", '0'),
+        ("{a,b}", "é", '0'),
+        ("{a,b}", "a/é", '0'),
+        ("{a,b}", "é/a", '0'),
+        ("{a,b}", "a-b", '0'),
+        ("{a,b}", "ac", '0'),
+        ("{a,b}", "{a,b}", '0'),
+        ("{a,b}", "[a]", '0'),
+        ("{a,b}", "a\\b", '0'),
+        ("{a,b}", "a/", '0'),
+        ("{a,b}", "/a", '0'),
+        ("{a,b}", "a//b", '0'),
+        ("{a,b}", "aa/bb", '0'),
+        ("a{b,c}d", "", '0'),
+        ("a{b,c}d", "a", '0'),
+        ("a{b,c}d", "ab", '0'),
+        ("a{b,c}d", "a/b", '0'),
+        ("a{b,c}d", "a/b/c", '0'),
+        ("a{b,c}d", "b", '0'),
+        ("a{b,c}d", "abc/def", '0'),
+        ("a{b,c}d", "é", '0'),
+        ("a{b,c}d", "a/é", '0'),
+        ("a{b,c}d", "é/a", '0'),
+        ("a{b,c}d", "a-b", '0'),
+        ("a{b,c}d", "ac", '0'),
+        ("a{b,c}d", "{a,b}", '0'),
+        ("a{b,c}d", "[a]", '0'),
+        ("a{b,c}d", "a\\b", '0'),
+        ("a{b,c}d", "a/", '0'),
+        ("a{b,c}d", "/a", '0'),
+        ("a{b,c}d", "a//b", '0'),
+        ("a{b,c}d", "aa/bb", '0'),
+        ("*.{go,ts}", "", '0'),
+        ("*.{go,ts}", "a", '0'),
+        ("*.{go,ts}", "ab", '0'),
+        ("*.{go,ts}", "a/b", '0'),
+        ("*.{go,ts}", "a/b/c", '0'),
+        ("*.{go,ts}", "b", '0'),
+        ("*.{go,ts}", "abc/def", '0'),
+        ("*.{go,ts}", "é", '0'),
+        ("*.{go,ts}", "a/é", '0'),
+        ("*.{go,ts}", "é/a", '0'),
+        ("*.{go,ts}", "a-b", '0'),
+        ("*.{go,ts}", "ac", '0'),
+        ("*.{go,ts}", "{a,b}", '0'),
+        ("*.{go,ts}", "[a]", '0'),
+        ("*.{go,ts}", "a\\b", '0'),
+        ("*.{go,ts}", "a/", '0'),
+        ("*.{go,ts}", "/a", '0'),
+        ("*.{go,ts}", "a//b", '0'),
+        ("*.{go,ts}", "aa/bb", '0'),
+        ("{,a}", "", '1'),
+        ("{,a}", "a", '1'),
+        ("{,a}", "ab", '0'),
+        ("{,a}", "a/b", '0'),
+        ("{,a}", "a/b/c", '0'),
+        ("{,a}", "b", '0'),
+        ("{,a}", "abc/def", '0'),
+        ("{,a}", "é", '0'),
+        ("{,a}", "a/é", '0'),
+        ("{,a}", "é/a", '0'),
+        ("{,a}", "a-b", '0'),
+        ("{,a}", "ac", '0'),
+        ("{,a}", "{a,b}", '0'),
+        ("{,a}", "[a]", '0'),
+        ("{,a}", "a\\b", '0'),
+        ("{,a}", "a/", '0'),
+        ("{,a}", "/a", '0'),
+        ("{,a}", "a//b", '0'),
+        ("{,a}", "aa/bb", '0'),
+        ("a{b", "", '0'),
+        ("a{b", "a", 'E'),
+        ("a{b", "ab", 'E'),
+        ("a{b", "a/b", 'E'),
+        ("a{b", "a/b/c", 'E'),
+        ("a{b", "b", '0'),
+        ("a{b", "abc/def", 'E'),
+        ("a{b", "é", '0'),
+        ("a{b", "a/é", 'E'),
+        ("a{b", "é/a", '0'),
+        ("a{b", "a-b", 'E'),
+        ("a{b", "ac", 'E'),
+        ("a{b", "{a,b}", '0'),
+        ("a{b", "[a]", '0'),
+        ("a{b", "a\\b", 'E'),
+        ("a{b", "a/", 'E'),
+        ("a{b", "/a", '0'),
+        ("a{b", "a//b", 'E'),
+        ("a{b", "aa/bb", 'E'),
+        ("\\*", "", '0'),
+        ("\\*", "a", '0'),
+        ("\\*", "ab", '0'),
+        ("\\*", "a/b", '0'),
+        ("\\*", "a/b/c", '0'),
+        ("\\*", "b", '0'),
+        ("\\*", "abc/def", '0'),
+        ("\\*", "é", '0'),
+        ("\\*", "a/é", '0'),
+        ("\\*", "é/a", '0'),
+        ("\\*", "a-b", '0'),
+        ("\\*", "ac", '0'),
+        ("\\*", "{a,b}", '0'),
+        ("\\*", "[a]", '0'),
+        ("\\*", "a\\b", '0'),
+        ("\\*", "a/", '0'),
+        ("\\*", "/a", '0'),
+        ("\\*", "a//b", '0'),
+        ("\\*", "aa/bb", '0'),
+        ("\\a", "", '0'),
+        ("\\a", "a", '1'),
+        ("\\a", "ab", '0'),
+        ("\\a", "a/b", '0'),
+        ("\\a", "a/b/c", '0'),
+        ("\\a", "b", '0'),
+        ("\\a", "abc/def", '0'),
+        ("\\a", "é", '0'),
+        ("\\a", "a/é", '0'),
+        ("\\a", "é/a", '0'),
+        ("\\a", "a-b", '0'),
+        ("\\a", "ac", '0'),
+        ("\\a", "{a,b}", '0'),
+        ("\\a", "[a]", '0'),
+        ("\\a", "a\\b", '0'),
+        ("\\a", "a/", '0'),
+        ("\\a", "/a", '0'),
+        ("\\a", "a//b", '0'),
+        ("\\a", "aa/bb", '0'),
+        ("a\\", "", '0'),
+        ("a\\", "a", '0'),
+        ("a\\", "ab", 'E'),
+        ("a\\", "a/b", 'E'),
+        ("a\\", "a/b/c", 'E'),
+        ("a\\", "b", '0'),
+        ("a\\", "abc/def", 'E'),
+        ("a\\", "é", '0'),
+        ("a\\", "a/é", 'E'),
+        ("a\\", "é/a", '0'),
+        ("a\\", "a-b", 'E'),
+        ("a\\", "ac", 'E'),
+        ("a\\", "{a,b}", '0'),
+        ("a\\", "[a]", '0'),
+        ("a\\", "a\\b", 'E'),
+        ("a\\", "a/", 'E'),
+        ("a\\", "/a", '0'),
+        ("a\\", "a//b", 'E'),
+        ("a\\", "aa/bb", 'E'),
+        ("**/*", "", '0'),
+        ("**/*", "a", '1'),
+        ("**/*", "ab", '1'),
+        ("**/*", "a/b", '1'),
+        ("**/*", "a/b/c", '1'),
+        ("**/*", "b", '1'),
+        ("**/*", "abc/def", '1'),
+        ("**/*", "é", '1'),
+        ("**/*", "a/é", '1'),
+        ("**/*", "é/a", '1'),
+        ("**/*", "a-b", '1'),
+        ("**/*", "ac", '1'),
+        ("**/*", "{a,b}", '1'),
+        ("**/*", "[a]", '1'),
+        ("**/*", "a\\b", '1'),
+        ("**/*", "a/", '1'),
+        ("**/*", "/a", '1'),
+        ("**/*", "a//b", '1'),
+        ("**/*", "aa/bb", '1'),
+        ("**/a/**", "", '0'),
+        ("**/a/**", "a", '1'),
+        ("**/a/**", "ab", '0'),
+        ("**/a/**", "a/b", '1'),
+        ("**/a/**", "a/b/c", '1'),
+        ("**/a/**", "b", '0'),
+        ("**/a/**", "abc/def", '0'),
+        ("**/a/**", "é", '0'),
+        ("**/a/**", "a/é", '1'),
+        ("**/a/**", "é/a", '1'),
+        ("**/a/**", "a-b", '0'),
+        ("**/a/**", "ac", '0'),
+        ("**/a/**", "{a,b}", '0'),
+        ("**/a/**", "[a]", '0'),
+        ("**/a/**", "a\\b", '0'),
+        ("**/a/**", "a/", '1'),
+        ("**/a/**", "/a", '1'),
+        ("**/a/**", "a//b", '1'),
+        ("**/a/**", "aa/bb", '0'),
+        ("src/**/*.ts", "", '0'),
+        ("src/**/*.ts", "a", '0'),
+        ("src/**/*.ts", "ab", '0'),
+        ("src/**/*.ts", "a/b", '0'),
+        ("src/**/*.ts", "a/b/c", '0'),
+        ("src/**/*.ts", "b", '0'),
+        ("src/**/*.ts", "abc/def", '0'),
+        ("src/**/*.ts", "é", '0'),
+        ("src/**/*.ts", "a/é", '0'),
+        ("src/**/*.ts", "é/a", '0'),
+        ("src/**/*.ts", "a-b", '0'),
+        ("src/**/*.ts", "ac", '0'),
+        ("src/**/*.ts", "{a,b}", '0'),
+        ("src/**/*.ts", "[a]", '0'),
+        ("src/**/*.ts", "a\\b", '0'),
+        ("src/**/*.ts", "a/", '0'),
+        ("src/**/*.ts", "/a", '0'),
+        ("src/**/*.ts", "a//b", '0'),
+        ("src/**/*.ts", "aa/bb", '0'),
+        ("*/*", "", '0'),
+        ("*/*", "a", '0'),
+        ("*/*", "ab", '0'),
+        ("*/*", "a/b", '1'),
+        ("*/*", "a/b/c", '0'),
+        ("*/*", "b", '0'),
+        ("*/*", "abc/def", '1'),
+        ("*/*", "é", '0'),
+        ("*/*", "a/é", '1'),
+        ("*/*", "é/a", '1'),
+        ("*/*", "a-b", '0'),
+        ("*/*", "ac", '0'),
+        ("*/*", "{a,b}", '0'),
+        ("*/*", "[a]", '0'),
+        ("*/*", "a\\b", '0'),
+        ("*/*", "a/", '1'),
+        ("*/*", "/a", '1'),
+        ("*/*", "a//b", '0'),
+        ("*/*", "aa/bb", '1'),
+        ("*/**/*", "", '0'),
+        ("*/**/*", "a", '0'),
+        ("*/**/*", "ab", '0'),
+        ("*/**/*", "a/b", '1'),
+        ("*/**/*", "a/b/c", '1'),
+        ("*/**/*", "b", '0'),
+        ("*/**/*", "abc/def", '1'),
+        ("*/**/*", "é", '0'),
+        ("*/**/*", "a/é", '1'),
+        ("*/**/*", "é/a", '1'),
+        ("*/**/*", "a-b", '0'),
+        ("*/**/*", "ac", '0'),
+        ("*/**/*", "{a,b}", '0'),
+        ("*/**/*", "[a]", '0'),
+        ("*/**/*", "a\\b", '0'),
+        ("*/**/*", "a/", '0'),
+        ("*/**/*", "/a", '1'),
+        ("*/**/*", "a//b", '1'),
+        ("*/**/*", "aa/bb", '1'),
+        ("[]", "", '0'),
+        ("[]", "a", 'E'),
+        ("[]", "ab", 'E'),
+        ("[]", "a/b", 'E'),
+        ("[]", "a/b/c", 'E'),
+        ("[]", "b", 'E'),
+        ("[]", "abc/def", 'E'),
+        ("[]", "é", 'E'),
+        ("[]", "a/é", 'E'),
+        ("[]", "é/a", 'E'),
+        ("[]", "a-b", 'E'),
+        ("[]", "ac", 'E'),
+        ("[]", "{a,b}", 'E'),
+        ("[]", "[a]", 'E'),
+        ("[]", "a\\b", 'E'),
+        ("[]", "a/", 'E'),
+        ("[]", "/a", 'E'),
+        ("[]", "a//b", 'E'),
+        ("[]", "aa/bb", 'E'),
+        ("[!]a]", "", '0'),
+        ("[!]a]", "a", 'E'),
+        ("[!]a]", "ab", 'E'),
+        ("[!]a]", "a/b", 'E'),
+        ("[!]a]", "a/b/c", 'E'),
+        ("[!]a]", "b", 'E'),
+        ("[!]a]", "abc/def", 'E'),
+        ("[!]a]", "é", 'E'),
+        ("[!]a]", "a/é", 'E'),
+        ("[!]a]", "é/a", 'E'),
+        ("[!]a]", "a-b", 'E'),
+        ("[!]a]", "ac", 'E'),
+        ("[!]a]", "{a,b}", 'E'),
+        ("[!]a]", "[a]", 'E'),
+        ("[!]a]", "a\\b", 'E'),
+        ("[!]a]", "a/", 'E'),
+        ("[!]a]", "/a", 'E'),
+        ("[!]a]", "a//b", 'E'),
+        ("[!]a]", "aa/bb", 'E'),
+        ("a{b,{c,d}}e", "", '0'),
+        ("a{b,{c,d}}e", "a", '0'),
+        ("a{b,{c,d}}e", "ab", '0'),
+        ("a{b,{c,d}}e", "a/b", '0'),
+        ("a{b,{c,d}}e", "a/b/c", '0'),
+        ("a{b,{c,d}}e", "b", '0'),
+        ("a{b,{c,d}}e", "abc/def", '0'),
+        ("a{b,{c,d}}e", "é", '0'),
+        ("a{b,{c,d}}e", "a/é", '0'),
+        ("a{b,{c,d}}e", "é/a", '0'),
+        ("a{b,{c,d}}e", "a-b", '0'),
+        ("a{b,{c,d}}e", "ac", '0'),
+        ("a{b,{c,d}}e", "{a,b}", '0'),
+        ("a{b,{c,d}}e", "[a]", '0'),
+        ("a{b,{c,d}}e", "a\\b", '0'),
+        ("a{b,{c,d}}e", "a/", '0'),
+        ("a{b,{c,d}}e", "/a", '0'),
+        ("a{b,{c,d}}e", "a//b", '0'),
+        ("a{b,{c,d}}e", "aa/bb", '0'),
+        ("**/{a,b}/*", "", '0'),
+        ("**/{a,b}/*", "a", '0'),
+        ("**/{a,b}/*", "ab", '0'),
+        ("**/{a,b}/*", "a/b", '1'),
+        ("**/{a,b}/*", "a/b/c", '1'),
+        ("**/{a,b}/*", "b", '0'),
+        ("**/{a,b}/*", "abc/def", '0'),
+        ("**/{a,b}/*", "é", '0'),
+        ("**/{a,b}/*", "a/é", '1'),
+        ("**/{a,b}/*", "é/a", '0'),
+        ("**/{a,b}/*", "a-b", '0'),
+        ("**/{a,b}/*", "ac", '0'),
+        ("**/{a,b}/*", "{a,b}", '0'),
+        ("**/{a,b}/*", "[a]", '0'),
+        ("**/{a,b}/*", "a\\b", '0'),
+        ("**/{a,b}/*", "a/", '1'),
+        ("**/{a,b}/*", "/a", '0'),
+        ("**/{a,b}/*", "a//b", '0'),
+        ("**/{a,b}/*", "aa/bb", '0'),
+        ("?[a-z]*", "", '0'),
+        ("?[a-z]*", "a", '0'),
+        ("?[a-z]*", "ab", '1'),
+        ("?[a-z]*", "a/b", '0'),
+        ("?[a-z]*", "a/b/c", '0'),
+        ("?[a-z]*", "b", '0'),
+        ("?[a-z]*", "abc/def", '0'),
+        ("?[a-z]*", "é", '0'),
+        ("?[a-z]*", "a/é", '0'),
+        ("?[a-z]*", "é/a", '0'),
+        ("?[a-z]*", "a-b", '0'),
+        ("?[a-z]*", "ac", '1'),
+        ("?[a-z]*", "{a,b}", '1'),
+        ("?[a-z]*", "[a]", '1'),
+        ("?[a-z]*", "a\\b", '0'),
+        ("?[a-z]*", "a/", '0'),
+        ("?[a-z]*", "/a", '0'),
+        ("?[a-z]*", "a//b", '0'),
+        ("?[a-z]*", "aa/bb", '0'),
+        ("é/*", "", '0'),
+        ("é/*", "a", '0'),
+        ("é/*", "ab", '0'),
+        ("é/*", "a/b", '0'),
+        ("é/*", "a/b/c", '0'),
+        ("é/*", "b", '0'),
+        ("é/*", "abc/def", '0'),
+        ("é/*", "é", '0'),
+        ("é/*", "a/é", '0'),
+        ("é/*", "é/a", '1'),
+        ("é/*", "a-b", '0'),
+        ("é/*", "ac", '0'),
+        ("é/*", "{a,b}", '0'),
+        ("é/*", "[a]", '0'),
+        ("é/*", "a\\b", '0'),
+        ("é/*", "a/", '0'),
+        ("é/*", "/a", '0'),
+        ("é/*", "a//b", '0'),
+        ("é/*", "aa/bb", '0'),
+        ("*/é", "", '0'),
+        ("*/é", "a", '0'),
+        ("*/é", "ab", '0'),
+        ("*/é", "a/b", '0'),
+        ("*/é", "a/b/c", '0'),
+        ("*/é", "b", '0'),
+        ("*/é", "abc/def", '0'),
+        ("*/é", "é", '0'),
+        ("*/é", "a/é", '1'),
+        ("*/é", "é/a", '0'),
+        ("*/é", "a-b", '0'),
+        ("*/é", "ac", '0'),
+        ("*/é", "{a,b}", '0'),
+        ("*/é", "[a]", '0'),
+        ("*/é", "a\\b", '0'),
+        ("*/é", "a/", '0'),
+        ("*/é", "/a", '0'),
+        ("*/é", "a//b", '0'),
+        ("*/é", "aa/bb", '0'),
+        ("a/**/", "", '0'),
+        ("a/**/", "a", '1'),
+        ("a/**/", "ab", '0'),
+        ("a/**/", "a/b", '0'),
+        ("a/**/", "a/b/c", '0'),
+        ("a/**/", "b", '0'),
+        ("a/**/", "abc/def", '0'),
+        ("a/**/", "é", '0'),
+        ("a/**/", "a/é", '0'),
+        ("a/**/", "é/a", '0'),
+        ("a/**/", "a-b", '0'),
+        ("a/**/", "ac", '0'),
+        ("a/**/", "{a,b}", '0'),
+        ("a/**/", "[a]", '0'),
+        ("a/**/", "a\\b", '0'),
+        ("a/**/", "a/", '1'),
+        ("a/**/", "/a", '0'),
+        ("a/**/", "a//b", '0'),
+        ("a/**/", "aa/bb", '0'),
+        ("**/", "", '1'),
+        ("**/", "a", '0'),
+        ("**/", "ab", '0'),
+        ("**/", "a/b", '0'),
+        ("**/", "a/b/c", '0'),
+        ("**/", "b", '0'),
+        ("**/", "abc/def", '0'),
+        ("**/", "é", '0'),
+        ("**/", "a/é", '0'),
+        ("**/", "é/a", '0'),
+        ("**/", "a-b", '0'),
+        ("**/", "ac", '0'),
+        ("**/", "{a,b}", '0'),
+        ("**/", "[a]", '0'),
+        ("**/", "a\\b", '0'),
+        ("**/", "a/", '1'),
+        ("**/", "/a", '0'),
+        ("**/", "a//b", '0'),
+        ("**/", "aa/bb", '0'),
+        ("/**", "", '1'),
+        ("/**", "a", '0'),
+        ("/**", "ab", '0'),
+        ("/**", "a/b", '0'),
+        ("/**", "a/b/c", '0'),
+        ("/**", "b", '0'),
+        ("/**", "abc/def", '0'),
+        ("/**", "é", '0'),
+        ("/**", "a/é", '0'),
+        ("/**", "é/a", '0'),
+        ("/**", "a-b", '0'),
+        ("/**", "ac", '0'),
+        ("/**", "{a,b}", '0'),
+        ("/**", "[a]", '0'),
+        ("/**", "a\\b", '0'),
+        ("/**", "a/", '0'),
+        ("/**", "/a", '1'),
+        ("/**", "a//b", '0'),
+        ("/**", "aa/bb", '0'),
+        ("/*", "", '0'),
+        ("/*", "a", '0'),
+        ("/*", "ab", '0'),
+        ("/*", "a/b", '0'),
+        ("/*", "a/b/c", '0'),
+        ("/*", "b", '0'),
+        ("/*", "abc/def", '0'),
+        ("/*", "é", '0'),
+        ("/*", "a/é", '0'),
+        ("/*", "é/a", '0'),
+        ("/*", "a-b", '0'),
+        ("/*", "ac", '0'),
+        ("/*", "{a,b}", '0'),
+        ("/*", "[a]", '0'),
+        ("/*", "a\\b", '0'),
+        ("/*", "a/", '0'),
+        ("/*", "/a", '1'),
+        ("/*", "a//b", '0'),
+        ("/*", "aa/bb", '0'),
+        ("**a", "", '0'),
+        ("**a", "a", '1'),
+        ("**a", "ab", '0'),
+        ("**a", "a/b", '0'),
+        ("**a", "a/b/c", '0'),
+        ("**a", "b", '0'),
+        ("**a", "abc/def", '0'),
+        ("**a", "é", '0'),
+        ("**a", "a/é", '0'),
+        ("**a", "é/a", '0'),
+        ("**a", "a-b", '0'),
+        ("**a", "ac", '0'),
+        ("**a", "{a,b}", '0'),
+        ("**a", "[a]", '0'),
+        ("**a", "a\\b", '0'),
+        ("**a", "a/", '0'),
+        ("**a", "/a", '0'),
+        ("**a", "a//b", '0'),
+        ("**a", "aa/bb", '0'),
+        ("a**", "", '0'),
+        ("a**", "a", '1'),
+        ("a**", "ab", '1'),
+        ("a**", "a/b", '0'),
+        ("a**", "a/b/c", '0'),
+        ("a**", "b", '0'),
+        ("a**", "abc/def", '0'),
+        ("a**", "é", '0'),
+        ("a**", "a/é", '0'),
+        ("a**", "é/a", '0'),
+        ("a**", "a-b", '1'),
+        ("a**", "ac", '1'),
+        ("a**", "{a,b}", '0'),
+        ("a**", "[a]", '0'),
+        ("a**", "a\\b", '1'),
+        ("a**", "a/", '0'),
+        ("a**", "/a", '0'),
+        ("a**", "a//b", '0'),
+        ("a**", "aa/bb", '0'),
+        ("*a*", "", '0'),
+        ("*a*", "a", '1'),
+        ("*a*", "ab", '1'),
+        ("*a*", "a/b", '0'),
+        ("*a*", "a/b/c", '0'),
+        ("*a*", "b", '0'),
+        ("*a*", "abc/def", '0'),
+        ("*a*", "é", '0'),
+        ("*a*", "a/é", '0'),
+        ("*a*", "é/a", '0'),
+        ("*a*", "a-b", '1'),
+        ("*a*", "ac", '1'),
+        ("*a*", "{a,b}", '1'),
+        ("*a*", "[a]", '1'),
+        ("*a*", "a\\b", '1'),
+        ("*a*", "a/", '0'),
+        ("*a*", "/a", '0'),
+        ("*a*", "a//b", '0'),
+        ("*a*", "aa/bb", '0'),
+        ("{a,b}{c,d}", "", '0'),
+        ("{a,b}{c,d}", "a", '0'),
+        ("{a,b}{c,d}", "ab", '0'),
+        ("{a,b}{c,d}", "a/b", '0'),
+        ("{a,b}{c,d}", "a/b/c", '0'),
+        ("{a,b}{c,d}", "b", '0'),
+        ("{a,b}{c,d}", "abc/def", '0'),
+        ("{a,b}{c,d}", "é", '0'),
+        ("{a,b}{c,d}", "a/é", '0'),
+        ("{a,b}{c,d}", "é/a", '0'),
+        ("{a,b}{c,d}", "a-b", '0'),
+        ("{a,b}{c,d}", "ac", '1'),
+        ("{a,b}{c,d}", "{a,b}", '0'),
+        ("{a,b}{c,d}", "[a]", '0'),
+        ("{a,b}{c,d}", "a\\b", '0'),
+        ("{a,b}{c,d}", "a/", '0'),
+        ("{a,b}{c,d}", "/a", '0'),
+        ("{a,b}{c,d}", "a//b", '0'),
+        ("{a,b}{c,d}", "aa/bb", '0'),
+        ("[a-]", "", '0'),
+        ("[a-]", "a", '1'),
+        ("[a-]", "ab", '0'),
+        ("[a-]", "a/b", '0'),
+        ("[a-]", "a/b/c", '0'),
+        ("[a-]", "b", '0'),
+        ("[a-]", "abc/def", '0'),
+        ("[a-]", "é", '0'),
+        ("[a-]", "a/é", '0'),
+        ("[a-]", "é/a", '0'),
+        ("[a-]", "a-b", '0'),
+        ("[a-]", "ac", '0'),
+        ("[a-]", "{a,b}", '0'),
+        ("[a-]", "[a]", '0'),
+        ("[a-]", "a\\b", '0'),
+        ("[a-]", "a/", '0'),
+        ("[a-]", "/a", '0'),
+        ("[a-]", "a//b", '0'),
+        ("[a-]", "aa/bb", '0'),
+        ("[--z]", "", '0'),
+        ("[--z]", "a", '1'),
+        ("[--z]", "ab", '0'),
+        ("[--z]", "a/b", '0'),
+        ("[--z]", "a/b/c", '0'),
+        ("[--z]", "b", '1'),
+        ("[--z]", "abc/def", '0'),
+        ("[--z]", "é", '0'),
+        ("[--z]", "a/é", '0'),
+        ("[--z]", "é/a", '0'),
+        ("[--z]", "a-b", '0'),
+        ("[--z]", "ac", '0'),
+        ("[--z]", "{a,b}", '0'),
+        ("[--z]", "[a]", '0'),
+        ("[--z]", "a\\b", '0'),
+        ("[--z]", "a/", '0'),
+        ("[--z]", "/a", '0'),
+        ("[--z]", "a//b", '0'),
+        ("[--z]", "aa/bb", '0'),
+        ("[!]", "", '0'),
+        ("[!]", "a", 'E'),
+        ("[!]", "ab", 'E'),
+        ("[!]", "a/b", 'E'),
+        ("[!]", "a/b/c", 'E'),
+        ("[!]", "b", 'E'),
+        ("[!]", "abc/def", 'E'),
+        ("[!]", "é", 'E'),
+        ("[!]", "a/é", 'E'),
+        ("[!]", "é/a", 'E'),
+        ("[!]", "a-b", 'E'),
+        ("[!]", "ac", 'E'),
+        ("[!]", "{a,b}", 'E'),
+        ("[!]", "[a]", 'E'),
+        ("[!]", "a\\b", 'E'),
+        ("[!]", "a/", 'E'),
+        ("[!]", "/a", 'E'),
+        ("[!]", "a//b", 'E'),
+        ("[!]", "aa/bb", 'E'),
+        ("\\[]", "", '0'),
+        ("\\[]", "a", '0'),
+        ("\\[]", "ab", '0'),
+        ("\\[]", "a/b", '0'),
+        ("\\[]", "a/b/c", '0'),
+        ("\\[]", "b", '0'),
+        ("\\[]", "abc/def", '0'),
+        ("\\[]", "é", '0'),
+        ("\\[]", "a/é", '0'),
+        ("\\[]", "é/a", '0'),
+        ("\\[]", "a-b", '0'),
+        ("\\[]", "ac", '0'),
+        ("\\[]", "{a,b}", '0'),
+        ("\\[]", "[a]", '0'),
+        ("\\[]", "a\\b", '0'),
+        ("\\[]", "a/", '0'),
+        ("\\[]", "/a", '0'),
+        ("\\[]", "a//b", '0'),
+        ("\\[]", "aa/bb", '0'),
+    ];
+
+    #[test]
+    fn doublestar_matches_golden_matrix() {
+        for (pattern, name, want) in GOLDEN_MATRIX {
+            let got = match match_doublestar_checked(pattern, name) {
+                Ok(true) => '1',
+                Ok(false) => '0',
+                Err(_) => 'E',
+            };
+            assert_eq!(got, *want, "pattern {:?} name {:?}", pattern, name);
+        }
     }
 }

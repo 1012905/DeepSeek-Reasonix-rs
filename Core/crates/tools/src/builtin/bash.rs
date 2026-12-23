@@ -393,6 +393,111 @@ fn cancel_from(ctx: &CallContext) -> Option<CancelToken> {
     ctx.value()?.downcast_ref::<CancelToken>().cloned()
 }
 
+/// Why the host stopped a call before any process started, in the shape the
+/// execution record needs: a message, the refusing phase, the typed refusal.
+struct BeforeLaunch {
+    message: String,
+    phase: ShellPhase,
+    refusal: Option<Box<Refusal>>,
+}
+
+impl BeforeLaunch {
+    fn new(message: String) -> Self {
+        Self {
+            message,
+            phase: ShellPhase::Preflight,
+            refusal: None,
+        }
+    }
+
+    fn refused(refusal: Refusal) -> Self {
+        Self {
+            message: refusal.to_string(),
+            phase: ShellPhase::Preflight,
+            refusal: Some(Box::new(refusal)),
+        }
+    }
+}
+
+/// The state armed before a launch and read after it: the sandbox wrap, the
+/// pipe-status probe, the NUL watch, and the egress token if one was issued.
+struct LaunchPlan {
+    spec: Spec,
+    probe: PipeStatusProbe,
+    nul: NulWatch,
+    prepared: Prepared,
+    egress_route: Option<Arc<dyn sandbox::EgressRoute>>,
+}
+
+impl LaunchPlan {
+    /// Issue the egress token the wrapped child reads, for a sandboxed run
+    /// that asked for network and has a route to issue it against.
+    fn arm_egress(&mut self) {
+        if !(self.prepared.wrapped && self.spec.network) {
+            return;
+        }
+        let Some(route) = self.spec.egress.clone() else {
+            return;
+        };
+        let token = reasonix_safety::egress::new_token();
+        self.prepared.env_overrides.extend(route.env(&token));
+        self.prepared.egress_token = token;
+        self.egress_route = Some(route);
+    }
+}
+
+/// The command refusals that need no launch state: an empty command, and a
+/// chain operator the resolved shell cannot parse.
+fn preflight_command(sh: &Shell, p: &Params) -> Result<(), BeforeLaunch> {
+    if p.command.is_empty() {
+        return Err(BeforeLaunch::new(String::from("command is required")));
+    }
+    if !sh.supports_chaining()
+        && (has_unquoted_seq(&p.command, "&&") || has_unquoted_seq(&p.command, "||"))
+    {
+        return Err(BeforeLaunch::new(String::from(
+            "this shell is Windows PowerShell, which does not parse '&&' or '||'. \
+             Sequence with ';' (both run regardless of the first's result), use 'if ($?) { ... }' for \
+             conditional chaining, or issue the commands as separate calls",
+        )));
+    }
+    Ok(())
+}
+
+/// What the host can say about the phase a run stopped in, from the state it
+/// reached and whether a process ever started.
+fn failure_phase(state: ShellState, started: bool) -> ShellPhase {
+    match state {
+        ShellState::TimedOut => ShellPhase::Timeout,
+        ShellState::Cancelled => ShellPhase::Cancellation,
+        ShellState::Failed if !started => ShellPhase::Launch,
+        ShellState::Failed => ShellPhase::Execution,
+        ShellState::NotRun => ShellPhase::Launch,
+        _ => ShellPhase::Execution,
+    }
+}
+
+/// The trust-domain read of a finished run: state plus phase decides whether
+/// the command may have written anything.
+fn mutation_risk(state: ShellState, phase: Option<ShellPhase>) -> MutationRisk {
+    match state {
+        ShellState::Completed => MutationRisk::MayHaveCompleted,
+        ShellState::NotRun => MutationRisk::NotStarted,
+        ShellState::Failed
+            if matches!(
+                phase,
+                Some(ShellPhase::Launch) | Some(ShellPhase::Preflight)
+            ) =>
+        {
+            MutationRisk::NotStarted
+        }
+        ShellState::Failed | ShellState::TimedOut | ShellState::Cancelled => {
+            MutationRisk::MayBePartial
+        }
+        _ => MutationRisk::Unknown,
+    }
+}
+
 impl BashTool {
     /// The full execution pipeline (Go `ExecuteDetailed`).
     #[allow(clippy::result_large_err)]
@@ -411,20 +516,17 @@ impl BashTool {
 
         // Records a call the host stopped before any process started (Go
         // `notRun` / `refusedBeforeLaunch`).
-        let not_run = |ex: ShellExecution,
-                       message: String,
-                       phase: ShellPhase,
-                       refusal: Option<Refusal>| BashError {
-            message,
+        let not_run = |ex: ShellExecution, stop: BeforeLaunch| BashError {
+            message: stop.message,
             output: String::new(),
             execution: ShellExecution {
                 state: Some(ShellState::NotRun),
-                failure_phase: Some(phase),
+                failure_phase: Some(stop.phase),
                 mutation_risk: Some(MutationRisk::NotStarted),
                 duration_ms: duration_ms(start.elapsed()),
                 ..ex
             },
-            refusal,
+            refusal: stop.refusal.map(|boxed| *boxed),
         };
 
         let p = match Params::parse(args) {
@@ -432,42 +534,72 @@ impl BashTool {
             Err(detail) => {
                 return Err(not_run(
                     ex,
-                    format!("invalid args: {detail}"),
-                    ShellPhase::Preflight,
-                    None,
+                    BeforeLaunch::new(format!("invalid args: {detail}")),
                 ));
             }
         };
-        if p.command.is_empty() {
-            return Err(not_run(
-                ex,
-                String::from("command is required"),
-                ShellPhase::Preflight,
-                None,
-            ));
+        if let Err(stop) = preflight_command(&sh, &p) {
+            return Err(not_run(ex, stop));
         }
-        if !sh.supports_chaining()
-            && (has_unquoted_seq(&p.command, "&&") || has_unquoted_seq(&p.command, "||"))
-        {
-            return Err(not_run(
-                ex,
-                String::from(
-                    "this shell is Windows PowerShell, which does not parse '&&' or '||'. \
-                     Sequence with ';' (both run regardless of the first's result), use 'if ($?) { ... }' for \
-                     conditional chaining, or issue the commands as separate calls",
-                ),
-                ShellPhase::Preflight,
-                None,
-            ));
+        let mut plan = match self.arm_launch(&sh, &p) {
+            Ok(plan) => plan,
+            Err(stop) => return Err(not_run(ex, stop)),
+        };
+        plan.arm_egress();
+        if let Err(stop) = self.refuse_before_launch(&sh, &plan, &p) {
+            return Err(not_run(ex, stop));
         }
 
+        let cmd_env = child_env(&plan.spec, &plan.prepared);
+        let result = run_foreground(
+            super::bashrun::Request {
+                argv: plan.prepared.argv.clone(),
+                dir: self.work_dir.clone(),
+                env: cmd_env,
+                timeout: self.foreground_timeout(p.timeout_seconds),
+                wait_delay: Duration::from_secs(5),
+                progress: progress_from(ctx),
+            },
+            cancel,
+        );
+
+        let (combined, tail, pipe_status) =
+            plan.probe.harvest(&result.combined, &result.output_tail);
+        ex.pipe_status = pipe_status;
+        ex.state = Some(result.state);
+        ex.failure_phase = Some(failure_phase(result.state, result.started));
+        ex.exit_code = result.exit_code;
+        ex.output_tail = (!tail.is_empty()).then_some(tail);
+        ex.mutation_risk = Some(mutation_risk(result.state, ex.failure_phase));
+        ex.duration_ms = duration_ms(start.elapsed());
+
+        let message = self.run_message(result.err.as_ref(), p.timeout_seconds);
+        let out = self.annotate(&plan, &p.command, &combined);
+        if result.state == ShellState::Completed {
+            return Ok(DetailedResult {
+                output: out,
+                images: Vec::new(),
+                execution: Some(ex),
+            });
+        }
+        Err(BashError {
+            message,
+            output: out,
+            execution: ex,
+            refusal: None,
+        })
+    }
+
+    /// The arming every launch path shares, ending at the sandbox seam that
+    /// refuses an enforcing spec which could not wrap.
+    fn arm_launch(&self, sh: &Shell, p: &Params) -> Result<LaunchPlan, BeforeLaunch> {
         // The pipe-status probe and the NUL watch arm before any launch
         // path: the NUL pre-check must see the directory before this
         // command can create the file.
         let probe =
             PipeStatusProbe::arm(sh.kind == ShellKind::Bash, &p.command, p.run_in_background);
         let launch = probe.wrap(&p.command);
-        let nul: NulWatch = arm_nul_watch(sh.kind, &self.work_dir);
+        let nul = arm_nul_watch(sh.kind, &self.work_dir);
 
         // Pin the session-private temporary generation before any launch
         // path so foreground, background, and host-terminal runs share one
@@ -482,10 +614,10 @@ impl BashTool {
         // fails closed here instead of running unconfined.
         let mut spec = self.spec.clone();
         spec.session_temp = session_dir.clone();
-        let (argv, wrapped) = sandbox::command(&spec, &sh, &launch);
+        let (argv, wrapped) = sandbox::command(&spec, sh, &launch);
         let linux_sandboxed = wrapped && !session_dir.is_empty() && cfg!(target_os = "linux");
         let env_overrides = sandbox::session_temp_env(&session_dir, linux_sandboxed);
-        let mut prepared = Prepared {
+        let prepared = Prepared {
             argv,
             wrapped,
             session_temp: session_dir,
@@ -494,174 +626,91 @@ impl BashTool {
             egress_token: String::new(),
         };
         if spec.enforce() && !prepared.wrapped {
-            return Err(not_run(
-                ex,
-                sandbox::unavailable_message(),
-                ShellPhase::Preflight,
-                None,
-            ));
+            return Err(BeforeLaunch::new(sandbox::unavailable_message()));
         }
-        let mut egress_route: Option<Arc<dyn sandbox::EgressRoute>> = None;
-        if prepared.wrapped
-            && spec.network
-            && let Some(route) = spec.egress.clone()
-        {
-            let token = reasonix_safety::egress::new_token();
-            prepared.env_overrides.extend(route.env(&token));
-            prepared.egress_token = token;
-            egress_route = Some(route);
-        }
+        Ok(LaunchPlan {
+            spec,
+            probe,
+            nul,
+            prepared,
+            egress_route: None,
+        })
+    }
 
+    /// The refusals that read the command as written, raised after the launch
+    /// ceiling and before the process starts.
+    fn refuse_before_launch(
+        &self,
+        sh: &Shell,
+        plan: &LaunchPlan,
+        p: &Params,
+    ) -> Result<(), BeforeLaunch> {
         if let Some(refs) = &self.external_refs
             && let Some(first) = refs.tokens_in(&p.command).first()
         {
-            return Err(not_run(
-                ex,
-                format!(
-                    "{first} is this session's read-only reference to a folder outside the workspace, \
-                     not a path on disk — bash cannot reach it. read_file, ls, glob and grep resolve these; \
-                     use one of them"
-                ),
-                ShellPhase::Preflight,
-                None,
-            ));
+            return Err(BeforeLaunch::new(format!(
+                "{first} is this session's read-only reference to a folder outside the workspace, \
+                 not a path on disk — bash cannot reach it. read_file, ls, glob and grep resolve these; \
+                 use one of them"
+            )));
         }
-
-        if let Err(refusal) = check_command_line(&prepared.argv) {
-            return Err(not_run(
-                ex,
-                refusal.to_string(),
-                ShellPhase::Preflight,
-                Some(refusal),
-            ));
+        if let Err(refusal) = check_command_line(&plan.prepared.argv) {
+            return Err(BeforeLaunch::refused(refusal));
         }
-
-        // The destructive-delete guard runs after the launch ceiling: both
-        // refuse before the process starts, and the delete guard reads the
-        // command as written, not the wrapped argv.
         let delete_guard = super::bash_delete::DeleteGuard {
             work_dir: &self.work_dir,
-            write_roots: &spec.write_roots,
-            session_temp: (!prepared.session_temp.is_empty())
-                .then_some(prepared.session_temp.as_str()),
+            write_roots: &plan.spec.write_roots,
+            session_temp: (!plan.prepared.session_temp.is_empty())
+                .then_some(plan.prepared.session_temp.as_str()),
             shell_kind: sh.kind,
         };
         if let Err(refusal) =
             super::bash_delete::refuse_destructive_delete(&delete_guard, &p.command)
         {
-            return Err(not_run(
-                ex,
-                refusal.to_string(),
-                ShellPhase::Preflight,
-                Some(refusal),
-            ));
+            return Err(BeforeLaunch::refused(refusal));
         }
-
         if p.run_in_background {
             // Background jobs own the lease and the streaming buffer; this
             // slice carries no job manager, so the call refuses exactly as
             // Go does when the context carries none.
-            return Err(not_run(
-                ex,
-                String::from("background execution is not available in this context"),
-                ShellPhase::Dependency,
-                None,
-            ));
+            return Err(BeforeLaunch {
+                message: String::from("background execution is not available in this context"),
+                phase: ShellPhase::Dependency,
+                refusal: None,
+            });
         }
+        Ok(())
+    }
 
-        let cmd_env = child_env(&spec, &prepared);
-        let result = run_foreground(
-            super::bashrun::Request {
-                argv: prepared.argv.clone(),
-                dir: self.work_dir.clone(),
-                env: cmd_env,
-                timeout: self.foreground_timeout(p.timeout_seconds),
-                wait_delay: Duration::from_secs(5),
-                progress: progress_from(ctx),
-            },
-            cancel,
-        );
-
-        let (combined, tail, pipe_status) = probe.harvest(&result.combined, &result.output_tail);
-        ex.pipe_status = pipe_status;
-        ex.state = Some(result.state);
-        ex.failure_phase = Some(match result.state {
-            ShellState::TimedOut => ShellPhase::Timeout,
-            ShellState::Cancelled => ShellPhase::Cancellation,
-            ShellState::Failed if !result.started => ShellPhase::Launch,
-            ShellState::Failed => ShellPhase::Execution,
-            ShellState::NotRun => ShellPhase::Launch,
-            _ => ShellPhase::Execution,
-        });
-        ex.exit_code = result.exit_code;
-        ex.output_tail = (!tail.is_empty()).then_some(tail);
-        ex.mutation_risk = Some(match result.state {
-            ShellState::Completed => MutationRisk::MayHaveCompleted,
-            ShellState::NotRun => MutationRisk::NotStarted,
-            ShellState::Failed
-                if matches!(
-                    ex.failure_phase,
-                    Some(ShellPhase::Launch) | Some(ShellPhase::Preflight)
-                ) =>
-            {
-                MutationRisk::NotStarted
-            }
-            ShellState::Failed | ShellState::TimedOut | ShellState::Cancelled => {
-                MutationRisk::MayBePartial
-            }
-            _ => MutationRisk::Unknown,
-        });
-        ex.duration_ms = duration_ms(start.elapsed());
-
-        let message = match result.err.clone() {
-            Some(RunError::Timeout { .. }) => format!(
-                "{}; {}",
-                result
-                    .err
-                    .as_ref()
-                    .map(|e| e.to_string())
-                    .unwrap_or_default(),
-                self.timeout_exit(p.timeout_seconds)
-            ),
-            Some(RunError::Exit { .. }) => {
-                format!(
-                    "command exited: {}",
-                    result
-                        .err
-                        .as_ref()
-                        .map(|e| e.to_string())
-                        .unwrap_or_default()
-                )
-            }
-            Some(err) => err.to_string(),
-            None => String::new(),
+    /// The failure sentence, naming whose deadline fired on a timeout.
+    fn run_message(&self, err: Option<&RunError>, sec: i64) -> String {
+        let Some(err) = err else {
+            return String::new();
         };
+        match err {
+            RunError::Timeout { .. } => format!("{}; {}", err, self.timeout_exit(sec)),
+            RunError::Exit { .. } => format!("command exited: {err}"),
+            other => other.to_string(),
+        }
+    }
 
+    /// Command output plus the three host notes the model must see, appended
+    /// in the order Go appends them.
+    fn annotate(&self, plan: &LaunchPlan, command: &str, combined: &str) -> String {
         let hint = self
             .guard
             .as_ref()
-            .map(|g| g.command_hint(&self.work_dir, &p.command))
+            .map(|g| g.command_hint(&self.work_dir, command))
             .unwrap_or_default();
-        let out = append_session_data_hint(
-            &append_session_data_hint(
-                &confinement_notes(&combined, &prepared.egress_token, egress_route.as_deref()),
-                &hint,
+        let noted = append_session_data_hint(
+            &confinement_notes(
+                combined,
+                &plan.prepared.egress_token,
+                plan.egress_route.as_deref(),
             ),
-            &nul.note(),
+            &hint,
         );
-        if result.state == ShellState::Completed {
-            return Ok(DetailedResult {
-                output: out,
-                images: Vec::new(),
-                execution: Some(ex),
-            });
-        }
-        Err(BashError {
-            message,
-            output: out,
-            execution: ex,
-            refusal: None,
-        })
+        append_session_data_hint(&noted, &plan.nul.note())
     }
 }
 

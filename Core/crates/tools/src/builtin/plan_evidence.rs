@@ -130,10 +130,9 @@ fn segment_completed(todos: &[TodoItem], seg: Segment) -> bool {
     (seg.head..seg.end).all(|i| todo_status(&todos[i].status) == "completed")
 }
 
-/// Validates the task-list state machine promised by `todo_write`: at most one
-/// item in progress, completed work forms a serial prefix, pending work follows
-/// the current item. Segment-aware for two-level lists (Go `ValidateSerialTodos`).
-pub fn validate_serial_todos(todos: &[TodoItem]) -> Result<(), String> {
+/// The status vocabulary and its single-current rule, checked before the
+/// ordering of the list means anything.
+fn check_todo_statuses(todos: &[TodoItem]) -> Result<(), String> {
     let mut ip_seen = false;
     for (i, todo) in todos.iter().enumerate() {
         match todo_status(&todo.status) {
@@ -158,6 +157,14 @@ pub fn validate_serial_todos(todos: &[TodoItem]) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+/// Validates the task-list state machine promised by `todo_write`: at most one
+/// item in progress, completed work forms a serial prefix, pending work follows
+/// the current item. Segment-aware for two-level lists (Go `ValidateSerialTodos`).
+pub fn validate_serial_todos(todos: &[TodoItem]) -> Result<(), String> {
+    check_todo_statuses(todos)?;
 
     if !todos.is_empty() && todos[0].level == 1 {
         return Err(format!(

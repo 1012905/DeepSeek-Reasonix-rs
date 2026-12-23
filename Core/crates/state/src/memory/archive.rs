@@ -223,8 +223,7 @@ pub(crate) fn restore_archived(store: &Store, archive_path: &Path) -> Result<Sav
 
 fn sweep_restore_staging(store: &Store) -> Result<(), Error> {
     for base in store.dirs() {
-        if base.as_os_str().is_empty() || base.to_str().is_some_and(|value| value.trim().is_empty())
-        {
+        if blank_directory(&base) {
             continue;
         }
         let base_root = match Root::open(&base) {

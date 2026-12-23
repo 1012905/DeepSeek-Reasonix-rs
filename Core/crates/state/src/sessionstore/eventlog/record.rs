@@ -254,6 +254,10 @@ where
 /// this family of writers: four-digit year, bounded calendar fields,
 /// optional fraction with at least one digit, and either Z or a
 /// signed hh:mm offset. Returns None for anything else.
+/// Fixed positions the Go RFC3339 subset pins: date and time separators.
+const GO_RFC3339_SEPARATORS: [(usize, u8); 5] =
+    [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];
+
 pub(crate) fn parse_go_rfc3339(s: &str) -> Option<DateTime<FixedOffset>> {
     let b = s.as_bytes();
     if b.len() < 19 {
@@ -269,7 +273,10 @@ pub(crate) fn parse_go_rfc3339(s: &str) -> Option<DateTime<FixedOffset>> {
         }
         Some(n)
     };
-    if b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+    if GO_RFC3339_SEPARATORS
+        .iter()
+        .any(|&(at, want)| b[at] != want)
+    {
         return None;
     }
     let year = digits(0..4)?;

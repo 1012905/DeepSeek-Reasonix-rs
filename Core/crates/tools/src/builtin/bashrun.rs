@@ -137,6 +137,16 @@ impl CancelToken {
     }
 }
 
+/// The caller's interrupt, read at the instant the wait loop polls it.
+fn cancel_fired(token: Option<&CancelToken>) -> bool {
+    token.is_some_and(CancelToken::cancelled)
+}
+
+/// The command's own budget, read at the instant the wait loop polls it.
+fn deadline_expired(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|d| Instant::now() >= d)
+}
+
 /// Starts the process, captures combined stdout/stderr, and classifies
 /// timeout / cancel / launch / execution failures.
 pub fn run_foreground(req: Request, cancel: Option<&CancelToken>) -> Result {
@@ -208,15 +218,11 @@ pub fn run_foreground(req: Request, cancel: Option<&CancelToken>) -> Result {
     let mut timed_out = false;
     let mut cancelled = false;
     loop {
-        if let Some(token) = cancel
-            && token.cancelled()
-        {
+        if cancel_fired(cancel) {
             cancelled = true;
             break;
         }
-        if let Some(d) = deadline
-            && Instant::now() >= d
-        {
+        if deadline_expired(deadline) {
             timed_out = true;
             break;
         }

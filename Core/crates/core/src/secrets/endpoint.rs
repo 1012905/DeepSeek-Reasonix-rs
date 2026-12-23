@@ -290,36 +290,55 @@ fn project_value(value: &str, depth: usize) -> String {
         }
     }
     // Percent-encoded values recurse on their decoded form.
-    match url::query_unescape(value) {
-        Err(_) => return ENDPOINT_REDACTED.to_string(),
-        Ok(decoded) => {
-            if decoded != value && value.contains('%') {
-                let projected = project_value(&decoded, depth + 1);
-                if projected != decoded {
-                    return projected;
-                }
-            }
-        }
+    if let Some(projected) = decoded_projection(value, depth) {
+        return projected;
     }
     // Shell-shaped values are parsed and their argv projected; a command
     // that only survives projection unchanged round-trips exactly.
-    if trimmed.chars().any(char::is_whitespace) {
-        let normalized: String = trimmed
-            .chars()
-            .map(|r| if r.is_whitespace() { ' ' } else { r })
-            .collect();
-        let command = match parse_static_command(&normalized, StaticCommandPolicy::default()) {
-            Ok(c) => c,
-            Err(_) => return ENDPOINT_REDACTED.to_string(),
-        };
-        if command.argv.len() > 1 {
-            let projected = project_args(&command.argv, depth + 1);
-            if projected.iter().zip(&command.argv).any(|(p, a)| p != a) {
-                return ENDPOINT_REDACTED.to_string();
-            }
-        }
+    if let Some(reduced) = shell_projection(trimmed, depth) {
+        return reduced;
     }
     value.to_string()
+}
+
+/// A percent-encoded value recurses on its decoded form: an undecodable value
+/// redacts, and a decoded form that projects differently replaces the original.
+fn decoded_projection(value: &str, depth: usize) -> Option<String> {
+    let decoded = match url::query_unescape(value) {
+        Err(_) => return Some(ENDPOINT_REDACTED.to_string()),
+        Ok(decoded) => decoded,
+    };
+    if decoded != value && value.contains('%') {
+        let projected = project_value(&decoded, depth + 1);
+        if projected != decoded {
+            return Some(projected);
+        }
+    }
+    None
+}
+
+/// A value carrying whitespace reads as a command line: it redacts when the
+/// static parse fails or the argv projection changes, and keeps its original
+/// spelling when every argument survives.
+fn shell_projection(trimmed: &str, depth: usize) -> Option<String> {
+    if !trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let normalized: String = trimmed
+        .chars()
+        .map(|r| if r.is_whitespace() { ' ' } else { r })
+        .collect();
+    let command = match parse_static_command(&normalized, StaticCommandPolicy::default()) {
+        Ok(c) => c,
+        Err(_) => return Some(ENDPOINT_REDACTED.to_string()),
+    };
+    if command.argv.len() > 1 {
+        let projected = project_args(&command.argv, depth + 1);
+        if projected.iter().zip(&command.argv).any(|(p, a)| p != a) {
+            return Some(ENDPOINT_REDACTED.to_string());
+        }
+    }
+    None
 }
 
 /// RedactConfigMap projects a configuration map without mutating the

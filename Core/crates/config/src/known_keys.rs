@@ -472,6 +472,68 @@ fn segment_matches(segments: &[&str], pattern: &[&str]) -> bool {
             .all(|(left, right)| left == right)
 }
 
+/// Addresses whose declared keys nobody enumerates: any name is accepted.
+const OPEN_TABLES: &[&[&str]] = &[
+    &["storage"],
+    &["bot"],
+    &["providers", "prices"],
+    &["providers", "extra_body"],
+    &["providers", "headers"],
+    &["providers", "model_aliases"],
+    &["plugins", "env"],
+    &["plugins", "headers"],
+    &["plugins", "tool_timeout_seconds"],
+    &["tools", "mcp_load"],
+    &["environment", "tools"],
+    &["desktop", "surface_slots"],
+    &["agent", "subagent_models"],
+    &["agent", "subagent_efforts"],
+];
+
+/// Each typed table address and the key set it declares. Order is free: no two
+/// rows address the same path.
+const TYPED_TABLES: &[(&[&str], &[&str])] = &[
+    (&["ui"], UI_KEYS),
+    (&["cli"], CLI_KEYS),
+    (&["desktop"], DESKTOP_KEYS),
+    (&["desktop", "appearance"], APPEARANCE_KEYS),
+    (&["desktop", "appearance", "wallpaper"], WALLPAPER_KEYS),
+    (&["telemetry"], TELEMETRY_KEYS),
+    (&["billing"], BILLING_KEYS),
+    (&["notifications"], NOTIFICATIONS_KEYS),
+    (&["notifications", "phone"], PHONE_KEYS),
+    (&["progress_watch"], PROGRESS_WATCH_KEYS),
+    (&["auto_archive"], AUTO_ARCHIVE_KEYS),
+    (&["agent"], AGENT_KEYS),
+    (&["agent", "persona"], PERSONA_KEYS),
+    (&["providers"], PROVIDER_KEYS),
+    (&["providers", "price"], PRICING_KEYS),
+    (&["tools"], TOOLS_KEYS),
+    (&["tools", "shell"], SHELL_KEYS),
+    (&["permissions"], PERMISSIONS_KEYS),
+    (&["sandbox"], SANDBOX_KEYS),
+    (&["network"], NETWORK_KEYS),
+    (&["network", "proxy"], NETWORK_PROXY_KEYS),
+    (&["environment"], ENVIRONMENT_KEYS),
+    (&["plugins"], PLUGIN_KEYS),
+    (&["skills"], SKILLS_KEYS),
+    (&["memory"], MEMORY_KEYS),
+    (&["statusline"], STATUSLINE_KEYS),
+    (&["lsp"], LSP_KEYS),
+    (&["lsp", "servers"], LSP_SERVER_KEYS),
+    (&["browser"], BROWSER_KEYS),
+    (&["serve"], SERVE_KEYS),
+    (&["attachments"], ATTACHMENTS_KEYS),
+    (&["secrets"], SECRETS_KEYS),
+    (&["remote"], REMOTE_KEYS),
+    (&["remote", "hosts"], REMOTE_HOST_KEYS),
+    (&["remote", "hosts", "forwards"], REMOTE_FORWARD_KEYS),
+    (&["peers"], PEERS_KEYS),
+    (&["observability"], OBSERVABILITY_KEYS),
+    (&["observability", "otlp"], OTLP_KEYS),
+    (&["mods"], MODS_KEYS),
+];
+
 /// The declared keys of the table `path` addresses, `None` when the table is
 /// outside the typed surface (the caller then falls back to its render tree).
 pub fn known_keys_at(path: &TomlPath) -> Option<&'static [&'static str]> {
@@ -493,66 +555,13 @@ pub fn known_keys_at(path: &TomlPath) -> Option<&'static [&'static str]> {
         };
     }
     let keys = segments.as_slice();
-    if segment_matches(keys, &["storage"]) || segment_matches(keys, &["bot"]) {
+    if OPEN_TABLES.iter().any(|table| segment_matches(keys, table)) {
         return Some(ANY_KEYS);
     }
-    if segment_matches(keys, &["providers", "prices"])
-        || segment_matches(keys, &["providers", "extra_body"])
-        || segment_matches(keys, &["providers", "headers"])
-        || segment_matches(keys, &["providers", "model_aliases"])
-        || segment_matches(keys, &["plugins", "env"])
-        || segment_matches(keys, &["plugins", "headers"])
-        || segment_matches(keys, &["plugins", "tool_timeout_seconds"])
-        || segment_matches(keys, &["tools", "mcp_load"])
-        || segment_matches(keys, &["environment", "tools"])
-        || segment_matches(keys, &["desktop", "surface_slots"])
-        || segment_matches(keys, &["agent", "subagent_models"])
-        || segment_matches(keys, &["agent", "subagent_efforts"])
-    {
-        return Some(ANY_KEYS);
-    }
-    match keys {
-        ["ui"] => Some(UI_KEYS),
-        ["cli"] => Some(CLI_KEYS),
-        ["desktop"] => Some(DESKTOP_KEYS),
-        ["desktop", "appearance"] => Some(APPEARANCE_KEYS),
-        ["desktop", "appearance", "wallpaper"] => Some(WALLPAPER_KEYS),
-        ["telemetry"] => Some(TELEMETRY_KEYS),
-        ["billing"] => Some(BILLING_KEYS),
-        ["notifications"] => Some(NOTIFICATIONS_KEYS),
-        ["notifications", "phone"] => Some(PHONE_KEYS),
-        ["progress_watch"] => Some(PROGRESS_WATCH_KEYS),
-        ["auto_archive"] => Some(AUTO_ARCHIVE_KEYS),
-        ["agent"] => Some(AGENT_KEYS),
-        ["agent", "persona"] => Some(PERSONA_KEYS),
-        ["providers"] => Some(PROVIDER_KEYS),
-        ["providers", "price"] => Some(PRICING_KEYS),
-        ["tools"] => Some(TOOLS_KEYS),
-        ["tools", "shell"] => Some(SHELL_KEYS),
-        ["permissions"] => Some(PERMISSIONS_KEYS),
-        ["sandbox"] => Some(SANDBOX_KEYS),
-        ["network"] => Some(NETWORK_KEYS),
-        ["network", "proxy"] => Some(NETWORK_PROXY_KEYS),
-        ["environment"] => Some(ENVIRONMENT_KEYS),
-        ["plugins"] => Some(PLUGIN_KEYS),
-        ["skills"] => Some(SKILLS_KEYS),
-        ["memory"] => Some(MEMORY_KEYS),
-        ["statusline"] => Some(STATUSLINE_KEYS),
-        ["lsp"] => Some(LSP_KEYS),
-        ["lsp", "servers"] => Some(LSP_SERVER_KEYS),
-        ["browser"] => Some(BROWSER_KEYS),
-        ["serve"] => Some(SERVE_KEYS),
-        ["attachments"] => Some(ATTACHMENTS_KEYS),
-        ["secrets"] => Some(SECRETS_KEYS),
-        ["remote"] => Some(REMOTE_KEYS),
-        ["remote", "hosts"] => Some(REMOTE_HOST_KEYS),
-        ["remote", "hosts", "forwards"] => Some(REMOTE_FORWARD_KEYS),
-        ["peers"] => Some(PEERS_KEYS),
-        ["observability"] => Some(OBSERVABILITY_KEYS),
-        ["observability", "otlp"] => Some(OTLP_KEYS),
-        ["mods"] => Some(MODS_KEYS),
-        _ => None,
-    }
+    TYPED_TABLES
+        .iter()
+        .find(|table| segment_matches(keys, table.0))
+        .map(|table| table.1)
 }
 
 /// Whether `key` is declared at `path`; `None` means the table is unported.

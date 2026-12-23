@@ -983,35 +983,55 @@ pub fn normalize_effort(entry: &ProviderEntry, raw: &str) -> Result<String, Effo
             return Ok(mapped.clone());
         }
     }
-    match reasoning_protocol_for_entry(entry).as_str() {
-        PROTOCOL_DEEPSEEK => return normalize_deepseek_reasoning_effort(entry, &level),
-        PROTOCOL_OPENAI => return normalize_openai_reasoning_effort(entry, &level),
-        PROTOCOL_KIMI_K3 => return normalize_kimi_k3_reasoning_effort(&level),
-        PROTOCOL_GLM => return normalize_zhipu_effort(entry, &level),
-        PROTOCOL_ANTHROPIC => return normalize_anthropic_effort(&level),
-        _ => {}
-    }
-    if is_minimax_entry(entry) {
-        return normalize_minimax_binary_effort(&level);
-    }
-    if is_zhipu_entry(entry) {
-        return normalize_zhipu_effort(entry, &level);
-    }
-    if is_longcat_entry(entry) {
-        return normalize_binary_thinking(&level);
-    }
-    if is_ollama_cloud_entry(entry) {
-        return match level.as_str() {
-            "none" | "disabled" | "off" => Ok("none".to_owned()),
-            "low" | "medium" | "high" | "max" => Ok(level),
-            "xhigh" => Ok("max".to_owned()),
-            _ => Err(effort_error("usage: /effort auto|none|low|medium|high|max")),
-        };
-    }
-    if entry_kind(entry) == "anthropic" {
-        return normalize_binary_thinking(&level);
+    if let Some(result) = normalize_by_contract(entry, &level) {
+        return result;
     }
     Err(effort_not_configurable_error(entry))
+}
+
+/// Which depth normalizer the entry's own contract implies: its reasoning
+/// protocol first, then the vendor families that carry no protocol marker.
+fn normalize_by_contract(
+    entry: &ProviderEntry,
+    level: &str,
+) -> Option<Result<String, EffortError>> {
+    let normalized = match reasoning_protocol_for_entry(entry).as_str() {
+        PROTOCOL_DEEPSEEK => normalize_deepseek_reasoning_effort(entry, level),
+        PROTOCOL_OPENAI => normalize_openai_reasoning_effort(entry, level),
+        PROTOCOL_KIMI_K3 => normalize_kimi_k3_reasoning_effort(level),
+        PROTOCOL_GLM => normalize_zhipu_effort(entry, level),
+        PROTOCOL_ANTHROPIC => normalize_anthropic_effort(level),
+        _ => return normalize_vendor_family(entry, level),
+    };
+    Some(normalized)
+}
+
+/// Vendor families with no reasoning-protocol marker of their own.
+fn normalize_vendor_family(
+    entry: &ProviderEntry,
+    level: &str,
+) -> Option<Result<String, EffortError>> {
+    if is_minimax_entry(entry) {
+        return Some(normalize_minimax_binary_effort(level));
+    }
+    if is_zhipu_entry(entry) {
+        return Some(normalize_zhipu_effort(entry, level));
+    }
+    if is_longcat_entry(entry) {
+        return Some(normalize_binary_thinking(level));
+    }
+    if is_ollama_cloud_entry(entry) {
+        return Some(match level {
+            "none" | "disabled" | "off" => Ok("none".to_owned()),
+            "low" | "medium" | "high" | "max" => Ok(level.to_owned()),
+            "xhigh" => Ok("max".to_owned()),
+            _ => Err(effort_error("usage: /effort auto|none|low|medium|high|max")),
+        });
+    }
+    if entry_kind(entry) == "anthropic" {
+        return Some(normalize_binary_thinking(level));
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------

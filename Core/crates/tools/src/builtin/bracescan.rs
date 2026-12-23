@@ -133,6 +133,11 @@ pub struct BracePair {
     pub close_line: i32,
 }
 
+/// The `*/` that closes a block comment, read at the byte the scanner stopped on.
+fn block_comment_terminator(bytes: &[u8], i: usize) -> bool {
+    bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/'
+}
+
 /// `bracePairsByLine`: matching `{`/`}` pairs with their line numbers.
 /// Braces inside single/double/backtick strings, line comments, or block
 /// comments are ignored. A backtick string can span lines (Rust/Go raw
@@ -150,7 +155,7 @@ pub fn brace_pairs_by_line(lines: &[String]) -> Vec<BracePair> {
         while i < bytes.len() {
             let c = bytes[i];
             if in_block_comment {
-                if c == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                if block_comment_terminator(bytes, i) {
                     in_block_comment = false;
                     i += 1;
                 }

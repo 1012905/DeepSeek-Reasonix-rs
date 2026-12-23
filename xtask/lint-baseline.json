@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 389,
+    "complexity": 233,
     "css-important": 113,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -10,7 +10,7 @@
     "doc-owner": 0,
     "doc-prose": 21,
     "file-size": 486,
-    "function-size": 618,
+    "function-size": 90,
     "instruction-budget": 0,
     "release-note": 0,
     "stray-file": 0,
@@ -22,10 +22,6 @@
     },
     "Core/crates/agent/src/window/sidecar.rs": {
       "complexity": 3
-    },
-    "Core/crates/assembly/src/host.rs": {
-      "complexity": 2,
-      "function-size": 120
     },
     "Core/crates/cli/src/flags.rs": {
       "complexity": 5
@@ -45,21 +41,8 @@
     "Core/crates/cli/src/serve_cmd.rs": {
       "complexity": 1
     },
-    "Core/crates/config/src/delta.rs": {
-      "complexity": 10
-    },
-    "Core/crates/config/src/effort.rs": {
-      "complexity": 5
-    },
-    "Core/crates/config/src/known_keys.rs": {
-      "complexity": 41
-    },
     "Core/crates/config/src/mutator.rs": {
       "complexity": 15
-    },
-    "Core/crates/config/src/preset_upgrade.rs": {
-      "complexity": 2,
-      "function-size": 89
     },
     "Core/crates/config/src/toml_lex.rs": {
       "complexity": 11
@@ -70,24 +53,11 @@
     "Core/crates/core/src/filepath.rs": {
       "complexity": 1
     },
-    "Core/crates/core/src/secrets/endpoint.rs": {
-      "complexity": 5
-    },
     "Core/crates/core/src/secrets/redact.rs": {
       "complexity": 12
     },
-    "Core/crates/core/src/secrets/url.rs": {
-      "complexity": 2
-    },
     "Core/crates/core/src/shellparse.rs": {
       "complexity": 14
-    },
-    "Core/crates/core/src/shellparse_analysis.rs": {
-      "complexity": 2
-    },
-    "Core/crates/provider/src/config.rs": {
-      "complexity": 30,
-      "function-size": 42
     },
     "Core/crates/safety/src/shellsafe.rs": {
       "complexity": 1
@@ -104,9 +74,6 @@
     "Core/crates/state/src/checkpoint/path_clean.rs": {
       "complexity": 1
     },
-    "Core/crates/state/src/memory/archive.rs": {
-      "complexity": 1
-    },
     "Core/crates/state/src/memory/error.rs": {
       "complexity": 13
     },
@@ -116,13 +83,7 @@
     "Core/crates/state/src/memory/save.rs": {
       "complexity": 7
     },
-    "Core/crates/state/src/sessionstore/dag/entry.rs": {
-      "complexity": 1
-    },
     "Core/crates/state/src/sessionstore/eventlog/probe.rs": {
-      "complexity": 2
-    },
-    "Core/crates/state/src/sessionstore/eventlog/record.rs": {
       "complexity": 2
     },
     "Core/crates/state/src/sessionstore/eventlog/replay.rs": {
@@ -131,35 +92,14 @@
     "Core/crates/state/src/sessionstore/session/save.rs": {
       "complexity": 21
     },
-    "Core/crates/tools/src/builtin/bash.rs": {
-      "complexity": 11,
-      "function-size": 82
-    },
-    "Core/crates/tools/src/builtin/bashrun.rs": {
-      "complexity": 1
-    },
-    "Core/crates/tools/src/builtin/bracescan.rs": {
-      "complexity": 1
-    },
     "Core/crates/tools/src/builtin/codeindex.rs": {
       "complexity": 2
     },
     "Core/crates/tools/src/builtin/globengine.rs": {
-      "complexity": 33,
-      "function-size": 41
+      "complexity": 12
     },
     "Core/crates/tools/src/builtin/goscan.rs": {
       "complexity": 12
-    },
-    "Core/crates/tools/src/builtin/plan_evidence.rs": {
-      "complexity": 1
-    },
-    "Core/crates/tools/src/schema.rs": {
-      "complexity": 1
-    },
-    "GUI/apps/reasonix-studio-bootstrap/src/flow.rs": {
-      "complexity": 17,
-      "function-size": 154
     },
     "GUI/apps/reasonix-studio-host/src/args.rs": {
       "complexity": 4

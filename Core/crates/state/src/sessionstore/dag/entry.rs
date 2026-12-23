@@ -41,6 +41,22 @@ impl Entry {
     }
 }
 
+/// The string field a JSON key fills.
+type StringSetter = fn(&mut Entry) -> &mut String;
+
+/// Keys whose value is a plain string field, read case-insensitively like the
+/// Go decoder did. JSON keys are unique, so the lookup order is free.
+const STRING_FIELDS: &[(&str, StringSetter)] = &[
+    ("type", |e| &mut e.kind),
+    ("id", |e| &mut e.id),
+    ("head", |e| &mut e.head),
+    ("parent", |e| &mut e.parent),
+    ("target", |e| &mut e.target),
+    ("new_head", |e| &mut e.new_head),
+    ("from", |e| &mut e.from),
+    ("to", |e| &mut e.to),
+];
+
 pub(crate) fn parse_entry(raw: &[u8], start: i64) -> Result<Entry, Error> {
     serde_json::from_slice::<IgnoredAny>(raw)?;
     if raw.first() == Some(&b'n') {
@@ -49,55 +65,24 @@ pub(crate) fn parse_entry(raw: &[u8], start: i64) -> Result<Entry, Error> {
     let mut entry = Entry::default();
     object_fields(raw, 0, |key, begin, end| {
         let value = &raw[begin..end];
+        if let Some((_, field)) = STRING_FIELDS
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        {
+            if let Some(value) = string(value)? {
+                *field(&mut entry) = value;
+            }
+            return Ok(());
+        }
         match key {
             _ if key.eq_ignore_ascii_case("schema_version") => {
                 if let Some(value) = nullable(value)? {
                     entry.schema_version = value;
                 }
             }
-            _ if key.eq_ignore_ascii_case("type") => {
-                if let Some(value) = string(value)? {
-                    entry.kind = value;
-                }
-            }
-            _ if key.eq_ignore_ascii_case("id") => {
-                if let Some(value) = string(value)? {
-                    entry.id = value;
-                }
-            }
-            _ if key.eq_ignore_ascii_case("head") => {
-                if let Some(value) = string(value)? {
-                    entry.head = value;
-                }
-            }
             _ if key.eq_ignore_ascii_case("at") => {
                 if let Some(value) = created_at(value)? {
                     entry.at = value;
-                }
-            }
-            _ if key.eq_ignore_ascii_case("parent") => {
-                if let Some(value) = string(value)? {
-                    entry.parent = value;
-                }
-            }
-            _ if key.eq_ignore_ascii_case("target") => {
-                if let Some(value) = string(value)? {
-                    entry.target = value;
-                }
-            }
-            _ if key.eq_ignore_ascii_case("new_head") => {
-                if let Some(value) = string(value)? {
-                    entry.new_head = value;
-                }
-            }
-            _ if key.eq_ignore_ascii_case("from") => {
-                if let Some(value) = string(value)? {
-                    entry.from = value;
-                }
-            }
-            _ if key.eq_ignore_ascii_case("to") => {
-                if let Some(value) = string(value)? {
-                    entry.to = value;
                 }
             }
             _ if key.eq_ignore_ascii_case("msgs") => {
