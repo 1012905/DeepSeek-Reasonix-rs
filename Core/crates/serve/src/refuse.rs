@@ -333,9 +333,11 @@ pub const PROVIDER_ACTIVATION_FAILED: &str = "provider.activation_failed";
 pub const PROVIDER_EDITING_DISABLED: &str = "provider.editing_disabled";
 pub const MCP_EDITING_DISABLED: &str = "mcp.editing_disabled";
 
-/// The boundary panes' grant refusals (boundary.go:212, :248, plan_approval.go:17,
-/// default_mode_settings.go:17): each family spells its own code even though all
-/// four ride `providerEdit`. No params, as at every Go grant site.
+/// The boundary panes' grant refusals (boundary.go:177, :212, :248,
+/// plan_approval.go:17, default_mode_settings.go:17, present_files_settings.go:14):
+/// each family spells its own code though all six ride `providerEdit`.
+pub const BROWSER_TOOLS_EDITING_DISABLED: &str = "browser_tools.editing_disabled";
+pub const PRESENT_FILES_EDITING_DISABLED: &str = "present_files.editing_disabled";
 pub const SUBAGENT_CLAIMS_EDITING_DISABLED: &str = "subagent_claims.editing_disabled";
 pub const WRITE_LEASE_EDITING_DISABLED: &str = "write_lease.editing_disabled";
 pub const PLAN_APPROVAL_EDITING_DISABLED: &str = "plan_approval.editing_disabled";
@@ -352,9 +354,11 @@ pub const SCHEDULE_EDITING_DISABLED: &str = "schedule.editing_disabled";
 pub const STORAGE_MOVING_DISABLED: &str = "storage.moving_disabled";
 pub const STORAGE_MOVE_RUNNING: &str = "storage.move_running";
 
-/// A boundary write whose body said nothing (boundary.go:223, :260,
-/// plan_approval.go:28, default_mode_settings.go:28). The field is in the
-/// message, so the code carries the family and the shell's sentence stands alone.
+/// A boundary write whose body said nothing (boundary.go:188, :223, :260,
+/// plan_approval.go:28, default_mode_settings.go:28, present_files_settings.go:25):
+/// the code carries the family, the message names the field.
+pub const BROWSER_TOOLS_NO_ENABLED: &str = "browser_tools.no_enabled";
+pub const PRESENT_FILES_NO_ENABLED: &str = "present_files.no_enabled";
 pub const SUBAGENT_CLAIMS_NO_CHOICE: &str = "subagent_claims.no_choice";
 pub const WRITE_LEASE_NO_CHOICE: &str = "write_lease.no_choice";
 pub const WRITE_LEASE_BAD_WAIT: &str = "write_lease.bad_wait";
@@ -362,7 +366,10 @@ pub const PLAN_APPROVAL_NO_CHOICE: &str = "plan_approval.no_choice";
 pub const DEFAULT_MODE_NO_CHOICE: &str = "default_mode.no_choice";
 
 /// The user config would not take the write (boundary.go:227, :268,
-/// plan_approval.go:32, default_mode_settings.go:32), carrying `params.detail`.
+/// plan_approval.go:32, default_mode_settings.go:32, present_files_settings.go:29),
+/// carrying `params.detail`.
+pub const BROWSER_TOOLS_SAVE_FAILED: &str = "browser_tools.save_failed";
+pub const PRESENT_FILES_SAVE_FAILED: &str = "present_files.save_failed";
 pub const SUBAGENT_CLAIMS_SAVE_FAILED: &str = "subagent_claims.save_failed";
 pub const WRITE_LEASE_SAVE_FAILED: &str = "write_lease.save_failed";
 pub const PLAN_APPROVAL_SAVE_FAILED: &str = "plan_approval.save_failed";

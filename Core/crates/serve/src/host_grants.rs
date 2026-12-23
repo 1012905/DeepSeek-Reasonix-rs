@@ -9,7 +9,7 @@
 //! kernel holds none of it whatever the window was granted.
 //!
 //! This slice ports the grant behind Go's eight provider-edit, one
-//! context-window, three MCP handler checks, the boundary panes' four
+//! context-window, three MCP handler checks, the boundary panes' six
 //! `providerEdit` checks, and the tool-boundary panes' three
 //! (`tool_settings.go:19`, `config_file.go:17-19`, :30). Go gates further
 //! families (`roles.go`) whose routes land with their own slices. The table is
@@ -23,11 +23,12 @@ use axum::response::Response;
 
 use crate::reach::host_reach;
 use crate::refuse::{
-    CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED, MCP_EDITING_DISABLED,
-    MODS_EDITING_DISABLED, OBSERVABILITY_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED,
-    PROVIDER_EDITING_DISABLED, Reason, SCHEDULE_EDITING_DISABLED, STORAGE_MOVING_DISABLED,
-    SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED,
-    WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED, refuse_response,
+    BROWSER_TOOLS_EDITING_DISABLED, CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED,
+    MCP_EDITING_DISABLED, MODS_EDITING_DISABLED, OBSERVABILITY_EDITING_DISABLED,
+    PLAN_APPROVAL_EDITING_DISABLED, PRESENT_FILES_EDITING_DISABLED, PROVIDER_EDITING_DISABLED,
+    Reason, SCHEDULE_EDITING_DISABLED, STORAGE_MOVING_DISABLED, SUBAGENT_CLAIMS_EDITING_DISABLED,
+    TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED,
+    WRITE_LEASE_EDITING_DISABLED, refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -139,6 +140,8 @@ const PLAN_APPROVAL_DISABLED: &str = "plan-approval editing is not enabled on th
 const DEFAULT_MODE_DISABLED: &str = "default-mode editing is not enabled on this server";
 const SUBAGENT_CLAIMS_DISABLED: &str = "sub-agent claim editing is not enabled on this server";
 const WRITE_LEASE_DISABLED: &str = "write-lease editing is not enabled on this server";
+const BROWSER_TOOLS_DISABLED: &str = "browser tool editing is not enabled on this server";
+const PRESENT_FILES_DISABLED: &str = "file-delivery tool editing is not enabled on this server";
 const TOOLS_DISABLED_MSG: &str = "tool editing is not enabled on this server";
 const CONFIG_EDITING_MSG: &str = "config editing is not enabled on this server";
 const OBSERVABILITY_DISABLED: &str = "trace export settings are not editable by this client";
@@ -283,6 +286,22 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         DEFAULT_MODE_EDITING_DISABLED,
         DEFAULT_MODE_DISABLED,
+    ),
+    // boundary.go:177 gates on providerEdit: the browser tools are this machine's
+    // CDP and egress surface, so a networked client cannot open them for it.
+    gated(
+        "/browser-tools",
+        GrantField::ProviderEdit,
+        BROWSER_TOOLS_EDITING_DISABLED,
+        BROWSER_TOOLS_DISABLED,
+    ),
+    // present_files_settings.go:14 gates on providerEdit: the delivery tool decides
+    // which host paths a turn may hand the user as files.
+    gated(
+        "/present-files",
+        GrantField::ProviderEdit,
+        PRESENT_FILES_EDITING_DISABLED,
+        PRESENT_FILES_DISABLED,
     ),
     // boundary.go:211 gates on providerEdit: optimistic lets sub-agents write
     // beside each other without a fence.

@@ -180,7 +180,7 @@ async fn each_family_code_refuses_the_window_it_was_not_opened_for() {
 }
 
 /// The row count this port opens today; `EXPECTED_FIELD_ROWS` must sum to it.
-const GRANT_ROUTE_TOTAL: usize = 26;
+const GRANT_ROUTE_TOTAL: usize = 28;
 
 /// The surface each row is expected to ride, named per row. A blanket expectation
 /// makes the table able to hold one field only, so a mount gated on another
@@ -208,6 +208,8 @@ const EXPECTED_ROWS: &[(&str, &str, GrantField)] = &[
     ("POST", "/mcp/upgrade", GrantField::ProviderEdit),
     ("POST", "/plan-approval", GrantField::ProviderEdit),
     ("POST", "/default-mode", GrantField::ProviderEdit),
+    ("POST", "/browser-tools", GrantField::ProviderEdit),
+    ("POST", "/present-files", GrantField::ProviderEdit),
     ("POST", "/subagent-claims", GrantField::ProviderEdit),
     ("POST", "/write-lease", GrantField::ProviderEdit),
     ("POST", "/tools/disabled", GrantField::ProviderEdit),
@@ -228,7 +230,7 @@ const EXPECTED_ROWS: &[(&str, &str, GrantField)] = &[
 const EXPECTED_FIELD_ROWS: &[(GrantField, usize)] = &[
     (GrantField::WorkspaceSwitch, 0),
     (GrantField::AccountAuth, 0),
-    (GrantField::ProviderEdit, 26),
+    (GrantField::ProviderEdit, 28),
     (GrantField::LocalDesktop, 0),
     (GrantField::InstallReport, 0),
 ];

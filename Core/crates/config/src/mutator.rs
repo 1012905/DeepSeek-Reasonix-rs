@@ -495,6 +495,18 @@ impl Config {
         self.tools.disabled.sort();
     }
 
+    /// Writes `tools.browser_tools` (`browser_settings.go:31-38`): the reference
+    /// stores an explicit value so the switch reads apart from the absent key,
+    /// which `BrowserToolsEnabled` resolves to on.
+    pub fn set_browser_tools(&mut self, enabled: bool) {
+        self.tools.browser_tools = Some(enabled);
+    }
+
+    /// Writes `tools.present_files` (`present_files_settings.go:20`).
+    pub fn set_present_files(&mut self, enabled: bool) {
+        self.tools.present_files = enabled;
+    }
+
     /// Writes `serve.share_port` (`serve_share_port.go:35-41`).
     pub fn set_share_port(&mut self, port: i64) -> Result<(), MutatorError> {
         if port == 0 || (bounds::SHARE_PORT_MIN..=bounds::SHARE_PORT_MAX).contains(&port) {
