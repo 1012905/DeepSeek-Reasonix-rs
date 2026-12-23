@@ -8,8 +8,9 @@
 //! environment that drops prompts and credential helpers. A change here that
 //! drops a pin is a hole, not a simplification.
 //!
-//! The write arms (stage, commit, push, branch switch) are not here: they need
-//! `gitcommit` / `gitpush` / `commitmsg`, which are separate slices.
+//! The write arms for the index and the commit (`gitcommit`: stage, unstage,
+//! discard, snapshot, commit) are here. Push and branch switch need `gitpush` /
+//! `commitmsg`, which are separate slices.
 
 mod args;
 mod drivers;
@@ -22,10 +23,13 @@ mod run;
 // `gitstatus.Status`.
 pub mod branches;
 pub mod commits;
+pub mod gitcommit;
 pub mod repos;
 pub mod status;
 pub mod summary;
 
+#[cfg(test)]
+mod gitcommit_tests;
 #[cfg(test)]
 mod tests;
 
