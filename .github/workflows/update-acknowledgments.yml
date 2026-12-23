@@ -1,41 +1,45 @@
 name: Update acknowledgments
 
+# Nothing here can land the refresh: main is protected with required pull requests under
+# `enforce_admins` and no app bypass list, and the repository keeps GITHUB_TOKEN from opening
+# pull requests. So the job reports drift and a maintainer lands what it prints.
 on:
   workflow_dispatch:
   schedule:
     - cron: '17 3 * * 1'
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  update:
+  verify-drift:
     # Runs in both repositories: the contributor feed is upstream's regardless,
     # and each repository rewrites the anchor block in its own README.
     if: github.repository == '1012905/DeepSeek-Reasonix-rs' || github.repository == 'esengine/DeepSeek-Reasonix'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
-      - name: Update README contributor tables
+      # A failed fetch or a missing marker throws here, so the verdict below is never
+      # reached on a comparison the job did not perform.
+      - name: Regenerate the contributor tables
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/update-acknowledgments.mjs
-      - name: Open pull request
-        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8
-        with:
-          # GITHUB_TOKEN-authored pull requests never trigger CI, so required checks would never report.
-          token: ${{ secrets.ACKNOWLEDGMENTS_TOKEN || secrets.GITHUB_TOKEN }}
-          branch: chore/update-acknowledgments
-          delete-branch: true
-          title: 'Update acknowledgments contributors / 更新致谢贡献者'
-          commit-message: 'docs: update acknowledgments contributors'
-          body: |
-            Refreshes the README acknowledgments tables from the GitHub contributors API.
-
-            - Source: `repos/esengine/DeepSeek-Reasonix/contributors?per_page=50&anon=1`
-            - The repository owner, declared aliases, tool identities, bots and entries without a GitHub login are left out (`scripts/credit-identities.json`).
-          labels: documentation
+      - name: Fail when the committed tables drifted
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- README.md README.zh-CN.md; then
+            echo "Acknowledgments tables match the live contributor feed."
+            exit 0
+          fi
+          echo '::error::Acknowledgments marker blocks are stale and no job can land the refresh.'
+          git --no-pager diff -- README.md README.zh-CN.md
+          echo 'Refresh: GITHUB_TOKEN=$(gh auth token) node scripts/update-acknowledgments.mjs' >&2
+          echo 'Then commit README.md and README.zh-CN.md on a branch and merge that pull request.' >&2
+          exit 1
