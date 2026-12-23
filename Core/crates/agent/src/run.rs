@@ -25,8 +25,8 @@ use crate::config::{AgentConfig, MAX_EMPTY_FINAL_BLOCKS, MAX_SAMPLING_ATTEMPTS};
 use crate::error::{StopCause, TurnError};
 use crate::execute::{self, BatchInputs};
 use crate::seams::{
-    Asker, Compactor, Gate, HostContext, MutationObserverSeam, RequestComposer, SteerInbox,
-    TargetAccessSeam, TranscriptSaver, append_host_context_tail,
+    Asker, Compactor, Gate, HostContext, MutationObserverSeam, ParentSessionSource,
+    RequestComposer, SteerInbox, TargetAccessSeam, TranscriptSaver, append_host_context_tail,
 };
 use crate::sink::{Sink, kind, level, notice_code, phase};
 use crate::stream::consume_stream;
@@ -89,6 +89,7 @@ struct Seams {
     observer: Option<Arc<dyn MutationObserverSeam>>,
     target_access: Option<Arc<dyn TargetAccessSeam>>,
     host_context: Option<Arc<dyn HostContext>>,
+    parent_session: Option<Arc<dyn ParentSessionSource>>,
 }
 
 /// The collaborator bundle one agent drives (Go: `agentServices` +
@@ -201,6 +202,30 @@ impl Agent {
     /// binds the policy its registry was assembled under.
     pub fn set_target_access(&self, check: Arc<dyn TargetAccessSeam>) {
         self.seams.lock().expect("seams lock").target_access = Some(check);
+    }
+
+    /// Installs the persisted-session identity a delegated child's record is
+    /// owned by (Go: the value `agent.ParentSession` reads off the context).
+    pub fn set_parent_session_source(&self, source: Arc<dyn ParentSessionSource>) {
+        self.seams.lock().expect("seams lock").parent_session = Some(source);
+    }
+
+    /// The permission gate the loop applies, so a delegated child adjudicates
+    /// under the parent's policy instead of running ungated.
+    pub fn gate(&self) -> Option<Arc<dyn Gate>> {
+        self.seams.lock().expect("seams lock").gate.clone()
+    }
+
+    /// The structured-question seam the loop applies, read for the same
+    /// reason [`Self::gate`] is.
+    pub fn asker(&self) -> Option<Arc<dyn Asker>> {
+        self.seams.lock().expect("seams lock").asker.clone()
+    }
+
+    /// The target-access admission the loop applies, read for the same
+    /// reason [`Self::gate`] is.
+    pub fn target_access(&self) -> Option<Arc<dyn TargetAccessSeam>> {
+        self.seams.lock().expect("seams lock").target_access.clone()
     }
 
     /// Installs the host-fact seam (Go: `SetHostContext`, controller.go:517).
@@ -826,7 +851,7 @@ impl Agent {
             return ToolRound::Err(TurnError::ContextToolLoop { tools: unavailable });
         }
 
-        let (gate, asker, memory, observer, target_access) = {
+        let (gate, asker, memory, observer, target_access, parent_session) = {
             let seams = self.seams.lock().expect("seams lock");
             (
                 seams.gate.clone(),
@@ -834,6 +859,7 @@ impl Agent {
                 seams.memory.clone(),
                 seams.observer.clone(),
                 seams.target_access.clone(),
+                seams.parent_session.clone(),
             )
         };
         let inputs = BatchInputs {
@@ -848,6 +874,7 @@ impl Agent {
             stops: &self.stops,
             cancel: Some(&self.cancel),
             observer,
+            parent_session,
         };
         let batch = execute::execute_batch(calls, &inputs);
 

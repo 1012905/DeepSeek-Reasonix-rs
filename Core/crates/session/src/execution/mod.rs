@@ -115,7 +115,7 @@ fn resolve_execution_identity(artifact: &SubagentArtifact, opened: &BTreeSet<&st
 
 /// The id a child records for its parent: the transcript's stem, which is how
 /// the store's records join the journal's executions.
-fn parent_session_of(path: &str) -> String {
+pub(crate) fn parent_session_of(path: &str) -> String {
     let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
     base.strip_suffix(".jsonl").unwrap_or(base).to_string()
 }

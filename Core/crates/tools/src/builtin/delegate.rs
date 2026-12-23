@@ -57,11 +57,170 @@ pub struct RunOutput {
     pub wrote: Vec<String>,
 }
 
+/// Why a delegation call produced no result the model can act on. The variant
+/// is the identity a caller branches on (Go `ErrSubagentNotOwned`,
+/// `errLineageUnproven` and the store's own sentinels); the rendering carries
+/// that identity across the model-visible boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DelegationError {
+    /// No runner is bound, so no child can start.
+    RunnerUnavailable,
+    /// No store is bound, so no archived answer can be read.
+    StoreUnavailable,
+    /// The turn has no persisted parent session to own a child record.
+    ParentSessionUnbound,
+    /// The narrowed child registry ended up empty.
+    NoChildTools,
+    /// The host could not build the child's runtime.
+    ChildSetup { detail: String },
+    /// The child's own turn failed; `code` names that failure.
+    ChildFailed { reference: String, code: String },
+    /// The thread running task `index` stopped before returning.
+    ChildThreadLost { index: usize },
+    /// The reference does not match the `sa_` record grammar.
+    InvalidReference { reference: String },
+    /// The reference is held by a child still running in this process.
+    AlreadyRunning { reference: String },
+    /// No record under the parent owns that reference.
+    NotFound { reference: String },
+    /// The record belongs to another lineage or workspace.
+    NotOwned { reference: String },
+    /// The child has not settled into a readable state.
+    NotSettled { reference: String, status: String },
+    /// The record's metadata is present but undecodable.
+    CorruptRecord { reference: String },
+    /// The record could not be read from storage.
+    RecordUnreadable { reference: String },
+    /// The child transcript could not be loaded.
+    TranscriptUnreadable { reference: String },
+    /// A settled child left no final answer.
+    NoAnswer { reference: String },
+    /// A record could not be written or settled.
+    RecordWriteFailed { detail: String },
+}
+
+impl DelegationError {
+    /// The dotted code carried beside every rendering of this error.
+    pub fn code(&self) -> &'static str {
+        match self {
+            DelegationError::RunnerUnavailable => "delegation.runner_unavailable",
+            DelegationError::StoreUnavailable => "delegation.store_unavailable",
+            DelegationError::ParentSessionUnbound => "delegation.parent_session_unbound",
+            DelegationError::NoChildTools => "delegation.no_child_tools",
+            DelegationError::ChildSetup { .. } => "delegation.child_setup",
+            DelegationError::ChildFailed { .. } => "delegation.child_failed",
+            DelegationError::ChildThreadLost { .. } => "delegation.child_thread_lost",
+            DelegationError::InvalidReference { .. } => "subagent.invalid_ref",
+            DelegationError::AlreadyRunning { .. } => "subagent.already_running",
+            DelegationError::NotFound { .. } => "subagent.not_found",
+            DelegationError::NotOwned { .. } => "subagent.not_owned",
+            DelegationError::NotSettled { .. } => "subagent.not_settled",
+            DelegationError::CorruptRecord { .. } => "subagent.corrupt_record",
+            DelegationError::RecordUnreadable { .. } => "subagent.record_unreadable",
+            DelegationError::TranscriptUnreadable { .. } => "subagent.transcript_unreadable",
+            DelegationError::NoAnswer { .. } => "subagent.no_answer",
+            DelegationError::RecordWriteFailed { .. } => "delegation.record_write_failed",
+        }
+    }
+}
+
+    /// The record a failed run left behind, when the failure names one. A child
+    /// that started and stopped is still readable by reference, so the spawn
+    /// card carries it beside the error.
+    pub fn record_reference(&self) -> Option<&str> {
+        match self {
+            DelegationError::ChildFailed { reference, .. } if !reference.is_empty() => {
+                Some(reference)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for DelegationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DelegationError::RunnerUnavailable => {
+                write!(f, "{}: sub-agents are not available in this session", self.code())
+            }
+            DelegationError::StoreUnavailable => write!(
+                f,
+                "{}: subagent result storage is not available in this session",
+                self.code()
+            ),
+            DelegationError::ParentSessionUnbound => write!(
+                f,
+                "{}: subagent result retrieval requires a persisted parent session",
+                self.code()
+            ),
+            DelegationError::NoChildTools => {
+                write!(f, "{}: sub-agent has no tools available", self.code())
+            }
+            DelegationError::ChildSetup { detail } => {
+                write!(f, "{}: {}", self.code(), detail)
+            }
+            DelegationError::ChildFailed { reference, code } => write!(
+                f,
+                "{}: sub-agent {reference} stopped before answering (cause={code})",
+                self.code()
+            ),
+            DelegationError::ChildThreadLost { index } => write!(
+                f,
+                "{}: task {} stopped its sub-agent thread before answering",
+                self.code(),
+                index + 1
+            ),
+            DelegationError::InvalidReference { reference } => {
+                write!(f, "{}: invalid subagent reference {reference:?}", self.code())
+            }
+            DelegationError::AlreadyRunning { reference } => write!(
+                f,
+                "{}: subagent reference {reference} is already running; retry after it finishes",
+                self.code()
+            ),
+            DelegationError::NotFound { reference } => {
+                write!(f, "{}: no subagent record {reference}", self.code())
+            }
+            DelegationError::NotOwned { reference } => write!(
+                f,
+                "{}: {reference:?} is outside the current conversation lineage or workspace",
+                self.code()
+            ),
+            DelegationError::NotSettled { reference, status } => write!(
+                f,
+                "{}: subagent reference {reference} is {status}; only completed results can be read",
+                self.code()
+            ),
+            DelegationError::CorruptRecord { reference } => {
+                write!(f, "{}: subagent metadata {reference}", self.code())
+            }
+            DelegationError::RecordUnreadable { reference } => {
+                write!(f, "{}: load subagent metadata {reference}", self.code())
+            }
+            DelegationError::TranscriptUnreadable { reference } => {
+                write!(f, "{}: load subagent transcript {reference}", self.code())
+            }
+            DelegationError::NoAnswer { reference } => write!(
+                f,
+                "{}: subagent reference {reference} has no final assistant answer",
+                self.code()
+            ),
+            DelegationError::RecordWriteFailed { detail } => {
+                write!(f, "{}: {}", self.code(), detail)
+            }
+        }
+    }
+}
+
+impl std::error::Error for DelegationError {}
+
 /// Launches one sub-agent task. The host assembly wires this over the agent's
 /// sub-agent machinery; `None` keeps the card registered but execution fails
-/// closed with the unavailable sentence (Go `Runner`).
+/// closed with the unavailable identity (Go `Runner`). The context is the
+/// parent call's: it carries the persisted parent session a record is owned by
+/// and the progress channel a child reports through.
 pub trait DelegationRunner: Send + Sync {
-    fn run(&self, spec: &RunSpec) -> Result<RunOutput, Box<dyn std::error::Error + Send + Sync>>;
+    fn run(&self, ctx: &CallContext, spec: &RunSpec) -> Result<RunOutput, DelegationError>;
 }
 
 /// Display profile the host reads for a delegated step (Go `event.Profile`
@@ -164,11 +323,8 @@ impl Tool for SpawnTool {
     }
 
     fn execute(&self, ctx: &CallContext, args: &Value) -> ToolResult {
-        let _ = ctx;
         let Some(runner) = &self.runner else {
-            return Err(Box::new(std::io::Error::other(
-                "sub-agents are not available in this session",
-            )));
+            return Err(Box::new(DelegationError::RunnerUnavailable));
         };
         let tasks = parse_spawn_tasks(args)?;
         if tasks.is_empty() {
@@ -188,10 +344,33 @@ impl Tool for SpawnTool {
             }
         }
         let head = (SPAWN_HEAD_BUDGET / tasks.len()).clamp(SPAWN_HEAD_MIN, SPAWN_HEAD_MAX);
-        let mut results = Vec::with_capacity(tasks.len());
-        for (index, task) in tasks.into_iter().enumerate() {
-            results.push(run_one(runner, index, task, head));
-        }
+        // Go `Spawner.Execute` fans every task out at once and indexes its
+        // results; a serial loop would make the card's "at the same time"
+        // promise false no matter how fast each child runs.
+        let results = std::thread::scope(|scope| {
+            let spawned = tasks
+                .iter()
+                .enumerate()
+                .map(|(index, task)| {
+                    let runner = runner.clone();
+                    (
+                        task.title.clone(),
+                        scope.spawn(move || run_one(&runner, ctx, index, task, head)),
+                    )
+                })
+                .collect::<Vec<_>>();
+            spawned
+                .into_iter()
+                .enumerate()
+                .map(|(index, (title, handle))| {
+                    handle.join().unwrap_or_else(|_| SpawnResult {
+                        title: truncate_runes(title.trim(), SPAWN_TITLE_RUNES),
+                        error: DelegationError::ChildThreadLost { index }.to_string(),
+                        ..Default::default()
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
         let body = serde_json::to_string(&serde_json::json!({ "agents": results }))
             .map_err(|e| Box::new(std::io::Error::other(format!("encode spawn results: {e}"))))?;
         Ok(body)
@@ -282,8 +461,9 @@ fn reject_unknown(
 
 fn run_one(
     runner: &Arc<dyn DelegationRunner>,
+    ctx: &CallContext,
     index: usize,
-    task: SpawnTaskInput,
+    task: &SpawnTaskInput,
     head: usize,
 ) -> SpawnResult {
     let title = truncate_runes(task.title.trim(), SPAWN_TITLE_RUNES);
@@ -293,13 +473,13 @@ fn run_one(
     };
     let spec = RunSpec {
         title: result.title.clone(),
-        task: task.task,
+        task: task.task.clone(),
         kind: "task".to_owned(),
         name: result.title.clone(),
-        tools: task.tools,
+        tools: task.tools.clone(),
         index,
     };
-    match runner.run(&spec) {
+    match runner.run(ctx, &spec) {
         Ok(output) => {
             result.r#ref = output.reference;
             let answer = output.answer.trim().to_owned();
@@ -309,7 +489,12 @@ fn run_one(
             result.read = output.read;
             result.wrote = output.wrote;
         }
-        Err(err) => result.error = err.to_string(),
+        Err(err) => {
+            // Go assigns `res.Ref` before the error check: a child that stopped
+            // after its record opened still has an archive the parent can read.
+            result.r#ref = err.record_reference().unwrap_or_default().to_owned();
+            result.error = err.to_string();
+        }
     }
     result
 }
@@ -330,7 +515,7 @@ pub trait SubagentResultStore: Send + Sync {
         reference: &str,
         parent_session: &str,
         workspace_root: &str,
-    ) -> Result<(String, String), Box<dyn std::error::Error + Send + Sync>>;
+    ) -> Result<(String, String), DelegationError>;
 }
 
 /// Call-context binding carrying the persisted parent session (Go
@@ -340,8 +525,15 @@ pub struct ParentSessionBinding {
 }
 
 /// Reads the parent session off the call context, when the host bound one.
+/// Production installs one composite `CallBindings` value, so that shape is
+/// read first; the standalone binding stays valid for hosts carrying only the
+/// session (Go's independent context values).
 pub fn parent_session_from(ctx: &CallContext) -> Option<String> {
-    ctx.value()?
+    let value = ctx.value()?;
+    if let Some(bindings) = value.downcast_ref::<crate::CallBindings>() {
+        return bindings.parent_session.clone();
+    }
+    value
         .downcast_ref::<ParentSessionBinding>()
         .map(|b| b.session.clone())
 }
@@ -422,14 +614,10 @@ impl Tool for SubagentResultTool {
         }
 
         let Some(store) = &self.store else {
-            return Err(Box::new(std::io::Error::other(
-                "subagent result storage is not available in this session",
-            )));
+            return Err(Box::new(DelegationError::StoreUnavailable));
         };
         let Some(parent_session) = parent_session_from(ctx) else {
-            return Err(Box::new(std::io::Error::other(
-                "subagent result retrieval requires a persisted parent session",
-            )));
+            return Err(Box::new(DelegationError::ParentSessionUnbound));
         };
 
         let (answer, status) =
@@ -512,10 +700,7 @@ mod tests {
     }
 
     impl DelegationRunner for StubRunner {
-        fn run(
-            &self,
-            spec: &RunSpec,
-        ) -> Result<RunOutput, Box<dyn std::error::Error + Send + Sync>> {
+        fn run(&self, _ctx: &CallContext, spec: &RunSpec) -> Result<RunOutput, DelegationError> {
             Ok(self.outputs.get(spec.index).cloned().unwrap_or_default())
         }
     }
@@ -628,7 +813,7 @@ mod tests {
             _reference: &str,
             _parent_session: &str,
             _workspace_root: &str,
-        ) -> Result<(String, String), Box<dyn std::error::Error + Send + Sync>> {
+        ) -> Result<(String, String), DelegationError> {
             Ok((self.answer.clone(), self.status.clone()))
         }
     }

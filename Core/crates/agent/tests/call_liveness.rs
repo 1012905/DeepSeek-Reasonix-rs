@@ -117,6 +117,7 @@ impl Harness {
                 stops: &self.stops,
                 cancel: None,
                 observer: None,
+                parent_session: None,
             },
         )
     }

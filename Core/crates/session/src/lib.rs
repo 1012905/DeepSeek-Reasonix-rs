@@ -16,6 +16,7 @@ pub mod adjudication;
 pub mod capability_scope;
 pub mod conflict_diagnostic;
 pub mod context_view;
+pub mod delegation;
 pub mod controller;
 pub mod execution;
 pub mod fanout;

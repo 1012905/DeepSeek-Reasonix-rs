@@ -111,6 +111,7 @@ fn serial_and_parallel_tool_calls_receive_the_same_memory_runtime() {
             stops: &stops,
             cancel: None,
             observer: None,
+            parent_session: None,
         },
     );
     assert!(result.outcomes.iter().all(|outcome| outcome.executed));

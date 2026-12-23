@@ -386,8 +386,7 @@ impl Hub {
                 .into_owned()
         };
         let memory_options = spec.memory_options;
-        let memory_policy = spec.memory_policy;
-        let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
+        let memory_policy = spec.memory_policy;        let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
             Options {
                 cwd: root.clone().into(),
                 user_dir: self.paths.state_root.clone(),
@@ -409,6 +408,11 @@ impl Hub {
         memory.set_ask_before_remember(
             memory_policy.proactive == reasonix_tools::wiring::MemoryProactiveMode::Ask,
         );
+        // The delegation seam registers its two cards while the registry walks
+        // step 8, but a child needs the authority the controller holds, so it
+        // binds after assembly (Go `NewRunner` inside `NewController`).
+        let delegation =
+            crate::delegation::HubDelegation::new(&root, &model, &spec.system_prompt);
         let assembled = open_registry(
             memory.clone(),
             &root,
@@ -422,6 +426,7 @@ impl Hub {
             &spec.external_tools,
             &spec.extension_runtimes,
             &spec.extension_runtime,
+            delegation.clone(),
         );
         let ctrl = TurnController::new(TurnControllerParts {
             config: AgentConfig {
@@ -430,7 +435,7 @@ impl Hub {
                 pricing: spec.pricing,
                 ..AgentConfig::default()
             },
-            provider,
+            provider: provider.clone(),
             registry: assembled.registry_arc(),
             sink: kit.sink,
             workspace_root: root.clone(),
@@ -453,6 +458,17 @@ impl Hub {
         ctrl.set_target_access(Arc::new(crate::target_access::AssembledTargetAccess::new(
             assembled.clone(),
         )));
+        // A child borrows this runtime's authority: the live registry, so a
+        // server registered after the open is one it can hold too, and the same
+        // gate, asker and admission its parent's turns run under.
+        delegation.bind_runtime(crate::delegation::ChildRuntime::new(
+            assembled.registry_arc(),
+            provider,
+            ctrl.agent().gate(),
+            ctrl.agent().asker(),
+            ctrl.agent().target_access(),
+            ctrl.session_dir_cell(),
+        ));
         if let Some(wallet) = spec.wallet.clone() {
             ctrl.set_wallet(wallet);
         }
@@ -705,6 +721,7 @@ fn open_registry(
     external_tools: &[ExternalToolDescriptor],
     extension_runtimes: &[crate::seams::ExtensionRuntimeDecl],
     extension_runtime: &crate::seams::ExtensionRuntimePort,
+    delegation: Arc<crate::delegation::HubDelegation>,
 ) -> Arc<reasonix_tools::wiring::AssembledTools> {
     // Go `resolveToolEnvironment`: the guard is built once for the state root
     // and the explicit allow_write entries; an empty state root stays
@@ -721,6 +738,8 @@ fn open_registry(
         read_roots: Vec::new(),
         session_guard: Some(guard),
         bash_timeout,
+        delegation_runner: Some(delegation.clone()),
+        subagent_store: Some(delegation),
         ..WireEnv::default()
     };
     // The authority binds before the walk, so every MCP adapter this registry
