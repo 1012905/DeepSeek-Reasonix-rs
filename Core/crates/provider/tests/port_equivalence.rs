@@ -5,9 +5,6 @@
 
 use std::sync::Arc;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_provider::error::ProviderError;
 use reasonix_provider::port::{Chunk as HostChunk, ChunkType, Provider};
@@ -39,18 +36,9 @@ fn full(status: &str, content_type: &str, body: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// One-shot HTTP server on 127.0.0.1; answers its single accepted connection.
+/// Canned relay answering its first connection with `response`.
 async fn canned_server(response: Vec<u8>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut buf = vec![0u8; 65536];
-        let _ = sock.read(&mut buf).await;
-        sock.write_all(&response).await.ok();
-        sock.shutdown().await.ok();
-    });
-    format!("http://{addr}")
+    reasonix_testkit::relay::scripted(vec![response]).await.base
 }
 
 fn client_for(base: &str) -> Client {

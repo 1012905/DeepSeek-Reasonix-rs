@@ -4,9 +4,6 @@
 
 use std::sync::Arc;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
 use reasonix_assembly::boot::{BootInput, plan};
 use reasonix_assembly::emit::turn_emit_pipeline;
 use reasonix_session::fanout::{Frame, Subscription, SubscriptionMode};
@@ -51,19 +48,9 @@ fn sse_body(content: &str, prompt: i64, completion: i64) -> Vec<u8> {
     out
 }
 
+/// Canned relay answering the first connection with `body`.
 async fn serve_once(body: Vec<u8>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let Ok((mut sock, _)) = listener.accept().await else {
-            return;
-        };
-        let mut buf = vec![0u8; 65536];
-        let _ = sock.read(&mut buf).await;
-        sock.write_all(&body).await.ok();
-        sock.shutdown().await.ok();
-    });
-    format!("http://{addr}")
+    reasonix_testkit::relay::scripted(vec![body]).await.base
 }
 
 async fn next_frame(sub: &mut Subscription) -> Frame {

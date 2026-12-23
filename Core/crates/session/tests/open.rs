@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
 use reasonix_agent::sink::{Sink, kind};
@@ -58,23 +58,10 @@ fn usage_frame(prompt: i64, completion: i64, finish: &str) -> String {
     )
 }
 
-/// One-shot HTTP server answering each accepted connection with the next
-/// canned response, then closing.
+/// Canned relay answering each accepted connection with the next scripted
+/// response, then closing.
 async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        for response in responses {
-            let Ok((mut sock, _)) = listener.accept().await else {
-                break;
-            };
-            let mut buf = vec![0u8; 65536];
-            let _ = sock.read(&mut buf).await;
-            sock.write_all(&response).await.ok();
-            sock.shutdown().await.ok();
-        }
-    });
-    format!("http://{addr}")
+    reasonix_testkit::relay::scripted(responses).await.base
 }
 
 /// Collects every event the opened runtime's turns emit, in emit order.
@@ -1479,85 +1466,25 @@ impl BodyRecorder {
     }
 }
 
-/// Reads one HTTP/1.1 request body from `sock`, decoding either the
-/// Content-Length framing or the chunked transfer encoding the client uses.
-async fn read_request_body(sock: &mut tokio::net::TcpStream) -> Vec<u8> {
-    let mut head = Vec::new();
-    let mut byte = [0u8; 1];
-    loop {
-        match sock.read_exact(&mut byte).await {
-            Ok(_) => head.push(byte[0]),
-            Err(_) => return Vec::new(),
-        }
-        if head.ends_with(b"\r\n\r\n") {
-            break;
-        }
-    }
-    let head_text = String::from_utf8_lossy(&head);
-    let chunked = head_text.lines().any(|line| {
-        line.to_ascii_lowercase().starts_with("transfer-encoding:") && line.contains("chunked")
-    });
-    if chunked {
-        return read_chunked_body(sock).await;
-    }
-    let len = head_text
-        .lines()
-        .find_map(|line| {
-            line.strip_prefix("Content-Length:")
-                .and_then(|v| v.trim().parse::<usize>().ok())
-        })
-        .unwrap_or(0);
-    let mut body = vec![0u8; len];
-    if len > 0 {
-        let _ = sock.read_exact(&mut body).await;
-    }
-    body
-}
-
-/// Reads a chunked HTTP body: `<hex-size>\r\n<data>\r\n` chunks until the
-/// zero-size terminator.
-async fn read_chunked_body(sock: &mut tokio::net::TcpStream) -> Vec<u8> {
-    let mut body = Vec::new();
-    loop {
-        let mut line = Vec::new();
-        let mut byte = [0u8; 1];
-        loop {
-            match sock.read_exact(&mut byte).await {
-                Ok(_) => line.push(byte[0]),
-                Err(_) => return body,
-            }
-            if line.ends_with(b"\r\n") {
-                break;
-            }
-        }
-        let Ok(size) = usize::from_str_radix(String::from_utf8_lossy(&line).trim(), 16) else {
-            return body;
-        };
-        if size == 0 {
-            break;
-        }
-        let mut chunk = vec![0u8; size];
-        let _ = sock.read_exact(&mut chunk).await;
-        body.extend_from_slice(&chunk);
-        let mut crlf = [0u8; 2];
-        let _ = sock.read_exact(&mut crlf).await;
-    }
-    body
-}
-
-/// Canned server that stashes each request body for provider-boundary
-/// inspection, answering with the next canned response.
+/// Canned relay stashing each request body for provider-boundary inspection.
+/// The recorder is the caller's, so this drives the seam's framing primitives
+/// over a listener it never releases.
 async fn serve_recording(responses: Vec<Vec<u8>>, bodies: Arc<BodyRecorder>) -> String {
+    use reasonix_testkit::relay;
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        for response in responses {
+        let mut pending = responses.into_iter();
+        loop {
             let Ok((mut sock, _)) = listener.accept().await else {
                 break;
             };
-            let body = read_request_body(&mut sock).await;
+            let raw = relay::drain_request(&mut sock).await;
+            let body = relay::framed_body(&raw);
             bodies.bodies.lock().expect("body lock").push(body);
-            let _ = sock.write_all(&response).await;
+            let answer = pending.next().unwrap_or_else(relay::exhausted_answer);
+            let answer = relay::declare_close(answer);
+            let _ = sock.write_all(&answer).await;
             let _ = sock.shutdown().await;
         }
     });

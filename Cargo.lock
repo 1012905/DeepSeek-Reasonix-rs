@@ -2031,6 +2031,7 @@ dependencies = [
  "reasonix-provider",
  "reasonix-safety",
  "reasonix-state",
+ "reasonix-testkit",
  "reasonix-tools",
  "serde",
  "serde_json",
@@ -2052,6 +2053,7 @@ dependencies = [
  "reasonix-remote",
  "reasonix-serve",
  "reasonix-session",
+ "reasonix-testkit",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2079,6 +2081,7 @@ dependencies = [
  "reasonix-serve",
  "reasonix-session",
  "reasonix-state",
+ "reasonix-testkit",
  "reasonix-tools",
  "rustls",
  "serde_json",
@@ -2195,6 +2198,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "reasonix-contract",
+ "reasonix-testkit",
  "rustls",
  "rustls-native-certs",
  "serde",
@@ -2306,6 +2310,7 @@ dependencies = [
  "reasonix-provider",
  "reasonix-safety",
  "reasonix-state",
+ "reasonix-testkit",
  "reasonix-tools",
  "ruzstd",
  "serde",
@@ -2377,6 +2382,9 @@ dependencies = [
 [[package]]
 name = "reasonix-testkit"
 version = "1.0.0-alpha.8"
+dependencies = [
+ "tokio",
+]
 
 [[package]]
 name = "reasonix-tools"

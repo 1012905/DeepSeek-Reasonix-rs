@@ -30,6 +30,8 @@ thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+# The scripted relay seam the provider-boundary tests share.
+reasonix-testkit = { workspace = true }
 serde_json.workspace = true
 tempfile = { workspace = true }
 # start_paused drives the coalesce window deterministically in tests.

@@ -112,7 +112,9 @@ async fn serve_loop_mock() -> String {
                 ]
             };
             let frames: Vec<&str> = frames.iter().map(String::as_str).collect();
-            let response = chunked_sse(&frames);
+            // A scripted keep-alive answer parks in the provider's pooled
+            // client and resets the next round; this responder declares its close.
+            let response = reasonix_testkit::relay::declare_close(chunked_sse(&frames));
             sock.write_all(&response).await.ok();
             sock.shutdown().await.ok();
         }

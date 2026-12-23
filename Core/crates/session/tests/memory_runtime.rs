@@ -48,113 +48,17 @@ fn tool_call_frame(name: &str, arguments: &str) -> String {
     )
 }
 
+/// Canned relay answering each accepted connection with the next scripted
+/// response, then closing.
 async fn serve(responses: Vec<Vec<u8>>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("address");
-    tokio::spawn(async move {
-        for response in responses {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                return;
-            };
-            let mut request = [0u8; 65536];
-            let _ = socket.read(&mut request).await;
-            let _ = socket.write_all(&response).await;
-            let _ = socket.shutdown().await;
-        }
-    });
-    format!("http://{addr}")
+    reasonix_testkit::relay::scripted(responses).await.base
 }
 
+/// [serve] that also records each request body, decoded from the framing the
+/// transport uploaded with.
 async fn serve_recording(responses: Vec<Vec<u8>>) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("address");
-    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let captured = requests.clone();
-    tokio::spawn(async move {
-        for response in responses {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                return;
-            };
-            let mut request = Vec::new();
-            let mut buffer = [0u8; 65536];
-            loop {
-                let read = socket.read(&mut buffer).await.unwrap_or(0);
-                if read == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buffer[..read]);
-                let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
-                    continue;
-                };
-                let headers = String::from_utf8_lossy(&request[..end]);
-                let length = headers
-                    .lines()
-                    .find_map(|line| {
-                        let (name, value) = line.split_once(':')?;
-                        name.eq_ignore_ascii_case("content-length")
-                            .then(|| value.trim().parse::<usize>().ok())
-                            .flatten()
-                    })
-                    .unwrap_or(0);
-                let chunked = headers.lines().any(|line| {
-                    line.split_once(':').is_some_and(|(name, value)| {
-                        name.eq_ignore_ascii_case("transfer-encoding")
-                            && value.trim().eq_ignore_ascii_case("chunked")
-                    })
-                });
-                if (chunked && request.ends_with(b"0\r\n\r\n"))
-                    || (!chunked && request.len() >= end + 4 + length)
-                {
-                    break;
-                }
-            }
-            captured
-                .lock()
-                .expect("requests")
-                .push(recorded_body(&request));
-            let _ = socket.write_all(&response).await;
-            let _ = socket.shutdown().await;
-        }
-    });
-    (format!("http://{addr}"), requests)
-}
-
-fn recorded_body(request: &[u8]) -> String {
-    let end = request
-        .windows(4)
-        .position(|bytes| bytes == b"\r\n\r\n")
-        .expect("headers");
-    let headers = String::from_utf8_lossy(&request[..end]);
-    let body = &request[end + 4..];
-    let chunked = headers.lines().any(|line| {
-        line.split_once(':').is_some_and(|(name, value)| {
-            name.eq_ignore_ascii_case("transfer-encoding")
-                && value.trim().eq_ignore_ascii_case("chunked")
-        })
-    });
-    if !chunked {
-        return String::from_utf8_lossy(body).into_owned();
-    }
-    let mut remaining = body;
-    let mut decoded = Vec::new();
-    loop {
-        let line_end = remaining
-            .windows(2)
-            .position(|bytes| bytes == b"\r\n")
-            .expect("chunk");
-        let size = usize::from_str_radix(
-            std::str::from_utf8(&remaining[..line_end]).expect("chunk size"),
-            16,
-        )
-        .expect("hex chunk size");
-        remaining = &remaining[line_end + 2..];
-        if size == 0 {
-            break;
-        }
-        decoded.extend_from_slice(&remaining[..size]);
-        remaining = &remaining[size + 2..];
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
+    let relay = reasonix_testkit::relay::scripted(responses).await;
+    (relay.base.clone(), relay.texts.clone())
 }
 
 async fn hanging_stream() -> String {

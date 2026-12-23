@@ -4,16 +4,16 @@
 //! the session and assembly suites use); no model answers anything here.
 
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::time::Duration;
 
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 
 use reasonix_cli::run_cmd::{self, RunOutcome, RunPaths, StdinText};
 use reasonix_config::RootEnv;
 use reasonix_session::hub::HubPaths;
+use reasonix_testkit::relay;
 
 /// One run's scratch tree: a home with no config, a workspace, and a state
 /// root, all sealed inside a temp dir.
@@ -111,146 +111,11 @@ fn usage_frame(prompt: i64, completion: i64, finish: &str) -> String {
     )
 }
 
-/// A loopback SSE server answering one provider request per body, on its own
+/// A loopback SSE relay answering one provider request per body, on its own
 /// thread and runtime (the run builds its own runtime, so a server inside it
 /// would nest).
 fn serve_responses(responses: Vec<Vec<u8>>) -> String {
-    let (ready, bound) = mpsc::channel::<String>();
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("server runtime");
-        runtime.block_on(async move {
-            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-            let addr = listener.local_addr().expect("addr");
-            ready.send(format!("http://{addr}")).expect("announce");
-            let mut queue = responses.into_iter();
-            'connections: loop {
-                let Ok((mut sock, _)) = listener.accept().await else {
-                    break;
-                };
-                let mut pending: Vec<u8> = Vec::new();
-                loop {
-                    let Some(response) = queue.next() else {
-                        break 'connections;
-                    };
-                    if read_one_request(&mut sock, &mut pending).await.is_none() {
-                        break;
-                    }
-                    if sock.write_all(&response).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        });
-    });
-    bound.recv().expect("server announces its address")
-}
-
-/// A request larger than this means the framing below is wrong: fail the
-/// connection rather than buffer forever.
-const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
-
-/// Consumes exactly one HTTP request, keeping bytes past its end for the next.
-/// A `recv` boundary is not a request boundary — the transport writes the head
-/// and the chunked body separately — so framing, not the read count, says when
-/// a request is over. One read per queued response drains the queue early and
-/// the listener vanishes under a load-split write.
-async fn read_one_request(sock: &mut TcpStream, buf: &mut Vec<u8>) -> Option<()> {
-    let mut chunk = vec![0u8; 16 * 1024];
-    loop {
-        if let Some(len) = request_len(buf) {
-            buf.drain(..len);
-            return Some(());
-        }
-        if buf.len() > MAX_REQUEST_BYTES {
-            return None;
-        }
-        let Ok(n) = sock.read(&mut chunk).await else {
-            return None;
-        };
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    }
-}
-
-/// Bytes of one complete request at the front of `buf`, or `None` while more
-/// are needed.
-fn request_len(buf: &[u8]) -> Option<usize> {
-    let head_end = find_head_end(buf)?;
-    let head = &buf[..head_end];
-    if header(head, "transfer-encoding").is_some_and(is_chunked) {
-        return chunked_len(head_end, buf);
-    }
-    match header(head, "content-length").and_then(|v| v.parse::<usize>().ok()) {
-        Some(n) => (buf.len() - head_end >= n).then_some(head_end + n),
-        None => Some(head_end),
-    }
-}
-
-/// Index just past the blank line closing the request head.
-fn find_head_end(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
-}
-
-fn header(head: &[u8], name: &str) -> Option<String> {
-    let mut found = None;
-    for line in head.split(|b| *b == b'\n') {
-        if let Some((key, value)) = String::from_utf8_lossy(line).split_once(':')
-            && key.trim().eq_ignore_ascii_case(name)
-        {
-            found = Some(value.trim().to_owned());
-        }
-    }
-    found
-}
-
-fn is_chunked(value: String) -> bool {
-    value
-        .split(',')
-        .any(|token| token.trim().eq_ignore_ascii_case("chunked"))
-}
-
-/// Length of a chunk-coded request, once its last chunk and the line closing
-/// any trailers have arrived.
-fn chunked_len(head_end: usize, buf: &[u8]) -> Option<usize> {
-    let mut pos = head_end;
-    loop {
-        let line_end = find_line_end(buf, pos)?;
-        let size = usize::from_str_radix(&chunk_size_line(&buf[pos..line_end]), 16).ok()?;
-        pos = line_end + 1;
-        if size == 0 {
-            loop {
-                let last = find_line_end(buf, pos)?;
-                if last == pos || last == pos + 1 {
-                    return Some(last + 1);
-                }
-                pos = last + 1;
-            }
-        }
-        pos = pos.checked_add(size)?.checked_add(2)?;
-        if pos > buf.len() {
-            return None;
-        }
-    }
-}
-
-/// Index of the `\n` closing a line, `None` while the line is still arriving.
-fn find_line_end(buf: &[u8], from: usize) -> Option<usize> {
-    (from..buf.len()).find(|i| buf[*i] == b'\n')
-}
-
-/// A chunk size without its CRLF or any chunk extension.
-fn chunk_size_line(line: &[u8]) -> String {
-    String::from_utf8_lossy(line)
-        .split(['\r', ';'])
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
+    relay::threaded(responses).base
 }
 
 /// One provider request, chunk-coded like the transport writes it: the parts
@@ -293,9 +158,11 @@ fn a_split_write_answers_one_queued_response() {
         .build()
         .expect("client runtime");
     runtime.block_on(async move {
-        let mut sock = TcpStream::connect(&addr).await.expect("connect");
         let mut got = vec![0u8; 128];
         for (body, tag) in bodies.into_iter().zip(tags) {
+            // Every answer closes, so the next request is a fresh dial — the
+            // queued response tracks the request, not the connection.
+            let mut sock = TcpStream::connect(&addr).await.expect("connect");
             for (i, piece) in framed_request(body).iter().enumerate() {
                 sock.write_all(piece.as_bytes()).await.expect("write piece");
                 sock.flush().await.expect("flush piece");
@@ -306,19 +173,23 @@ fn a_split_write_answers_one_queued_response() {
                 }
             }
             let n = sock.read(&mut got).await.unwrap_or(0);
+            // The relay answers every request with a declared close, so the
+            // expected bytes are the queued body with that header rewritten in.
+            let answer = relay::declare_close(fixed_response(tag).into_bytes());
             assert_eq!(
-                String::from_utf8_lossy(&got[..n]),
-                fixed_response(tag),
+                String::from_utf8_lossy(&got[..n]).into_owned(),
+                String::from_utf8_lossy(&answer).into_owned(),
                 "the split request took exactly one queued response"
             );
         }
     });
 }
 
-/// The framer recognises both body codings and leaves a pipelined follow-on
-/// request in the buffer.
+/// The seam's framer recognises both body codings and stops at one request,
+/// leaving a pipelined follow-on out of the count.
 #[test]
 fn request_framing_counts_bytes_not_reads() {
+    use relay::request_len;
     let chunked = framed_request(b"{\"model\":\"m\"}").concat();
     let whole = chunked.as_bytes();
     assert_eq!(request_len(whole), Some(whole.len()));

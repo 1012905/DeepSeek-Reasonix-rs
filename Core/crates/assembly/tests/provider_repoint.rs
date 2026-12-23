@@ -46,19 +46,9 @@ fn sse_body(content: &str) -> Vec<u8> {
     out
 }
 
-/// A canned provider answering every accepted connection with the same body.
+/// A canned relay answering every accepted connection with the same body.
 async fn serve_forever(body: Vec<u8>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        while let Ok((mut sock, _)) = listener.accept().await {
-            let mut buf = vec![0u8; 65536];
-            let _ = sock.read(&mut buf).await;
-            sock.write_all(&body).await.ok();
-            sock.shutdown().await.ok();
-        }
-    });
-    format!("http://{addr}")
+    reasonix_testkit::relay::repeating(body).await.base
 }
 
 async fn next_frame(sub: &mut Subscription) -> Frame {
