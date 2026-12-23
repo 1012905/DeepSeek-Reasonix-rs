@@ -37,6 +37,7 @@ use crate::refuse::{
     WORKSPACE_FOLDER_MISSING, WORKSPACE_NONE, not_found, not_found_reason, refuse_response,
     write_err,
 };
+use crate::terminals::PaneTerminals;
 use crate::workspace_list::WorkspaceListContext;
 
 /// What the host decides once for the whole hub (docs/contract.md S3: the
@@ -149,7 +150,11 @@ pub(crate) struct RouterState {
     pub(crate) grants: crate::host_grants::HostGrants,
     /// The pane terminals: one manager per local runtime, torn down with the
     /// pane (Go `Server.terminals`).
-    pub(crate) terminals: Arc<crate::terminals::PaneTerminals>,
+    pub(crate) terminals: Arc<PaneTerminals>,
+    /// The pane worktree state: the bind lock a switch and a preparation
+    /// serialize on, and the operations that pane started, retired with the pane
+    /// (Go `Server.bindMu` plus `Server.preparations`).
+    pub(crate) worktrees: Arc<crate::workspace_prepare::Worktrees>,
     /// The hub's own changes fan-out (Go `Hub.changes`): the stream `/tree/
     /// events` subscribes to, and the sink every tree write's notice lands in.
     pub(crate) tree_changes: Arc<crate::broadcaster::Broadcaster>,
@@ -305,9 +310,8 @@ pub(crate) fn build_router_with_auth(
         studio_crash_dir: cfg.studio_crash_dir.clone(),
         usage,
         grants: cfg.grants,
-        terminals: Arc::new(crate::terminals::PaneTerminals::new(
-            cfg.terminals_launcher.clone(),
-        )),
+        terminals: Arc::new(PaneTerminals::new(cfg.terminals_launcher.clone())),
+        worktrees: Arc::new(crate::workspace_prepare::Worktrees::default()),
         tree_changes,
         title,
     };
@@ -769,6 +773,9 @@ async fn close_runtime(State(state): State<RouterState>, Path(id): Path<String>)
         Ok(()) => {
             if local.unwrap_or(false) {
                 state.terminals.close_pane(&id);
+                // Go `hub_close.go:28`: the pane's preparations are cancelled and
+                // retired with it, because nothing can publish their outcome.
+                state.worktrees.close_pane(&id);
             }
             StatusCode::NO_CONTENT.into_response()
         }
@@ -837,6 +844,7 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.config_binding.clone(),
         state.config_path.clone(),
         state.terminals.clone(),
+        state.worktrees.clone(),
         state.title.clone(),
         state.grants,
         state.workspaces.clone(),
@@ -902,7 +910,8 @@ pub(crate) fn runtime_routes(
     mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
     binding: reasonix_config::RootEnv,
     config_path: PathBuf,
-    terminals: Arc<crate::terminals::PaneTerminals>,
+    terminals: Arc<PaneTerminals>,
+    worktrees: Arc<crate::workspace_prepare::Worktrees>,
     title: Arc<crate::title_machine::TitleMachine>,
     grants: crate::host_grants::HostGrants,
     workspaces: WorkspaceListContext,
@@ -924,6 +933,31 @@ pub(crate) fn runtime_routes(
         ctrl: ctrl.clone(),
         grants,
         workspaces,
+    };
+    // The worktree surface rides the same pane state: this runtime's folder, its
+    // turn group, and the lock its switch and preparations serialize on.
+    let sources_target = crate::workspace_source::SourcesTarget {
+        root: runtime.root.clone(),
+        ctrl: ctrl.clone(),
+        grants,
+        binding: binding.clone(),
+    };
+    let switch_target = crate::workspace_switch::SwitchTarget {
+        hub: hub.clone(),
+        runtime: runtime.id.clone(),
+        root: runtime.root.clone(),
+        grants,
+        binding: binding.clone(),
+        workspaces: files_target.workspaces.clone(),
+        worktrees: worktrees.clone(),
+    };
+    let prepare_target = crate::workspace_prepare::PrepareTarget {
+        hub: hub.clone(),
+        runtime: runtime.id.clone(),
+        grants,
+        binding: binding.clone(),
+        workspaces: files_target.workspaces.clone(),
+        worktrees,
     };
     crate::eventstream::events_routes(bc.clone(), ctrl.clone())
         .merge(sessions_routes(
@@ -1019,6 +1053,12 @@ pub(crate) fn runtime_routes(
                 runtime.root.clone(),
             ),
         ))
+        // The worktree surface (routes.go:112-115 plus commit.go:25): the branch
+        // list isolation reads, the switch, and the preparation trio. All five
+        // ride this runtime's own mux, so a pane repoints the folder it opened on.
+        .merge(crate::workspace_source::sources_routes(sources_target))
+        .merge(crate::workspace_switch::switch_routes(switch_target))
+        .merge(crate::workspace_prepare::prepare_routes(prepare_target))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
@@ -1115,6 +1155,7 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.config_binding.clone(),
             state.config_path.clone(),
             state.terminals.clone(),
+            state.worktrees.clone(),
             state.title.clone(),
             state.grants,
             state.workspaces.clone(),

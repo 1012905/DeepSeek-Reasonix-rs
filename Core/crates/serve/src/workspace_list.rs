@@ -430,9 +430,10 @@ pub(crate) async fn move_or_place_workspace(
 }
 
 /// Go `resolveWorkspaceDir`: lexical absolute, then a stat that distinguishes
-/// a missing folder from one that is not a directory.
+/// a missing folder from one that is not a directory. The workspace switch
+/// resolves its target through the same path.
 #[allow(clippy::result_large_err)]
-fn resolve_dir(dir: &str) -> Result<String, Response> {
+pub(crate) fn resolve_dir(dir: &str) -> Result<String, Response> {
     let path = PathBuf::from(dir);
     let abs = if path.is_absolute() {
         path

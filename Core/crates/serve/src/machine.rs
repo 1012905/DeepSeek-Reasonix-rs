@@ -127,6 +127,7 @@ fn machine_mux(state: &RouterState, runtime: Option<&RuntimeSummary>) -> Router 
                 state.config_binding.clone(),
                 state.config_path.clone(),
                 state.terminals.clone(),
+                state.worktrees.clone(),
                 state.title.clone(),
                 state.grants,
                 state.workspaces.clone(),

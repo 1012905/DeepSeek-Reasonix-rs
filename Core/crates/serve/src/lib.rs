@@ -72,8 +72,11 @@ pub(crate) mod workspace_files;
 pub(crate) mod workspace_image;
 pub mod workspace_list;
 pub(crate) mod workspace_listing;
+pub(crate) mod workspace_prepare;
 pub(crate) mod workspace_preview;
 pub mod workspace_roots;
+pub(crate) mod workspace_source;
+pub(crate) mod workspace_switch;
 
 // Host wiring surface (docs/contract.md S3): the calls a host needs to open
 // the loopback control plane.

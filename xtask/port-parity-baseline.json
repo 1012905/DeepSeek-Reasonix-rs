@@ -107,17 +107,12 @@
     "/surfaces/:param/action",
     "/surfaces/action",
     "/web-access-settings/probe",
-    "/workspace",
     "/workspace/branch/switch",
     "/workspace/branches",
     "/workspace/editor",
     "/workspace/git",
     "/workspace/git/log",
-    "/workspace/open-document",
-    "/workspace/prepare",
-    "/workspace/prepare/:param",
-    "/workspace/prepare/:param/cancel",
-    "/workspace/worktree-sources"
+    "/workspace/open-document"
   ],
   "non_kernel": [
     "/remote/relay",

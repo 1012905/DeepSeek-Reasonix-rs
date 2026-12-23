@@ -529,6 +529,62 @@ impl Hub {
         LeaveUnconfigured::Moved(migrated)
     }
 
+    /// Go `switchWorkspaceLocked`/`switchWorkspaceCommit`'s publish half
+    /// (workspace.go:165-231) for one published runtime: rebuild its turn
+    /// group onto `dir` and repoint the slot, keeping the runtime id and the
+    /// fan-out it published so a client subscribed before the move keeps its
+    /// stream. The outgoing conversation is not carried — the transcript, the
+    /// memory index and the skill set belong to the project that produced them
+    /// — so it is persisted to its own directory first.
+    pub fn switch_runtime_root(&self, id: &str, dir: &str) -> Result<RuntimeSummary, HubRefusal> {
+        let machine = self
+            .machine
+            .as_ref()
+            .ok_or(HubRefusal::UnsupportedInThisBuild)?;
+        let root = dir.trim().to_owned();
+        let (turn, kit) = {
+            let runtimes = self.runtimes.read().unwrap_or_else(|e| e.into_inner());
+            let slot = runtimes
+                .iter()
+                .find(|slot| slot.id.0 == id)
+                .ok_or_else(|| HubRefusal::RuntimeNotFound { id: id.to_owned() })?;
+            // A host-adopted runtime carries its own write side; this build can
+            // only rebuild the group it assembled, and it never claims to have
+            // moved one it did not build.
+            let turn = slot
+                .turn
+                .clone()
+                .ok_or(HubRefusal::UnsupportedInThisBuild)?;
+            if turn.workspace_root() == root {
+                return Ok(runtime_summary(&slot.id, turn.as_ref()));
+            }
+            (turn, slot.kit.clone().unwrap_or_else(|| machine.kit.kit()))
+        };
+        if let Err(err) = turn.snapshot() {
+            tracing::warn!("hub: snapshot before workspace switch: {err}");
+        }
+        // Go `workspaceOptions`: the replacement opens on the model the outgoing
+        // session runs, resolved against the folder it is moving to.
+        let model = turn.model_ref();
+        let spec = self.open_spec(machine, &root, &model);
+        let preset = turn.agent_preset();
+        let (controller, broadcaster) =
+            self.construct(machine, kit.clone(), &spec, &model, root.clone(), "")?;
+        if !preset.trim().is_empty() {
+            controller.set_agent_preset(&preset);
+        }
+        let mut runtimes = self.runtimes.write().unwrap_or_else(|e| e.into_inner());
+        let slot = runtimes
+            .iter_mut()
+            .find(|slot| slot.id.0 == id)
+            .ok_or_else(|| HubRefusal::RuntimeNotFound { id: id.to_owned() })?;
+        slot.controller = controller.clone();
+        slot.broadcaster = Some(broadcaster);
+        slot.turn = Some(controller.clone());
+        slot.kit = Some(kit);
+        Ok(runtime_summary(&slot.id, controller.as_ref()))
+    }
+
     /// Go `resolveRoot`'s ported chain: the request's root, the installed
     /// spec's workspace, then an open runtime's root. The remaining Go
     /// fallbacks (session-path parent, launch workspaces, auto workspace)
