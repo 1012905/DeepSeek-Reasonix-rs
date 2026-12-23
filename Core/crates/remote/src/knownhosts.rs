@@ -772,7 +772,10 @@ mod tests {
     fn normalize_matches_knownhosts_semantics() {
         assert_eq!(normalize_address("example.test:22"), "example.test");
         assert_eq!(normalize_address("example.test"), "example.test");
-        assert_eq!(normalize_address("example.test:2222"), "example.test:2222");
+        // x/crypto's Normalize brackets every port but 22, plain hostnames
+        // included (knownhosts.go:450-467), which is the shape OpenSSH writes.
+        assert_eq!(normalize_address("example.test:2222"), "[example.test]:2222");
+        assert_eq!(normalize_address("[example.test]:2222"), "[example.test]:2222");
         assert_eq!(normalize_address("[fe80::1]:2222"), "[fe80::1]:2222");
         assert_eq!(normalize_address("::1"), "::1");
         assert_eq!(
@@ -945,7 +948,7 @@ mod tests {
             .unwrap();
         callback.verify("new.example:2222", "", &presented).unwrap();
         let body = std::fs::read_to_string(&managed).unwrap();
-        assert!(body.starts_with("new.example:2222 "));
+        assert!(body.starts_with("[new.example]:2222 "));
         let strict = policy_with(vec![], Some(managed))
             .callback("new.example")
             .unwrap();
@@ -1146,6 +1149,268 @@ mod tests {
             .verify("elsewhere.example", "", &other)
             .unwrap_err();
         assert!(matches!(error, HostKeyError::Rejected(_)));
+    }
+
+    /// One `|1|salt|hash` record whose hash runs over `preimage`, the way
+    /// `hashHost(Normalize(addr.String()), salt)` does.
+    fn hashed_line(salt: &[u8], preimage: &[u8], known: &SshKeyData) -> String {
+        let mut mac = HmacSha1::new_from_slice(salt).unwrap();
+        mac.update(preimage);
+        format!(
+            "|1|{}|{} {} {}\n",
+            BASE64_STANDARD.encode(salt),
+            BASE64_STANDARD.encode(mac.finalize().into_bytes()),
+            known.algorithm,
+            known.encoded()
+        )
+    }
+
+    #[test]
+    fn a_bracketed_pattern_matches_the_port_it_names() {
+        // x/crypto splits `[host]:port` into its two halves (knownhosts.go:291-295)
+        // and compares them separately (:109-111), so this is the record OpenSSH
+        // writes for a non-default port and it has to be honored.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let mut seq = Seq(101);
+        let known = key(&mut seq, "ssh-ed25519");
+        write_file(
+            &file,
+            &format!(
+                "[good.example]:2222 {} {}\n",
+                known.algorithm,
+                known.encoded()
+            ),
+        );
+        let callback = policy_with(vec![file], Some(dir.path().join("managed")))
+            .callback("user@good.example")
+            .unwrap();
+        callback
+            .verify("good.example:2222", "", &known)
+            .expect("the bracketed record covers its port");
+        // The same record says nothing about port 22, so that host is still
+        // unknown and strict mode refuses it.
+        assert!(
+            matches!(
+                callback.verify("good.example", "", &known),
+                Err(HostKeyError::Rejected(_))
+            ),
+            "a bracketed record must not vouch for the default port"
+        );
+    }
+
+    #[test]
+    fn a_bracketed_wildcard_applies_to_the_host_half_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let mut seq = Seq(103);
+        let known = key(&mut seq, "ssh-ed25519");
+        write_file(
+            &file,
+            &format!(
+                "[*.example.com]:2222 {} {}\n",
+                known.algorithm,
+                known.encoded()
+            ),
+        );
+        let callback = policy_with(vec![file], Some(dir.path().join("managed")))
+            .callback("db.example.com")
+            .unwrap();
+        callback
+            .verify("db.example.com:2222", "", &known)
+            .expect("the wildcard covers the host half");
+        assert!(
+            matches!(
+                callback.verify("db.example.com:2223", "", &known),
+                Err(HostKeyError::Rejected(_))
+            ),
+            "the port half is compared exactly"
+        );
+    }
+
+    #[test]
+    fn a_bare_wildcard_covers_the_default_port_only() {
+        // An unbracketed pattern with no colon takes port 22 (knownhosts.go:296-302),
+        // so `*` cannot vouch for a host on any port: it matched every port before.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let mut seq = Seq(107);
+        let known = key(&mut seq, "ssh-ed25519");
+        write_file(
+            &file,
+            &format!("* {} {}\n", known.algorithm, known.encoded()),
+        );
+        let callback = policy_with(vec![file], Some(dir.path().join("managed")))
+            .callback("any.example")
+            .unwrap();
+        callback
+            .verify("any.example", "", &known)
+            .expect("port 22 is what a bare pattern records");
+        assert!(
+            matches!(
+                callback.verify("any.example:2222", "", &known),
+                Err(HostKeyError::Rejected(_))
+            ),
+            "a bare `*` must not widen trust to every port"
+        );
+    }
+
+    #[test]
+    fn a_hashed_record_hashes_the_bracketed_form_of_a_port() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let mut seq = Seq(109);
+        let known = key(&mut seq, "ssh-ed25519");
+        let salt = b"salt-16-bytes-ok.";
+        write_file(
+            &file,
+            &hashed_line(salt, b"[hashed.example]:2222", &known),
+        );
+        let callback = policy_with(vec![file], Some(dir.path().join("managed")))
+            .callback("hashed.example")
+            .unwrap();
+        callback
+            .verify("hashed.example:2222", "", &known)
+            .expect("a hashed record covers its port");
+        assert!(
+            matches!(
+                callback.verify("hashed.example", "", &known),
+                Err(HostKeyError::Rejected(_))
+            ),
+            "port 22 is a different hash preimage"
+        );
+    }
+
+    #[test]
+    fn a_hash_over_the_unbracketed_form_now_refuses_the_key_it_earned() {
+        // The store used to hash `host:2222`, so this record did match. x/crypto
+        // hashes `[host]:2222` (knownhosts.go:553-554), so the same key is
+        // refused rather than trusted: a narrower answer, and the correct one.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let mut seq = Seq(113);
+        let known = key(&mut seq, "ssh-ed25519");
+        let salt = b"salt-16-bytes-ok.";
+        write_file(
+            &file,
+            &hashed_line(salt, b"hashed.example:2222", &known),
+        );
+        let prompt = Arc::new(CountingPrompt {
+            calls: AtomicUsize::new(0),
+            accept: true,
+            fail: false,
+        });
+        let callback = policy_with(vec![file], Some(dir.path().join("managed")))
+            .with_prompt(prompt.clone())
+            .callback("hashed.example")
+            .unwrap();
+        assert!(
+            matches!(
+                callback.verify("hashed.example:2222", "", &known),
+                Err(HostKeyError::Rejected(_))
+            ),
+            "the old preimage must not verify"
+        );
+        assert_eq!(prompt.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_revoked_key_is_refused_for_every_host() {
+        // x/crypto consults the revoked map before any host matching
+        // (knownhosts.go:353-355): the revocation belongs to the key. Before,
+        // a prompt accepted this key on a host the file said nothing about.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let mut seq = Seq(127);
+        let revoked = key(&mut seq, "ssh-ed25519");
+        write_file(
+            &file,
+            &format!(
+                "@revoked other.example {} {}\n",
+                revoked.algorithm,
+                revoked.encoded()
+            ),
+        );
+        let prompt = Arc::new(CountingPrompt {
+            calls: AtomicUsize::new(0),
+            accept: true,
+            fail: false,
+        });
+        let managed = dir.path().join("managed");
+        let callback = policy_with(vec![file], Some(managed.clone()))
+            .with_prompt(prompt.clone())
+            .callback("good.example")
+            .unwrap();
+        let error = callback
+            .verify("good.example", "", &revoked)
+            .expect_err("a revoked key is refused on any host");
+        let HostKeyError::Revoked { host, locations } = error else {
+            panic!("expected Revoked, got {error:?}");
+        };
+        assert_eq!(host, "good.example");
+        assert_eq!(locations.len(), 1);
+        assert_eq!(prompt.calls.load(Ordering::SeqCst), 0);
+        assert!(std::fs::read(&managed).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_trailing_star_still_needs_a_host_byte() {
+        // knownhosts.go:78-107 gives up as soon as the host runs out, so `web*`
+        // does not vouch for `web`. The ssh_config matcher this crate shared
+        // with known_hosts did match it, which widened trust.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let mut seq = Seq(131);
+        let known = key(&mut seq, "ssh-ed25519");
+        write_file(
+            &file,
+            &format!("web* {} {}\n", known.algorithm, known.encoded()),
+        );
+        let callback = policy_with(vec![file], Some(dir.path().join("managed")))
+            .callback("web1.example")
+            .unwrap();
+        callback
+            .verify("web1", "", &known)
+            .expect("the prefix plus one byte matches");
+        assert!(
+            matches!(
+                callback.verify("web", "", &known),
+                Err(HostKeyError::Rejected(_))
+            ),
+            "a trailing star matches no empty remainder"
+        );
+    }
+
+    #[test]
+    fn a_bracketed_pattern_with_a_negation_keeps_the_list_semantics() {
+        // `!` is stripped before the bracket is read (knownhosts.go:281-295), so
+        // a negated bracketed entry refuses that port and the rest of the list
+        // still stands.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let mut seq = Seq(137);
+        let known = key(&mut seq, "ssh-ed25519");
+        write_file(
+            &file,
+            &format!(
+                "good.example,![good.example]:2222 {} {}\n",
+                known.algorithm,
+                known.encoded()
+            ),
+        );
+        let callback = policy_with(vec![file], Some(dir.path().join("managed")))
+            .callback("good.example")
+            .unwrap();
+        callback
+            .verify("good.example", "", &known)
+            .expect("the un-negated entry stands");
+        assert!(
+            matches!(
+                callback.verify("good.example:2222", "", &known),
+                Err(HostKeyError::Rejected(_))
+            ),
+            "the negated bracket refuses that port"
+        );
     }
 
     #[test]

@@ -677,10 +677,10 @@ mod tests {
         let blob = public
             .to_bytes()
             .expect("a host key always encodes to its wire form");
-        // The store matches a pattern against the normalized address, which is
-        // `host:port` unbracketed — the form `append_managed` itself writes.
+        // x/crypto's Normalize brackets every port but 22, so this is both the
+        // record OpenSSH writes and the one `append_managed` writes here.
         format!(
-            "{}:{} {} {}\n",
+            "[{}]:{} {} {}\n",
             server.addr().ip(),
             server.addr().port(),
             public.algorithm().as_str(),
