@@ -1,0 +1,103 @@
+---
+import Base from '../layouts/Base.astro';
+import SiteHeader from './SiteHeader.astro';
+import SiteFooter from './SiteFooter.astro';
+import { repo, href, asset, productName, type Lang } from '../lib/site';
+import type { DocEntry } from '../lib/content';
+import '../styles/community-doc.css';
+
+interface Props { doc: DocEntry; lang?: Lang }
+const { doc, lang = 'zh' } = Astro.props as Props;
+const side = lang === 'zh' ? doc.zh : doc.en;
+const title = lang === 'zh' ? doc.titleZh : doc.titleEn;
+const desc = lang === 'zh' ? doc.descZh : doc.descEn;
+const note = lang === 'zh' ? doc.noteZh : doc.noteEn;
+const missing = lang === 'zh' && !doc.zh.translated;
+const pageTitle = `${title} — ${productName}`;
+const sourceUrl = `${repo}/blob/${doc.branch}/${side.source}`;
+const home = href(lang, '');
+---
+
+<Base title={pageTitle} description={desc} lang={lang} path={`docs/${doc.slug}/`}>
+  <SiteHeader lang={lang} path={`docs/${doc.slug}/`} active="docs" />
+  <main>
+    <div class="wrap doc-layout">
+      <article class="doc-main">
+        <p class="doc-crumb"><a href={href(lang, 'docs/')}><span class="l-en">Docs</span><span class="l-zh">文档</span></a> / {title}</p>
+        <h1 class="doc-title">{title}</h1>
+        <p class="doc-meta">
+          <span><span class="l-en">Source</span><span class="l-zh">来源</span>: <a href={sourceUrl}>{side.source}</a></span>
+          <span><span class="l-en">Rendered at build time</span><span class="l-zh">构建时渲染</span></span>
+        </p>
+
+        {note && (
+          <div class="doc-notice">
+            <strong><span class="l-en">Editorial note.</span><span class="l-zh">编者注。</span></strong>
+            {' '}{note}
+          </div>
+        )}
+        {missing && (
+          <div class="doc-notice" role="note">
+            <strong><span class="l-en">This page has no Chinese translation yet.</span><span class="l-zh">本页暂无中文译文。</span></strong>
+            <span class="l-en"> The English original is shown below; the language switch stays on the same document.</span>
+            <span class="l-zh">下面显示英文原文；语言切换仍停留在同一份文档。</span>
+            <a href={`${repo}/blob/${doc.branch}/${doc.en.source}`}><span class="l-en">Read the source</span><span class="l-zh">查看原文</span></a>
+          </div>
+        )}
+
+        <div class="doc-body prose" data-translation={missing ? 'missing' : 'complete'} set:html={side.html} />
+
+        <section class="doc-community" aria-label="QQ community group">
+          <div class="dc-card">
+            <img
+              class="dc-qr"
+              src={asset('qq-group.png')}
+              width="112"
+              height="112"
+              loading="lazy"
+              decoding="async"
+              alt="DeepSeek-Reasonix-rs 交流群（QQ 群 1127438296）二维码 / QR code for the DeepSeek-Reasonix-rs community group (QQ, 1127438296)"
+            />
+            <div class="dc-body">
+              <h2 class="dc-title">
+                <span class="l-zh">DeepSeek-Reasonix-rs 交流群</span>
+                <span class="l-en">DeepSeek-Reasonix-rs community group</span>
+              </h2>
+              <p class="dc-id">
+                <span><span class="l-en">Group ID</span><span class="l-zh">群号</span></span>
+                <span class="dc-id-value">1127438296</span>
+              </p>
+              <p class="dc-scope">
+                <span class="l-zh">社区群，非上游官方群</span>
+                <span class="l-en">Community-run, not an upstream official group</span>
+              </p>
+              <div class="dc-links">
+                <a
+                  class="dc-join"
+                  href="https://qm.qq.com/q/2aEdbOOLW8"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <span class="l-zh">加入群聊 →</span>
+                  <span class="l-en">Join the group →</span>
+                </a>
+                <a class="dc-home" href={`${home}#community`}>
+                  <span class="l-zh">返回首页社区 →</span>
+                  <span class="l-en">Back to the community section →</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
+      </article>
+
+      <aside class="doc-toc" aria-label="On this page">
+        <span><span class="l-en">On this page</span><span class="l-zh">本页目录</span></span>
+        {side.headings.filter((h) => h.level <= 3).map((h) => (
+          <a class:list={[{ 'lvl3': h.level === 3 }]} href={`#${h.id}`}>{h.text}</a>
+        ))}
+      </aside>
+    </div>
+  </main>
+  <SiteFooter lang={lang} />
+</Base>

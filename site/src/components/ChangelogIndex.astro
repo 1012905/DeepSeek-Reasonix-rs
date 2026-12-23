@@ -1,0 +1,55 @@
+---
+import Base from '../layouts/Base.astro';
+import SiteHeader from './SiteHeader.astro';
+import SiteFooter from './SiteFooter.astro';
+import { loadReleases } from '../lib/content';
+import { repo, currentVersion, studioReleasesUrl, productName, href, type Lang } from '../lib/site';
+
+interface Props { lang?: Lang }
+const { lang = 'zh' } = Astro.props as Props;
+const releases = loadReleases();
+const title = lang === 'zh' ? `更新日志 — ${productName}` : `Changelog — ${productName}`;
+const description = lang === 'zh'
+  ? `${productName} Rust 版本线的发布说明，取自仓库 release-notes/studio。1.0.0 是当前版本；0.3.0 仅作回退（Legacy）；0.9.0 已撤包。`
+  : `Release notes for the ${productName} Rust line, read from release-notes/studio in the repository. 1.0.0 is current; 0.3.0 is legacy, for rollback only; 0.9.0 is withdrawn.`;
+---
+
+<Base title={title} description={description} lang={lang} path="changelog/">
+  <SiteHeader lang={lang} path="changelog/" active="changelog" />
+  <main>
+    <section class="log-wrap">
+      <div class="wrap">
+        <div class="log-head">
+          <span class="kicker"><span class="l-en">Changelog</span><span class="l-zh">更新日志</span></span>
+          <h1><span class="l-en">Every release, from the source file.</span><span class="l-zh">每个版本，直接来自源文件。</span></h1>
+          <p><span class="l-en">Rendered from <code>release-notes/studio/*.md</code> at build time. The 2.x notes from the earlier Electron line are archived in the repository and are not repeated here.</span><span class="l-zh">构建时直接渲染 <code>release-notes/studio/*.md</code>。早期 Electron 线的 2.x 说明归档在仓库里，这里不再重复。</span></p>
+        </div>
+
+        <div class="log-list">
+          <a class="log-item current" href={studioReleasesUrl} target="_blank" rel="noreferrer">
+            <span class="log-ver">{currentVersion}</span>
+            <span class="log-sum"><span class="l-en">Current Rust release. Release notes are being prepared; the installer is on the release page.</span><span class="l-zh">当前 Rust 版本。发布说明整理中；安装包在发布页。</span></span>
+            <span class="log-go"><span class="l-en">Current · installer →</span><span class="l-zh">当前版本 · 安装包 →</span></span>
+          </a>
+          {releases.map((r) => (
+            <a class={`log-item${r.withdrawn ? ' withdrawn' : ''}${r.legacy ? ' legacy' : ''}`} href={href(lang, `changelog/v${r.version}/`)}>
+              <span class="log-ver">v{r.version}<span class="log-date">{r.date}</span></span>
+              <span class="log-sum">
+                {lang === 'zh' ? r.summaryZh : (r.summaryEn || r.summaryZh)}
+                {r.withdrawn && <span class="log-badge"><span class="l-en">Withdrawn</span><span class="l-zh">已撤包</span></span>}
+                {r.legacy && <span class="log-badge legacy"><span class="l-en">Legacy</span><span class="l-zh">老版本</span></span>}
+              </span>
+              <span class="log-go"><span class="l-en">Read →</span><span class="l-zh">查看 →</span></span>
+            </a>
+          ))}
+        </div>
+
+        <p class="docs-foot">
+          <span class="l-en">Earlier 2.x notes (upstream Electron line) live in <a href={`${repo}/tree/studio/release-notes/studio`}>release-notes/studio</a>.</span>
+          <span class="l-zh">更早的 2.x 说明（上游 Electron 线）在 <a href={`${repo}/tree/studio/release-notes/studio`}>release-notes/studio</a>。</span>
+        </p>
+      </div>
+    </section>
+  </main>
+  <SiteFooter lang={lang} />
+</Base>

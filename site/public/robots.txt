@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://1012905.github.io/DeepSeek-Reasonix-rs/sitemap-index.xml

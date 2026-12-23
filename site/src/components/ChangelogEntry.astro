@@ -1,0 +1,61 @@
+---
+import Base from '../layouts/Base.astro';
+import SiteHeader from './SiteHeader.astro';
+import SiteFooter from './SiteFooter.astro';
+import { repo, href, productName, productNameVersion, type Lang } from '../lib/site';
+import type { ReleaseEntry } from '../lib/content';
+
+interface Props { release: ReleaseEntry; lang?: Lang }
+const { release, lang = 'zh' } = Astro.props as Props;
+const side = lang === 'en' && release.en ? release.en : release.zh;
+const missing = lang === 'en' && !release.en;
+const title = lang === 'zh'
+  ? `${productNameVersion(release.version)} 更新说明 — ${productName}`
+  : `${productNameVersion(release.version)} release notes — ${productName}`;
+const description = (lang === 'zh' ? release.summaryZh : (release.summaryEn || release.summaryZh)).slice(0, 180);
+const sourceUrl = `${repo}/blob/studio/${release.source}`;
+---
+
+<Base title={title} description={description} lang={lang} path={`changelog/v${release.version}/`}>
+  <SiteHeader lang={lang} path={`changelog/v${release.version}/`} active="changelog" />
+  <main>
+    <div class="wrap">
+      <div class="log-detail-head">
+        <p class="doc-crumb"><a href={href(lang, 'changelog/')}><span class="l-en">Changelog</span><span class="l-zh">更新日志</span></a> / v{release.version}</p>
+        <h1>{productNameVersion(release.version)}</h1>
+        <p class="log-detail-meta">
+          <span>{release.date}</span>
+          <span><a href={release.releaseUrl}><span class="l-en">{release.withdrawn ? 'Releases →' : 'GitHub release →'}</span><span class="l-zh">{release.withdrawn ? '全部 Releases →' : 'GitHub 发布页 →'}</span></a></span>
+          <span><a href={sourceUrl}>{release.source}</a></span>
+        </p>
+      </div>
+
+      {release.withdrawn && (
+        <div class="doc-notice log-note log-withdrawn" role="note">
+          <strong><span class="l-en">0.9.0 withdrawn (binaries delisted)</span><span class="l-zh">0.9.0 已撤包（二进制下架）</span></strong>
+          <span class="l-en"> New sessions opened without an input box, and version checks failed. The release is a draft; the tag <code>{release.tag}</code> remains, but its binaries are no longer distributed.</span>
+          <span class="l-zh"> 新建会话没有输入框，版本检查也失败。Release 已转为 draft；tag <code>{release.tag}</code> 保留，但二进制不再公开分发。</span>
+        </div>
+      )}
+
+      {release.legacy && (
+        <div class="doc-notice log-note" role="note">
+          <strong><span class="l-en">0.3.0 legacy, for rollback only</span><span class="l-zh">0.3.0 为 Legacy，仅作回退</span></strong>
+          <span class="l-en"> Keep this build for rolling back; do not pick it for a new install.</span>
+          <span class="l-zh"> 该版本只用于回退；新安装不要选择。</span>
+        </div>
+      )}
+
+      {missing && (
+        <div class="doc-notice log-note" role="note">
+          <strong><span class="l-en">This release note is only available in Chinese.</span><span class="l-zh">本版发布说明暂无英文。</span></strong>
+          <span class="l-en"> The Chinese original is shown below; it is the same file the release used.</span>
+          <span class="l-zh">下面显示中文原文，与发布时使用的是同一份文件。</span>
+        </div>
+      )}
+
+      <article class="prose log-body" data-translation={missing ? 'missing' : 'complete'} set:html={side.html}></article>
+    </div>
+  </main>
+  <SiteFooter lang={lang} />
+</Base>

@@ -1,0 +1,15 @@
+---
+import Alias from '../../../layouts/Alias.astro';
+import { href } from '../../../lib/site';
+import { loadReleases } from '../../../lib/content';
+
+export function getStaticPaths() {
+  return loadReleases().map((release) => ({
+    params: { version: `v${release.version}` },
+    props: { version: release.version },
+  }));
+}
+
+const { version } = Astro.props;
+---
+<Alias to={href('zh', `changelog/v${version}/`)} title={`已迁移到 v${version} 更新日志 — Reasonix Studio (Rust)`} />

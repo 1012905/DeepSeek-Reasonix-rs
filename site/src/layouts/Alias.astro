@@ -1,0 +1,62 @@
+---
+// Legacy-path alias. Chinese moved from /zh/… to the site root, so old links
+// (search results, shared URLs) must keep working without becoming 404s.
+// Static hosting cannot send a 301, so this page answers 200 with a canonical
+// to the new URL, `noindex`, and an immediate meta refresh. It is excluded from
+// the sitemap and from the EN/ZH pair checks.
+import { siteUrl } from '../lib/site';
+interface Props {
+  /** Absolute URL of the replacement page. */
+  to: string;
+  title?: string;
+}
+
+const { to, title = '页面已迁移 — Reasonix' } = Astro.props as Props;
+const oldPath = Astro.url.pathname;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const origin = Astro.site ?? new URL('https://1012905.github.io');
+const target = /^https?:/i.test(to)
+  ? to
+  : to.startsWith(`${base}/`) || to === base
+    ? new URL(to, origin).href
+    : new URL(`${base}/${to.replace(/^\//, '')}`, origin).href;
+---
+
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title}</title>
+  <meta name="robots" content="noindex, follow" />
+  <link rel="canonical" href={target} />
+  <meta http-equiv="refresh" content={`0; url=${target}`} />
+  <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #fff; color: #1b1f27;
+    }
+    main { max-width: 34rem; padding: 2rem; }
+    h1 { font-size: 1.35rem; margin: 0 0 .6rem; }
+    p { margin: 0 0 .5rem; color: #4a5260; }
+    a { color: #2f6fe4; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .875em; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #1f232b; color: #eef1f6; }
+      p { color: #b7bfcc; }
+      a { color: #7fb0ff; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>页面已迁移</h1>
+    <p>中文站点现在位于根路径，旧地址 <code>{oldPath}</code> 不再单独维护。</p>
+    <p>正在前往 <a href={target}>{target}</a>。如果没有自动跳转，请点击链接。</p>
+    <p lang="en">This page moved. Chinese is now served from the site root; this legacy URL is a redirect alias.</p>
+  </main>
+</body>
+</html>
