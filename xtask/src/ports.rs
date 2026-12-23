@@ -1064,6 +1064,8 @@ struct Scopes {
     blocks: Vec<Block>,
     bindings: Vec<Binding>,
     callables: Vec<Callable>,
+    /// Parameters whose annotation closes their value to a set of literals.
+    unions: Vec<Union>,
 }
 
 /// One `{ … }` region and whether a parameter list precedes it, which is what
@@ -1093,11 +1095,13 @@ impl Scopes {
         let mut blocks = vec![(0usize, chars.len(), false)];
         blocks.extend(brace_blocks(&chars));
         let callables = callables(&chars, &blocks);
+        let unions = param_unions(&chars, &blocks);
         Scopes {
             chars,
             blocks,
             bindings,
             callables,
+            unions,
         }
     }
 
@@ -1121,7 +1125,7 @@ impl Scopes {
             }
             return;
         }
-        let mut raw = String::new();
+        let mut alts: Vec<String> = vec![String::new()];
         let mut saw_literal = false;
         let mut prev_dynamic = false;
         for piece in split_top(expr, '+') {
@@ -1142,7 +1146,19 @@ impl Scopes {
                 if prev_dynamic && !continues {
                     break;
                 }
-                raw.push_str(&text);
+                match self.template_alternatives(&t, at) {
+                    Some(groups) => {
+                        alts = alts
+                            .into_iter()
+                            .flat_map(|base| groups.iter().map(move |g| base.clone() + g))
+                            .collect();
+                    }
+                    None => {
+                        for alt in alts.iter_mut() {
+                            alt.push_str(&text);
+                        }
+                    }
+                }
                 saw_literal = true;
                 prev_dynamic = false;
                 continue;
@@ -1152,19 +1168,94 @@ impl Scopes {
                 // A dynamic piece still addresses the route by its literal
                 // parts, so `/items/` + id names `/items/:param`, not `/items`
                 // alone.
-                raw.push_str("${x}");
+                for alt in alts.iter_mut() {
+                    alt.push_str("${x}");
+                }
                 prev_dynamic = true;
                 continue;
             }
-            for text in resolved {
-                raw.push_str(&text);
-            }
+            alts = alts
+                .into_iter()
+                .flat_map(|base| resolved.iter().map(move |text| base.clone() + text))
+                .collect();
             saw_literal = true;
             prev_dynamic = false;
         }
         if saw_literal {
-            out.push(raw);
+            out.extend(alts);
         }
+    }
+
+    /// The spellings one template piece can carry, fanning out every `${…}` slot
+    /// whose expression is a parameter typed as a closed literal union. `None`
+    /// when no slot fans out, so the piece keeps reading as one atomic spelling.
+    fn template_alternatives(&self, piece: &[char], at: usize) -> Option<Vec<String>> {
+        if *piece.first()? != '`' {
+            return None;
+        }
+        let end = end_of_literal(piece, 0);
+        if end + 1 != piece.len() {
+            return None;
+        }
+        let mut alts = vec![String::new()];
+        let mut cur = String::new();
+        let mut expanded = false;
+        let mut p = 1;
+        while p < end {
+            if piece[p] == '\\' {
+                p += 1;
+                if p < end {
+                    cur.push(piece[p]);
+                    p += 1;
+                }
+                continue;
+            }
+            if piece[p] == '$' && piece.get(p + 1) == Some(&'{') {
+                let open = p + 2;
+                let close = skip_interpolation(piece, open).min(end + 1) - 1;
+                let expr: Vec<char> = piece[open..close].to_vec();
+                if let Some(members) = self.union_for(&expr, at) {
+                    expanded = true;
+                    let head = std::mem::take(&mut cur);
+                    let prefix = head.as_str();
+                    alts = alts
+                        .into_iter()
+                        .flat_map(|base| {
+                            members
+                                .iter()
+                                .map(move |m| format!("{base}{prefix}{m}"))
+                                .collect::<Vec<String>>()
+                        })
+                        .collect();
+                } else {
+                    cur.extend(piece[p..close].iter());
+                    cur.push('}');
+                }
+                p = close + 1;
+                continue;
+            }
+            cur.push(piece[p]);
+            p += 1;
+        }
+        if !expanded {
+            return None;
+        }
+        for alt in alts.iter_mut() {
+            alt.push_str(&cur);
+        }
+        Some(alts)
+    }
+
+    /// The literal set a slot's expression is confined to: exactly one
+    /// identifier naming a parameter of the body the call sits in. Nearest body
+    /// wins, so an inner function's parameter shadows the outer one's.
+    fn union_for(&self, expr: &[char], at: usize) -> Option<&Vec<String>> {
+        let name = identifier_text(expr)?;
+        self.unions
+            .iter()
+            .filter(|u| u.name == name && u.scope.0 < at && at < u.scope.1)
+            .min_by_key(|u| u.scope.1 - u.scope.0)
+            .map(|u| &u.alts)
     }
 
     /// The rooted raw spellings one non-literal piece resolves to: a pure call
@@ -1301,10 +1392,20 @@ fn brace_blocks(chars: &[char]) -> Vec<Block> {
     out
 }
 
-/// Whether the `{` at `open` starts a function body rather than a control-flow
-/// or data block. The header immediately before it must end in a parameter list
-/// or an arrow, with nothing but that header in between.
-fn opens_body(chars: &[char], open: usize) -> bool {
+/// What sits immediately before a `{`: an arrow's head, a parameter list, or
+/// neither, which is what makes the block a callable body.
+enum Head {
+    /// An arrow head, with no declared parameter list to read.
+    Arrow,
+    /// The `( … )` of a declaration's parameter list, as `(open, close)` offsets.
+    Params(usize, usize),
+    /// A control-flow or data block, not a body.
+    Other,
+}
+
+/// The head a body brace at `open` follows. Only what lies between the previous
+/// statement and the brace counts, so a header cannot reach across one.
+fn body_head(chars: &[char], open: usize) -> Head {
     let mut p = open;
     let mut paren = None;
     while p > 0 {
@@ -1314,22 +1415,35 @@ fn opens_body(chars: &[char], open: usize) -> bool {
             continue;
         }
         if c == '>' && chars.get(p.wrapping_sub(1)) == Some(&'=') {
-            return true;
+            return Head::Arrow;
         }
         if c == ')' {
             paren = Some(p);
             break;
         }
         if matches!(c, '{' | '}' | ';') {
-            return false;
+            return Head::Other;
         }
     }
     // A return-type annotation sits between the list and the brace, so the walk
     // above crossing identifiers is expected; only a closer it reached counts.
-    let Some(head) = paren.and_then(|at| open_paren(chars, at)) else {
-        return false;
+    let Some(close) = paren else {
+        return Head::Other;
     };
-    !is_control_head(chars, head)
+    let Some(head) = open_paren(chars, close) else {
+        return Head::Other;
+    };
+    if is_control_head(chars, head) {
+        return Head::Other;
+    }
+    Head::Params(head, close)
+}
+
+/// Whether the `{` at `open` starts a function body rather than a control-flow
+/// or data block. The header immediately before it must end in a parameter list
+/// or an arrow, with nothing but that header in between.
+fn opens_body(chars: &[char], open: usize) -> bool {
+    !matches!(body_head(chars, open), Head::Other)
 }
 
 /// The `(` matching the `)` at `close`.
@@ -1514,6 +1628,96 @@ fn ident_text(chars: &[char], at: usize) -> Option<(String, usize)> {
         p += 1;
     }
     Some((chars[at..p].iter().collect(), p))
+}
+
+/// A parameter whose declared type is a closed union of string literals, and
+/// the body whose parameter list declared it.
+struct Union {
+    name: String,
+    alts: Vec<String>,
+    /// Char range of the function body the slot is readable inside.
+    scope: (usize, usize),
+}
+
+/// Every literal-union parameter this module declares, read from the parameter
+/// list of each callable body. The annotation is what bounds the set, so the
+/// declaration site is the only place worth looking.
+fn param_unions(chars: &[char], blocks: &[Block]) -> Vec<Union> {
+    let mut out = Vec::new();
+    for block in blocks.iter().filter(|b| b.2) {
+        let Head::Params(open, close) = body_head(chars, block.0) else {
+            continue;
+        };
+        for decl in split_top(&chars[open + 1..close], ',') {
+            if let Some((name, alts)) = literal_union_decl(&decl) {
+                out.push(Union {
+                    name,
+                    alts,
+                    scope: (block.0, block.1),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// A parameter's name and the literal set its annotation allows: the identifier
+/// the first top-level `:` follows, then a type that is string literals joined
+/// by `|` and nothing else. `string`, an alias, or a union mixed with either
+/// names no closed set, and a default makes the type unread.
+fn literal_union_decl(decl: &[char]) -> Option<(String, Vec<String>)> {
+    let parts = split_top(decl, ':');
+    if parts.len() != 2 {
+        return None;
+    }
+    let head = &parts[0];
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut p = head.len();
+    while p > 0 && !word(head[p - 1]) {
+        // An optional marker still declares one parameter; anything else closing
+        // the name — `}`, `)`, a quote — means the head is a pattern, not a name.
+        if !matches!(head[p - 1], '?' | '!') && !head[p - 1].is_whitespace() {
+            return None;
+        }
+        p -= 1;
+    }
+    let end = p;
+    while p > 0 && word(head[p - 1]) {
+        p -= 1;
+    }
+    // A member access names the owner's property, not a parameter this body owns.
+    if p == end || head.get(p.wrapping_sub(1)) == Some(&'.') {
+        return None;
+    }
+    let name: String = head[p..end].iter().collect();
+    let alts = literal_union_type(&parts[1])?;
+    Some((name, alts))
+}
+
+/// The members of a type that is nothing but quoted string literals joined by
+/// `|`. Any other member, including a template type, leaves the set open.
+fn literal_union_type(ty: &[char]) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for part in split_top(ty, '|') {
+        let t: Vec<char> = part
+            .iter()
+            .copied()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if t.is_empty() {
+            return None;
+        }
+        let quote = t[0];
+        if quote != '"' && quote != '\'' {
+            return None;
+        }
+        let close = end_of_literal(&t, 0);
+        if close + 1 != t.len() || close == 1 {
+            return None;
+        }
+        out.push(t[1..close].iter().collect());
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// The first-argument text and offset of every `this.<verb>(...)` call site.
@@ -2627,6 +2831,144 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The shape `port/sse_boundary.ts:98` spells: one template call whose last
+    /// slot is a parameter typed as a union of literals. The declared set bounds
+    /// what the slot can carry, so the call drives one route per member.
+    #[test]
+    fn a_union_typed_template_slot_names_each_route_it_carries() {
+        let dir = temp_fixture("union-slot");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            dir.join(HOST_DIR).join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse_boundary.ts"),
+            "class B {\n  \
+             scheduleAction(id: string, verb: \"pause\" | \"resume\" | \"renew\" | \"delete\") {\n    \
+             return this.post0<ScheduleBoard>(`/schedules/${encodeURIComponent(id)}/${verb}`, {});\n  \
+             }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        for verb in ["pause", "resume", "renew", "delete"] {
+            let route = format!("/schedules/:param/{verb}");
+            assert!(
+                ports.contains(&route),
+                "the union member {verb} was not credited: {ports:?}"
+            );
+        }
+        // The call-site reading is superseded by the concrete set; the template's
+        // own shape survives only in the bare-literal reading, which is what
+        // still owes the `/schedules/:param/:param` unmounted row.
+        assert!(
+            !ports.contains("/schedules/:param/:param"),
+            "the expanded call still read as an open slot: {ports:?}"
+        );
+        assert!(
+            frontend_routes(&dir).contains("/schedules/:param/:param"),
+            "the template's own shape stopped reading: {:?}",
+            frontend_routes(&dir)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The widening's other edge: a slot with no closed literal set stays
+    /// dynamic, or a scanner that credits everything reads driven by default.
+    #[test]
+    fn a_template_slot_without_a_closed_literal_set_stays_dynamic() {
+        let dir = temp_fixture("union-slot-open");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            dir.join(HOST_DIR).join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse_boundary.ts"),
+            "class B {\n  \
+             open(id: string, verb: string) {\n    \
+             return this.post0(`/schedules/${encodeURIComponent(id)}/${verb}`, {});\n  \
+             }\n  \
+             alias(verb: \"pause\" | ScheduleVerb) {\n    \
+             return this.post0(`/labels/${verb}`, {});\n  \
+             }\n  \
+             widened(verb: \"a\" | \"b\" | string) {\n    \
+             return this.get(`/kinds/${verb}`);\n  \
+             }\n  \
+             nested(verb: string) {\n    \
+             return this.post0(`/runtime/${verb}`);\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        for invented in [
+            "/schedules/:param/pause",
+            "/labels/pause",
+            "/kinds/a",
+            "/kinds/b",
+        ] {
+            assert!(
+                !ports.contains(invented),
+                "a slot with no closed set was credited: {invented} in {ports:?}"
+            );
+        }
+        for dynamic in [
+            "/schedules/:param/:param",
+            "/labels/:param",
+            "/kinds/:param",
+        ] {
+            assert!(
+                ports.contains(dynamic),
+                "the dynamic spelling was lost: {dynamic} in {ports:?}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A union member is credited only inside the body that declares it: the
+    /// slot of an unrelated method's template answers to its own parameters.
+    #[test]
+    fn a_union_slot_is_read_in_its_own_body_only() {
+        let dir = temp_fixture("union-slot-scope");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            dir.join(HOST_DIR).join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse_boundary.ts"),
+            "class B {\n  \
+             typed(verb: \"pause\") {\n    return this.post0(`/mine/${verb}`, {});\n  \
+             }\n  \
+             untyped(verb: string) {\n    return this.post0(`/theirs/${verb}`, {});\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/mine/pause"),
+            "the declared slot was not read: {ports:?}"
+        );
+        assert!(
+            !ports.contains("/theirs/pause"),
+            "a parameter name leaked across bodies: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_binding_does_not_cross_a_function_boundary() {
         // The same name in two methods: each call answers its own body, and a
@@ -2740,6 +3082,48 @@ mod tests {
             !unmounted(&host, &ports).contains("/studio/update-mode")
                 && !undriven(&host, &ports).contains("/studio/update-mode"),
             "the mode route is reported as a gap"
+        );
+    }
+
+    /// The reading this whole widening exists for: one call in the real shell
+    /// drives four mounted routes, so none of them is owed an `undriven` row.
+    #[test]
+    fn the_schedule_action_template_drives_four_routes_on_the_real_tree() {
+        let root = repo_root();
+        let host = host_routes(&root);
+        let driven = driven_routes(&root);
+        let gaps = undriven(&host, &driven);
+        for verb in ["pause", "resume", "renew", "delete"] {
+            let route = format!("/schedules/:param/{verb}");
+            assert!(host.contains(&route), "the kernel does not mount {route}");
+            assert!(
+                driven.contains(&route),
+                "the shell's template call is not read: {route}"
+            );
+            assert!(
+                !gaps.contains(route.as_str()),
+                "{route} still reads undriven"
+            );
+        }
+    }
+
+    /// The other `undriven` row is a category, not debt: the kernel issues the
+    /// wallpaper URL into a payload the shell binds straight into CSS, so no
+    /// reading can ever name it and the row must stay recorded rather than be
+    /// forgiven by an array nothing in the serve crate authorises.
+    #[test]
+    fn the_wallpaper_asset_route_stays_recorded_and_not_forgiven() {
+        let root = repo_root();
+        let host = host_routes(&root);
+        let driven = driven_routes(&root);
+        let gaps = undriven(&host, &driven);
+        assert!(
+            host.contains("/appearance/wallpaper/:param"),
+            "the kernel no longer serves the asset route"
+        );
+        assert!(
+            gaps.contains("/appearance/wallpaper/:param"),
+            "a browser-asset route was credited without a port-layer caller: {gaps:?}"
         );
     }
 
