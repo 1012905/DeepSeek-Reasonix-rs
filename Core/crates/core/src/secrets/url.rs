@@ -158,6 +158,26 @@ fn escape(s: &str, mode: Encoding) -> String {
     String::from_utf8(out).expect("escape output is valid UTF-8")
 }
 
+/// Whether one `%XX` triplet is legal for this encoding mode. The host and
+/// zone forms restrict it further than the generic escape does.
+fn check_escape(bytes: &[u8], i: usize, mode: Encoding) -> Result<(), UrlError> {
+    if i + 2 >= bytes.len() || !is_hex(bytes[i + 1]) || !is_hex(bytes[i + 2]) {
+        return Err(UrlError::Escape(err_payload(bytes, i, 3)));
+    }
+    // In the host component %-encoding can only be used for non-ASCII bytes,
+    // except %25 for IPv6 zones (RFC 6874).
+    if mode == ENC_HOST && unhex(bytes[i + 1]) < 8 && &bytes[i..i + 3] != b"%25" {
+        return Err(UrlError::Escape(err_payload(bytes, i, 3)));
+    }
+    if mode == ENC_ZONE {
+        let v = (unhex(bytes[i + 1]) << 4) | unhex(bytes[i + 2]);
+        if &bytes[i..i + 3] != b"%25" && v != b' ' && should_escape(v, ENC_HOST) {
+            return Err(UrlError::Escape(err_payload(bytes, i, 3)));
+        }
+    }
+    Ok(())
+}
+
 fn unescape(s: &str, mode: Encoding) -> Result<String, UrlError> {
     let bytes = s.as_bytes();
     let mut n = 0usize;
@@ -167,20 +187,7 @@ fn unescape(s: &str, mode: Encoding) -> Result<String, UrlError> {
         match bytes[i] {
             b'%' => {
                 n += 1;
-                if i + 2 >= bytes.len() || !is_hex(bytes[i + 1]) || !is_hex(bytes[i + 2]) {
-                    return Err(UrlError::Escape(err_payload(bytes, i, 3)));
-                }
-                // In the host component %-encoding can only be used for
-                // non-ASCII bytes, except %25 for IPv6 zones (RFC 6874).
-                if mode == ENC_HOST && unhex(bytes[i + 1]) < 8 && &bytes[i..i + 3] != b"%25" {
-                    return Err(UrlError::Escape(err_payload(bytes, i, 3)));
-                }
-                if mode == ENC_ZONE {
-                    let v = (unhex(bytes[i + 1]) << 4) | unhex(bytes[i + 2]);
-                    if &bytes[i..i + 3] != b"%25" && v != b' ' && should_escape(v, ENC_HOST) {
-                        return Err(UrlError::Escape(err_payload(bytes, i, 3)));
-                    }
-                }
+                check_escape(bytes, i, mode)?;
                 i += 3;
             }
             b'+' => {

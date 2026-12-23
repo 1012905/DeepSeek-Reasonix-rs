@@ -605,20 +605,41 @@ enum Unwrap {
     Opaque,
 }
 
+/// How the `KEY=value` prefix a wrapper may carry continues the scan.
+enum AssignStep {
+    Consume,
+    Opaque,
+}
+
+/// The assignment words a wrapper swallows ahead of its command, distinct from
+/// a bare `=`-bearing word that makes the whole line unreadable.
+fn assign_step(spec: &WrapperSpec, w: &ArgWord) -> Option<AssignStep> {
+    if !(spec.assigns && !w.dash) {
+        return None;
+    }
+    if w.lead {
+        return Some(AssignStep::Opaque);
+    }
+    if w.assign || (w.equals && spec.any_equals) {
+        return Some(AssignStep::Consume);
+    }
+    if w.equals {
+        return Some(AssignStep::Opaque);
+    }
+    None
+}
+
 fn unwrap_words(spec: &WrapperSpec, args: &[ArgWord]) -> (Vec<ArgWord>, Unwrap) {
     let mut i = 0usize;
     while i < args.len() {
         let w = &args[i];
-        if spec.assigns && !w.dash {
-            if w.lead {
-                return (Vec::new(), Unwrap::Opaque);
-            }
-            if w.assign || (w.equals && spec.any_equals) {
-                i += 1;
-                continue;
-            }
-            if w.equals {
-                return (Vec::new(), Unwrap::Opaque);
+        if let Some(step) = assign_step(spec, w) {
+            match step {
+                AssignStep::Opaque => return (Vec::new(), Unwrap::Opaque),
+                AssignStep::Consume => {
+                    i += 1;
+                    continue;
+                }
             }
         }
         if !w.r#static
