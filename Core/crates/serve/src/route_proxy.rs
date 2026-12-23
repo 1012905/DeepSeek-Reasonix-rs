@@ -99,13 +99,15 @@ mod tests {
         "/subagent-claims",
         "/write-lease",
         // The window/desktop config panes: tray and notifications on the hub
-        // host mux (tray.go, notifications.go), trace-export and mods on the
-        // runtime mux (observability.go, mods.go), web access on the
-        // machine-settings mux (web_access_settings.go).
+        // host mux (tray.go, notifications.go), trace-export, mods and the
+        // surface slots on the runtime mux (observability.go, mods.go,
+        // surfaces.go), web access on the machine-settings mux
+        // (web_access_settings.go).
         "/tray/prefs",
         "/notifications",
         "/observability",
         "/mods/settings",
+        "/surfaces",
         "/web-access-settings",
         // The machine-config settings panes (persona_settings.go and the four
         // sibling handlers, changed_settings.go, tool_settings.go,
@@ -169,6 +171,7 @@ mod tests {
         "/terminals/{terminal}/input",
         "/terminals/{terminal}/stream",
         "/sessions",
+        "/sessions/viewed",
         "/workspace-trust",
         "/workspace/roots",
         "/workspace/roots/remove",
@@ -185,6 +188,8 @@ mod tests {
         "/answer",
         "/rewind/commit",
         "/rewind/prepare",
+        // The running tool-call stop (tool_calls.go).
+        "/tool-calls/{call}/cancel",
         "/status",
         "/todos",
         "/context",

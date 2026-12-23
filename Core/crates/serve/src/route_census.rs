@@ -498,11 +498,17 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/tree/sessions/import-native",
     },
-    // per-runtime session list (sessions_list.go)
+    // per-runtime session list (sessions_list.go), the runtime-side viewed
+    // mark (session_viewed.go:7)
     CensusEntry {
         family: "sessions",
         methods: &["GET"],
         path: "/sessions",
+    },
+    CensusEntry {
+        family: "sessions",
+        methods: &["POST"],
+        path: "/sessions/viewed",
     },
     // hook settings (hooks.go): catalog, per-scope save, real dry run
     CensusEntry {
@@ -724,6 +730,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "commands",
         methods: &["POST"],
         path: "/rewind/prepare",
+    },
+    // running tool-call stop (tool_calls.go:6)
+    CensusEntry {
+        family: "tool_calls",
+        methods: &["POST"],
+        path: "/tool-calls/{call}/cancel",
     },
     // runtime status snapshot (routes.go:89)
     CensusEntry {
@@ -1003,8 +1015,9 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         path: "/effort",
     },
     // The window/desktop config panes (tray.go:160, notifications.go:42,
-    // observability.go:10, mods.go:24): tray + notifications ride the hub's
-    // host mux, observability + mods the per-Server runtime mux.
+    // observability.go:10, mods.go:24, surfaces.go:21-22): tray +
+    // notifications ride the hub's host mux, observability, mods and the
+    // surface slots the per-Server runtime mux.
     CensusEntry {
         family: "window",
         methods: &["GET", "PUT"],
@@ -1024,6 +1037,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "window",
         methods: &["GET", "POST"],
         path: "/mods/settings",
+    },
+    CensusEntry {
+        family: "window",
+        methods: &["GET", "POST"],
+        path: "/surfaces",
     },
     // web_access_settings.go:14-16, which rides the machine-settings mux.
     CensusEntry {
@@ -1187,8 +1205,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: thirty-one families, one hundred
-        // ninety-six mounted templates, each number the sum of the vec
+        // The matrix this wave freezes: thirty-two families, one hundred
+        // ninety-nine mounted templates, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1212,16 +1230,17 @@ mod tests {
                 ("remote", 13),
                 ("roots", 2),
                 ("schedules", 9),
-                ("sessions", 1),
+                ("sessions", 2),
                 ("settings", 13),
                 ("skills", 5),
                 ("status", 1),
                 ("terminals", 7),
+                ("tool_calls", 1),
                 ("tree", 17),
                 ("trust", 1),
                 ("update", 8),
                 ("usage", 2),
-                ("window", 4),
+                ("window", 5),
                 ("wirelog", 2),
                 ("workspace", 6),
             ]
@@ -1352,6 +1371,12 @@ mod tests {
                 crate::commands::command_routes(None),
                 Method::GET,
                 "/rewind/prepare",
+            ),
+            (
+                "tool_calls",
+                crate::tool_calls::tool_call_routes(None),
+                Method::GET,
+                "/tool-calls/c1/cancel",
             ),
             (
                 "inbox",
