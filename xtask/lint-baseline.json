@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 194,
+    "complexity": 180,
     "css-important": 113,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -82,12 +82,6 @@
     },
     "Core/crates/state/src/sessionstore/session/save.rs": {
       "complexity": 21
-    },
-    "Core/crates/tools/src/builtin/codeindex.rs": {
-      "complexity": 2
-    },
-    "Core/crates/tools/src/builtin/globengine.rs": {
-      "complexity": 12
     },
     "GUI/apps/reasonix-studio-host/src/args.rs": {
       "complexity": 4

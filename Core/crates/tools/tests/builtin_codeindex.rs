@@ -237,3 +237,66 @@ fn test_code_index_outline_of_a_plain_file_without_symbols() {
     );
     assert_eq!(out, "(no symbols)");
 }
+
+#[test]
+fn test_code_index_walk_reads_nested_code_and_ignores_other_files() {
+    let (_g, root) = testdir("codeindex-walk");
+    write_rel(&root, "src/deep/nested.ts", "export class Nested {}\n");
+    write_rel(&root, "src/notes.md", "# Nested markdown class\n");
+    write_rel(&root, "src/look.css", ".NestedClass { color: red }\n");
+    write_rel(&root, "lib/dep.ts", "export class Vendored {}\n");
+    write_rel(&root, "vendor/ignored.ts", "export class NeverRead {}\n");
+    let t = tool(&root);
+    let out = run(&t, serde_json::json!({"action": "outline", "path": "."}));
+    assert!(
+        out.contains("nested.ts:1: class Nested"),
+        "a nested code file must be reached:\n{out}"
+    );
+    assert!(
+        out.contains("dep.ts:1: class Vendored"),
+        "an ordinary directory is not noise:\n{out}"
+    );
+    for hidden in ["NeverRead", ".md", ".css", "markdown", "color"] {
+        assert!(
+            !out.contains(hidden),
+            "{hidden} must not be indexed:\n{out}"
+        );
+    }
+}
+
+#[test]
+fn test_code_index_filter_reads_kind_parent_and_empty_terms() {
+    let (_g, root) = testdir("codeindex-filter");
+    write_rel(
+        &root,
+        "service.go",
+        "package demo\n\ntype Service struct{}\n\nfunc (s *Service) Handle() {}\n",
+    );
+    let t = tool(&root);
+    let out = run(
+        &t,
+        serde_json::json!({"action": "search", "query": "service", "kind": "method"}),
+    );
+    assert!(
+        out.contains("method Service.Handle"),
+        "the receiver type is searchable as the parent:\n{out}"
+    );
+    let out = run(
+        &t,
+        serde_json::json!({"action": "search", "query": "handle", "kind": "STRUCT"}),
+    );
+    assert_eq!(out, "(no symbols)", "the kind filter is exact:\n{out}");
+    let out = run(
+        &t,
+        serde_json::json!({"action": "outline", "kind": "struct"}),
+    );
+    assert!(
+        out.contains("struct Service") && !out.contains("Handle"),
+        "an empty query keeps every symbol of the kind:\n{out}"
+    );
+    let out = run(&t, serde_json::json!({"action": "outline", "kind": " "}));
+    assert!(
+        out.contains("struct Service") && out.contains("method Service.Handle"),
+        "blank filters match everything:\n{out}"
+    );
+}
