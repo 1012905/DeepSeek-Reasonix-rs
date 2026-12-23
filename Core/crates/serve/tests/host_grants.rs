@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::Method;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
 use reasonix_serve::gate::TOKEN_COOKIE;
-use reasonix_serve::host_grants::{GRANT_ROUTES, HostGrants};
+use reasonix_serve::host_grants::{GRANT_ROUTES, GrantField, HostGrants};
 use reasonix_serve::refuse::{
     CONFIG_EDITING_DISABLED, MCP_EDITING_DISABLED, PROVIDER_EDITING_DISABLED,
     TOOLS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED,
@@ -179,11 +179,121 @@ async fn each_family_code_refuses_the_window_it_was_not_opened_for() {
     assert_eq!(json["code"], MCP_EDITING_DISABLED);
 }
 
+/// The row count this port opens today; `EXPECTED_FIELD_ROWS` must sum to it.
+const GRANT_ROUTE_TOTAL: usize = 26;
+
+/// The surface each row is expected to ride, named per row. A blanket expectation
+/// makes the table able to hold one field only, so a mount gated on another
+/// surface would widen the blanket instead of stating its own grant.
+const EXPECTED_ROWS: &[(&str, &str, GrantField)] = &[
+    ("POST", "/providers", GrantField::ProviderEdit),
+    ("POST", "/providers/probe", GrantField::ProviderEdit),
+    ("POST", "/providers/remove", GrantField::ProviderEdit),
+    ("POST", "/providers/edit", GrantField::ProviderEdit),
+    ("POST", "/providers/display-name", GrantField::ProviderEdit),
+    (
+        "POST",
+        "/providers/presets/install",
+        GrantField::ProviderEdit,
+    ),
+    ("POST", "/providers/check", GrantField::ProviderEdit),
+    (
+        "POST",
+        "/providers/health/settings",
+        GrantField::ProviderEdit,
+    ),
+    ("POST", "/context/window", GrantField::ProviderEdit),
+    ("POST", "/mcp/follow", GrantField::ProviderEdit),
+    ("POST", "/mcp/signin", GrantField::ProviderEdit),
+    ("POST", "/mcp/upgrade", GrantField::ProviderEdit),
+    ("POST", "/plan-approval", GrantField::ProviderEdit),
+    ("POST", "/default-mode", GrantField::ProviderEdit),
+    ("POST", "/subagent-claims", GrantField::ProviderEdit),
+    ("POST", "/write-lease", GrantField::ProviderEdit),
+    ("POST", "/tools/disabled", GrantField::ProviderEdit),
+    ("GET", "/config/problem", GrantField::ProviderEdit),
+    ("POST", "/config/repair", GrantField::ProviderEdit),
+    ("POST", "/observability", GrantField::ProviderEdit),
+    ("POST", "/mods/settings", GrantField::ProviderEdit),
+    ("POST", "/web-access-settings", GrantField::ProviderEdit),
+    ("POST", "/workspace/roots", GrantField::ProviderEdit),
+    ("POST", "/schedules", GrantField::ProviderEdit),
+    ("POST", "/schedules/resume-all", GrantField::ProviderEdit),
+    ("POST", "/storage/move", GrantField::ProviderEdit),
+];
+
+/// Rows per surface, whose sum is `GRANT_ROUTE_TOTAL`. A new row must raise its
+/// own field's count and name itself above, so the ratchet is "be declared", not
+/// "be ProviderEdit" — the four zero rows are the headroom a mount wave needs.
+const EXPECTED_FIELD_ROWS: &[(GrantField, usize)] = &[
+    (GrantField::WorkspaceSwitch, 0),
+    (GrantField::AccountAuth, 0),
+    (GrantField::ProviderEdit, 26),
+    (GrantField::LocalDesktop, 0),
+    (GrantField::InstallReport, 0),
+];
+
+/// Every surface the host can open. A sixth variant has to join this list and
+/// `EXPECTED_FIELD_ROWS`; the exhaustive match below will not compile without it.
+const ALL_FIELDS: [GrantField; 5] = [
+    GrantField::WorkspaceSwitch,
+    GrantField::AccountAuth,
+    GrantField::ProviderEdit,
+    GrantField::LocalDesktop,
+    GrantField::InstallReport,
+];
+
+fn expected_grant(method: &str, path: &str) -> Option<GrantField> {
+    for &(m, p, grant) in EXPECTED_ROWS {
+        if m == method && p == path {
+            return Some(grant);
+        }
+    }
+    None
+}
+
+fn rows_on(field: GrantField) -> usize {
+    GRANT_ROUTES.iter().filter(|row| row.grant == field).count()
+}
+
 /// A declared table is only a gate while its rows are live: every row names a
-/// method/path this build actually mounts, or the guard protects nothing.
+/// method/path this build actually mounts, and every row carries the grant its
+/// own declaration states.
 #[test]
 fn every_grant_row_names_a_mounted_route() {
-    assert_eq!(GRANT_ROUTES.len(), 26);
+    assert_eq!(GRANT_ROUTES.len(), GRANT_ROUTE_TOTAL);
+    assert_eq!(
+        EXPECTED_ROWS.len(),
+        GRANT_ROUTE_TOTAL,
+        "each row needs its own declared grant expectation"
+    );
+    let declared: usize = EXPECTED_FIELD_ROWS.iter().map(|entry| entry.1).sum();
+    assert_eq!(
+        declared, GRANT_ROUTE_TOTAL,
+        "the per-field counts must account for every row exactly once"
+    );
+
+    for &(method, path, grant) in EXPECTED_ROWS {
+        assert_eq!(
+            expected_grant(method, path),
+            Some(grant),
+            "{method} {path} is declared twice or not at all"
+        );
+    }
+
+    for field in ALL_FIELDS {
+        let count = EXPECTED_FIELD_ROWS
+            .iter()
+            .find(|entry| entry.0 == field)
+            .unwrap_or_else(|| panic!("{field:?} has no declared row count"))
+            .1;
+        assert_eq!(
+            rows_on(field),
+            count,
+            "{field:?} gates a different number of rows than this port opened"
+        );
+    }
+
     for row in GRANT_ROUTES {
         assert!(
             reasonix_serve::census_mounts(row.method, row.path),
@@ -192,13 +302,106 @@ fn every_grant_row_names_a_mounted_route() {
             row.path
         );
         assert_eq!(
-            row.grant,
-            reasonix_serve::host_grants::GrantField::ProviderEdit,
-            "{} {} is gated on another field than this port opened",
+            expected_grant(row.method, row.path),
+            Some(row.grant),
+            "{} {} carries a grant no declaration names",
             row.method,
             row.path
         );
     }
+}
+
+/// The four surfaces beyond ProviderEdit are declarable only while the decision
+/// reads them: one grant opens exactly its own field and no other, so a table row
+/// on any of them refuses and allows on its own term rather than another's.
+#[test]
+fn each_surface_is_granted_and_read_on_its_own() {
+    assert_eq!(HostGrants::default(), HostGrants::NONE);
+    for field in ALL_FIELDS {
+        assert!(
+            !HostGrants::NONE.allows(field),
+            "{field:?} is open on a host that stated nothing"
+        );
+        let opened = match field {
+            GrantField::WorkspaceSwitch => HostGrants::NONE.allow_workspace_switch(),
+            GrantField::AccountAuth => HostGrants::NONE.allow_account_auth(),
+            GrantField::ProviderEdit => HostGrants::NONE.allow_provider_edit(),
+            GrantField::LocalDesktop => HostGrants::NONE.allow_local_desktop(),
+            GrantField::InstallReport => HostGrants::NONE.allow_market_install_report(),
+        };
+        for other in ALL_FIELDS {
+            assert_eq!(
+                opened.allows(other),
+                other == field,
+                "opening {field:?} also moved {other:?}"
+            );
+        }
+    }
+}
+
+/// `at` is the table's only read path and it zeroes the whole struct off-host, so
+/// a row on any of the five fields inherits the device denial unchanged.
+#[test]
+fn a_paired_device_holds_none_of_the_five_surfaces() {
+    let opened = HostGrants::NONE
+        .allow_workspace_switch()
+        .allow_account_auth()
+        .allow_provider_edit()
+        .allow_local_desktop()
+        .allow_market_install_report();
+    let window = axum::extract::Request::new(Body::empty());
+    assert_eq!(
+        opened.at(&window),
+        opened,
+        "the host's own request lost a surface it opened"
+    );
+
+    let mut device = axum::extract::Request::new(Body::empty());
+    reasonix_serve::reach::mark_device_reach(&mut device, "d1", 1);
+    for field in ALL_FIELDS {
+        assert!(
+            !opened.at(&device).allows(field),
+            "a paired device holds {field:?}"
+        );
+    }
+}
+
+/// Which arms still have no route to gate, so each is a bound the mount wave has
+/// to move rather than a silent hole: Go gates these paths at its own handler and
+/// none is in `CENSUS`. WorkspaceSwitch gates in `workspace_switch.rs:91`, live.
+#[test]
+fn an_unexercised_surface_has_no_route_to_gate() {
+    for (method, path) in [
+        ("GET", "/account"),
+        ("POST", "/account/login"),
+        ("POST", "/account/poll"),
+        ("POST", "/account/logout"),
+        ("POST", "/workspace/editor"),
+        ("POST", "/workspace/open-document"),
+        ("GET", "/workspace/locate"),
+        ("POST", "/market/install"),
+    ] {
+        assert!(
+            !reasonix_serve::census_mounts(method, path),
+            "{method} {path} is mounted: its surface now needs a live arm that is \
+             refused without the grant and allowed with it"
+        );
+    }
+
+    for field in [
+        GrantField::WorkspaceSwitch,
+        GrantField::AccountAuth,
+        GrantField::LocalDesktop,
+        GrantField::InstallReport,
+    ] {
+        assert_eq!(
+            rows_on(field),
+            0,
+            "{field:?} gates a table row, so it needs a refusal test of its own"
+        );
+    }
+    // Its gate is the handler's, so a table row here would judge the route twice.
+    assert!(!GRANT_ROUTES.iter().any(|row| row.path == "/workspace"));
 }
 
 /// The guard keys on the method as well as the path, and it never widens: a
