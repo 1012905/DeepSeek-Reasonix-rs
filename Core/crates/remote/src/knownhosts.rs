@@ -103,10 +103,110 @@ pub enum KnownHostMarker {
     Revoked,
 }
 
+/// The port an address or pattern without one stands for.
+// x/crypto@v0.58.0/ssh/knownhosts/knownhosts.go:296-302.
+const DEFAULT_SSH_PORT: &str = "22";
+
+/// One address as the two halves a known_hosts comparison runs on: wildcards
+/// apply to the host half, the port half is compared exactly. Go's `addr`.
+// x/crypto@v0.58.0/ssh/knownhosts/knownhosts.go:31, :109-111.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HostAddr {
+    host: String,
+    port: String,
+}
+
+impl HostAddr {
+    /// The halves of a dial target; an address with no port is the default one.
+    fn target(address: &str) -> Self {
+        let (host, port) = split_host_port(address);
+        Self {
+            host,
+            port: if port.is_empty() {
+                DEFAULT_SSH_PORT.to_string()
+            } else {
+                port
+            },
+        }
+    }
+
+    /// The record form of an address — Go's `Normalize(addr.String())`, bracketed
+    /// for every port but 22, a plain hostname included.
+    fn normalized(&self) -> String {
+        if self.port == DEFAULT_SSH_PORT {
+            self.host.clone()
+        } else {
+            format!("[{}]:{}", self.host, self.port)
+        }
+    }
+}
+
+/// `net.SplitHostPort` for a pattern entry: a bracketed host must close just
+/// before the last colon and an unbracketed one may hold neither a colon nor a
+/// bracket. `None` is what makes x/crypto fail the whole line, so this does too.
+// x/crypto@v0.58.0/ssh/knownhosts/knownhosts.go:289-295.
+fn split_pattern_addr(text: &str) -> Option<(&str, &str)> {
+    let colon = text.rfind(':')?;
+    let (host, port) = text.split_at(colon);
+    let port = &port[1..];
+    if let Some(inner) = host.strip_prefix('[') {
+        let name = inner.strip_suffix(']')?;
+        if name.contains(['[', ']']) || port.contains(['[', ']']) {
+            return None;
+        }
+        return Some((name, port));
+    }
+    if host.contains([':', '[', ']']) || port.contains(['[', ']']) {
+        return None;
+    }
+    Some((host, port))
+}
+
+/// One comma entry of a known_hosts host field, after its negation mark.
+fn parse_pattern_addr(text: &str) -> Result<HostAddr, ()> {
+    match split_pattern_addr(text) {
+        Some((host, port)) => Ok(HostAddr {
+            host: host.to_string(),
+            port: port.to_string(),
+        }),
+        // A bracketed pattern without a port is not a guessable address.
+        None if text.starts_with('[') => Err(()),
+        None => Ok(HostAddr {
+            host: text.to_string(),
+            port: DEFAULT_SSH_PORT.to_string(),
+        }),
+    }
+}
+
+/// x/crypto's known_hosts matcher: `*` ignores separators and `?` takes one
+/// byte, and neither matches a host the pattern has run out of bytes for.
+// knownhosts.go:78-107; `sshconfig::wildcard_matches` follows OpenSSH's
+// file globbing and does match an empty remainder, so it is not the oracle here.
+fn pattern_wildcard(pattern: &[u8], host: &[u8]) -> bool {
+    let Some((&head, rest)) = pattern.split_first() else {
+        return host.is_empty();
+    };
+    let Some((&first, tail)) = host.split_first() else {
+        return false;
+    };
+    if head == b'*' {
+        return rest.is_empty()
+            || (0..host.len()).any(|skip| pattern_wildcard(rest, &host[skip..]));
+    }
+    (head == b'?' || head == first) && pattern_wildcard(rest, tail)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HostPattern {
-    Plain { negated: bool, pattern: String },
-    Hashed { salt: Vec<u8>, hash: Vec<u8> },
+    Plain {
+        negated: bool,
+        host: String,
+        port: String,
+    },
+    Hashed {
+        salt: Vec<u8>,
+        hash: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,9 +241,11 @@ impl HostPatterns {
             if pattern.is_empty() || pattern.contains('|') {
                 return Err(());
             }
+            let addr = parse_pattern_addr(pattern)?;
             entries.push(HostPattern::Plain {
                 negated,
-                pattern: pattern.to_string(),
+                host: addr.host,
+                port: addr.port,
             });
         }
         if entries.is_empty() {
@@ -154,15 +256,15 @@ impl HostPatterns {
 
     /// x/crypto's list semantics: a negated match refuses the list, then any
     /// positive match accepts it.
-    fn matches(&self, host: &str) -> bool {
+    fn matches(&self, target: &HostAddr) -> bool {
         if self
             .entries
             .iter()
-            .any(|entry| entry.negated() && entry.matches(host))
+            .any(|entry| entry.negated() && entry.matches(target))
         {
             return false;
         }
-        self.entries.iter().any(|entry| entry.matches(host))
+        self.entries.iter().any(|entry| entry.matches(target))
     }
 }
 
@@ -174,12 +276,14 @@ impl HostPattern {
         }
     }
 
-    fn matches(&self, host: &str) -> bool {
+    fn matches(&self, target: &HostAddr) -> bool {
         match self {
-            HostPattern::Plain { pattern, .. } => crate::sshconfig::wildcard_matches(pattern, host),
+            HostPattern::Plain { host, port, .. } => {
+                port == &target.port && pattern_wildcard(host.as_bytes(), target.host.as_bytes())
+            }
             HostPattern::Hashed { salt, hash } => {
                 let mut mac = HmacSha1::new_from_slice(salt).expect("HMAC accepts any key length");
-                mac.update(host.as_bytes());
+                mac.update(target.normalized().as_bytes());
                 mac.verify_slice(hash).is_ok()
             }
         }
@@ -227,16 +331,9 @@ pub(crate) fn split_host_port(address: &str) -> (String, String) {
 }
 
 /// x/crypto knownhosts.Normalize: the lookup form of an address — port 22 or
-/// absent drops the port, any other port joins back (bracketing IPv6).
+/// absent drops the port, any other port is bracketed, IPv6 or not.
 pub(crate) fn normalize_address(address: &str) -> String {
-    let (host, port) = split_host_port(address);
-    if port.is_empty() || port == "22" {
-        return host;
-    }
-    match port.parse::<u16>() {
-        Ok(port) => crate::target::join_host_port(&host, port),
-        Err(_) => address.to_string(),
-    }
+    HostAddr::target(address).normalized()
 }
 
 /// Parses every line of a known_hosts file. Unreadable lines never produce a
@@ -337,25 +434,29 @@ impl KnownHostStore {
         &self.records
     }
 
-    /// Decides a presented key for `host` (already normalized). Mirrors the
-    /// x/crypto KeyError contract: any host-matching record makes the key
-    /// non-promptable, no matching record leaves it unknown.
-    pub fn verify(&self, host: &str, key: &SshKeyData) -> VerifyOutcome {
-        let matching: Vec<&KnownHostRecord> = self
+    /// Decides a presented key for a dial address. Mirrors the x/crypto KeyError
+    /// contract: any host-matching record makes the key non-promptable, no
+    /// matching record leaves it unknown.
+    pub fn verify(&self, address: &str, key: &SshKeyData) -> VerifyOutcome {
+        // The revoked set is consulted before any host matching and keyed by the
+        // key alone: a revocation travels with the key to every host.
+        let revoked: Vec<KnownHostLocation> = self
             .records
             .iter()
-            .filter(|record| record.patterns.matches(host))
-            .collect();
-        if matching.is_empty() {
-            return VerifyOutcome::Unknown;
-        }
-        let revoked: Vec<KnownHostLocation> = matching
-            .iter()
             .filter(|record| record.marker == Some(KnownHostMarker::Revoked) && record.key == *key)
-            .map(|record| location(record))
+            .map(location)
             .collect();
         if !revoked.is_empty() {
             return VerifyOutcome::Revoked { locations: revoked };
+        }
+        let target = HostAddr::target(address);
+        let matching: Vec<&KnownHostRecord> = self
+            .records
+            .iter()
+            .filter(|record| record.patterns.matches(&target))
+            .collect();
+        if matching.is_empty() {
+            return VerifyOutcome::Unknown;
         }
         // @cert-authority records certify host certificates, which this slice
         // does not verify; they never match a plain key.
@@ -561,8 +662,7 @@ impl HostKeyCallback {
         remote_addr: &str,
         key: &SshKeyData,
     ) -> Result<(), HostKeyError> {
-        let normalized = normalize_address(hostname);
-        match self.store.verify(&normalized, key) {
+        match self.store.verify(hostname, key) {
             VerifyOutcome::Match => {
                 self.notify_verified(hostname, remote_addr, key);
                 Ok(())
@@ -774,8 +874,14 @@ mod tests {
         assert_eq!(normalize_address("example.test"), "example.test");
         // x/crypto's Normalize brackets every port but 22, plain hostnames
         // included (knownhosts.go:450-467), which is the shape OpenSSH writes.
-        assert_eq!(normalize_address("example.test:2222"), "[example.test]:2222");
-        assert_eq!(normalize_address("[example.test]:2222"), "[example.test]:2222");
+        assert_eq!(
+            normalize_address("example.test:2222"),
+            "[example.test]:2222"
+        );
+        assert_eq!(
+            normalize_address("[example.test]:2222"),
+            "[example.test]:2222"
+        );
         assert_eq!(normalize_address("[fe80::1]:2222"), "[fe80::1]:2222");
         assert_eq!(normalize_address("::1"), "::1");
         assert_eq!(
@@ -1262,10 +1368,7 @@ mod tests {
         let mut seq = Seq(109);
         let known = key(&mut seq, "ssh-ed25519");
         let salt = b"salt-16-bytes-ok.";
-        write_file(
-            &file,
-            &hashed_line(salt, b"[hashed.example]:2222", &known),
-        );
+        write_file(&file, &hashed_line(salt, b"[hashed.example]:2222", &known));
         let callback = policy_with(vec![file], Some(dir.path().join("managed")))
             .callback("hashed.example")
             .unwrap();
@@ -1283,35 +1386,43 @@ mod tests {
 
     #[test]
     fn a_hash_over_the_unbracketed_form_now_refuses_the_key_it_earned() {
-        // The store used to hash `host:2222`, so this record did match. x/crypto
-        // hashes `[host]:2222` (knownhosts.go:553-554), so the same key is
-        // refused rather than trusted: a narrower answer, and the correct one.
+        // The store used to hash `host:2222`, so this record did verify the key.
+        // x/crypto hashes `[host]:2222` (knownhosts.go:553-554), so it leaves the
+        // key unknown: strict mode refuses it, and a prompt is asked again.
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("known_hosts");
         let mut seq = Seq(113);
         let known = key(&mut seq, "ssh-ed25519");
         let salt = b"salt-16-bytes-ok.";
-        write_file(
-            &file,
-            &hashed_line(salt, b"hashed.example:2222", &known),
-        );
-        let prompt = Arc::new(CountingPrompt {
-            calls: AtomicUsize::new(0),
-            accept: true,
-            fail: false,
-        });
-        let callback = policy_with(vec![file], Some(dir.path().join("managed")))
-            .with_prompt(prompt.clone())
+        write_file(&file, &hashed_line(salt, b"hashed.example:2222", &known));
+        let strict = policy_with(vec![file.clone()], Some(dir.path().join("managed-strict")))
             .callback("hashed.example")
             .unwrap();
         assert!(
             matches!(
-                callback.verify("hashed.example:2222", "", &known),
+                strict.verify("hashed.example:2222", "", &known),
                 Err(HostKeyError::Rejected(_))
             ),
             "the old preimage must not verify"
         );
-        assert_eq!(prompt.calls.load(Ordering::SeqCst), 0);
+        let prompt = Arc::new(CountingPrompt {
+            calls: AtomicUsize::new(0),
+            accept: false,
+            fail: false,
+        });
+        let asking = policy_with(vec![file], Some(dir.path().join("managed-prompted")))
+            .with_prompt(prompt.clone())
+            .callback("hashed.example")
+            .unwrap();
+        assert!(matches!(
+            asking.verify("hashed.example:2222", "", &known),
+            Err(HostKeyError::Rejected(_))
+        ));
+        assert_eq!(
+            prompt.calls.load(Ordering::SeqCst),
+            1,
+            "a stale preimage leaves the key unknown, which is a prompt, not a match"
+        );
     }
 
     #[test]
