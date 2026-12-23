@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use serde_json::Value;
 
 /// File holding the installed-plugin state beneath the Reasonix home.
 pub const STATE_FILE: &str = "plugin-packages.json";
@@ -100,6 +101,9 @@ pub struct RuntimeTool {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// Part of the tool's contract identity; the model is shown these bytes.
+    #[serde(default, rename = "inputSchema")]
+    pub input_schema: Value,
     #[serde(default, rename = "readOnly")]
     pub read_only: bool,
 }
@@ -136,7 +140,7 @@ impl CapabilityRef {
 }
 
 /// The manifest fields this slice reads.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct RuntimeManifest {
     #[serde(default, rename = "apiVersion")]
     pub api_version: String,
@@ -153,7 +157,11 @@ pub struct RuntimeManifest {
 }
 
 /// An installed, enabled package that declares a runtime.
-#[derive(Debug, Clone)]
+///
+/// The whole value is the runtime's identity: a sidecar may only be dispatched
+/// against the package it was launched from, so a host compares these fields
+/// rather than trusting a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledRuntimePackage {
     pub installed: InstalledPlugin,
     pub manifest: RuntimeManifest,
