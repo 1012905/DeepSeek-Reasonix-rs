@@ -25,16 +25,21 @@ use crate::tree::{self, TreeInputs};
 use crate::turns::TurnController;
 use crate::workspacelist;
 
+pub(crate) mod ext_bind;
 pub mod flags;
 pub(crate) mod mcp_bind;
 pub mod open;
 
+pub(crate) use self::ext_bind::{extension_runtime_host, mount_extension_runtimes};
 pub(crate) use self::mcp_bind::mcp_execution_authority;
 pub use self::open::{
     HubOptions, LeaveUnconfigured, MemoryRuntimeOptions, ProviderPosture, RuntimeKit,
     RuntimeKitFactory, RuntimeSpec, RuntimeWallet,
 };
-pub use crate::seams::{McpCallFailure, McpDispatch, McpDispatchPort};
+pub use crate::seams::{
+    ExtensionRuntimeCall, ExtensionRuntimeDecl, ExtensionRuntimeDispatch, ExtensionRuntimeFailure,
+    ExtensionRuntimePort, ExtensionToolDecl, McpCallFailure, McpDispatch, McpDispatchPort,
+};
 // The composition root may not reach `reasonix-tools` over any path, so what it
 // must name about an opened runtime's registry returns through the hub.
 pub use reasonix_tools::abi::CallContext;

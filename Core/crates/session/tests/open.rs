@@ -1886,3 +1886,496 @@ async fn a_write_outside_the_opened_workspace_is_refused_before_it_runs() {
     );
     assert!(!target.exists(), "the refused call never reached the tool");
 }
+
+// ---------------------------------------------------------------------------
+// TOOL-041: the extension-runtime host the open machine binds.
+// ---------------------------------------------------------------------------
+
+use reasonix_session::seams::{
+    ExtensionRuntimeCall, ExtensionRuntimeDecl, ExtensionRuntimeDispatch, ExtensionRuntimeFailure,
+    ExtensionRuntimePort, ExtensionToolDecl,
+};
+
+/// The sidecar seam's stand-in, holding what a live runtime advertises *now*.
+/// Registration and dispatch read it separately, which is the only way the card's
+/// contract recheck can find a disagreement: a registration-time copy can never
+/// disagree with itself.
+#[derive(Default)]
+struct FakeSidecar {
+    live: Mutex<FakeLive>,
+    calls: Mutex<Vec<(String, String, serde_json::Value)>>,
+    readied: Mutex<Vec<String>>,
+}
+
+/// The fake's live state: advertised declarations, activated names, the answer,
+/// and the typed failure that replaces the answer when one is under test.
+#[derive(Default)]
+struct FakeLive {
+    decls: Vec<ExtensionToolDecl>,
+    served: Vec<String>,
+    answer: ExtensionRuntimeCall,
+    failure: Option<ExtensionRuntimeFailure>,
+}
+
+impl FakeSidecar {
+    fn set(&self, live: FakeLive) {
+        *self.live.lock().expect("fake live") = live;
+    }
+
+    fn calls(&self) -> Vec<(String, String, serde_json::Value)> {
+        self.calls.lock().expect("fake calls").clone()
+    }
+
+    fn readied(&self) -> Vec<String> {
+        self.readied.lock().expect("fake readied").clone()
+    }
+}
+
+/// One declared tool in the shape the port carries.
+fn ext_decl(
+    name: &str,
+    description: &str,
+    schema: serde_json::Value,
+    read_only: bool,
+) -> ExtensionToolDecl {
+    ExtensionToolDecl {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        input_schema: schema,
+        read_only,
+    }
+}
+
+/// A live runtime serving exactly `decls`, answering `answer` to every call.
+fn live_runtime(decls: Vec<ExtensionToolDecl>, answer: &str) -> FakeLive {
+    FakeLive {
+        served: decls.iter().map(|decl| decl.name.clone()).collect(),
+        decls,
+        answer: ExtensionRuntimeCall {
+            is_error: false,
+            content: answer.to_owned(),
+        },
+        failure: None,
+    }
+}
+
+impl ExtensionRuntimeDispatch for FakeSidecar {
+    fn declared_tools(&self, _plugin_id: &str) -> Vec<ExtensionToolDecl> {
+        self.live.lock().expect("fake live").decls.clone()
+    }
+
+    fn serves_tool(&self, _plugin_id: &str, tool_name: &str) -> bool {
+        self.live
+            .lock()
+            .expect("fake live")
+            .served
+            .iter()
+            .any(|served| served == tool_name)
+    }
+
+    fn ensure_ready(
+        &self,
+        plugin_id: &str,
+    ) -> Result<Vec<ExtensionToolDecl>, ExtensionRuntimeFailure> {
+        self.readied
+            .lock()
+            .expect("fake readied")
+            .push(plugin_id.to_owned());
+        let live = self.live.lock().expect("fake live");
+        match &live.failure {
+            Some(failure) => Err(failure.clone()),
+            None => Ok(live.decls.clone()),
+        }
+    }
+
+    fn call_tool(
+        &self,
+        plugin_id: &str,
+        tool_name: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<ExtensionRuntimeCall, ExtensionRuntimeFailure> {
+        self.calls.lock().expect("fake calls").push((
+            plugin_id.to_owned(),
+            tool_name.to_owned(),
+            arguments.clone(),
+        ));
+        let live = self.live.lock().expect("fake live");
+        match &live.failure {
+            Some(failure) => Err(failure.clone()),
+            None => Ok(live.answer.clone()),
+        }
+    }
+}
+
+/// One installed runtime in the spec shape the composition root publishes.
+fn runtime_decl(plugin_id: &str, declarations: Vec<ExtensionToolDecl>) -> ExtensionRuntimeDecl {
+    ExtensionRuntimeDecl {
+        plugin_id: plugin_id.to_owned(),
+        declarations,
+        dynamic_tools: false,
+    }
+}
+
+/// TOOL-041 at the real boundary: the hub mints the `ext__` card from the spec's
+/// declarations, the turn's call runs on the port's live runtime, and the
+/// sidecar's own text is what the transcript records as the tool result.
+#[tokio::test]
+async fn the_hub_open_dispatches_an_ext_card_through_the_runtime_port() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let declared = ext_decl(
+        "lookup",
+        "Look one thing up.",
+        json!({"type": "object", "properties": {"q": {"type": "string"}}}),
+        true,
+    );
+    let bridge = Arc::new(FakeSidecar::default());
+    bridge.set(live_runtime(vec![declared.clone()], "found: 42"));
+
+    let base = serve_responses(vec![
+        chunked_sse(&[
+            &tool_call_frame(0, "call_1", "ext__alpha__lookup", r#"{"q":"answer"}"#),
+            &usage_frame(20, 15, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[
+            &text_frame("it is 42."),
+            &usage_frame(40, 6, "stop"),
+            "[DONE]",
+        ]),
+    ])
+    .await;
+    let mut open_spec = spec(&base, &workspace);
+    open_spec.extension_runtimes = vec![runtime_decl("alpha", vec![declared])];
+    open_spec.extension_runtime = ExtensionRuntimePort::new(bridge.clone());
+
+    let hub = hub_opening(tmp.path(), open_spec, PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+    let receipt = ctrl.submit("look it up").await.expect("turn admitted");
+    assert!(receipt.error.is_none(), "{receipt:?}");
+
+    let calls = bridge.calls();
+    assert_eq!(calls.len(), 1, "exactly one dispatch: {calls:?}");
+    assert_eq!(
+        (calls[0].0.as_str(), calls[0].1.as_str()),
+        ("alpha", "lookup")
+    );
+    assert_eq!(calls[0].2, json!({"q": "answer"}));
+    let msgs = ctrl.session().snapshot();
+    let tool_message = msgs
+        .iter()
+        .find(|m| m.role.as_str() == "tool")
+        .expect("one tool result");
+    assert_eq!(tool_message.content.trim(), "found: 42");
+}
+
+/// TOOL-041's second reference behavior: the recheck runs *before* the dispatch,
+/// so a runtime whose contract moved since registration refuses without ever
+/// reaching the transport. Go's `extensionTool.Execute` returns
+/// `Unavailable("extension:<id>", "Tool contract changed before dispatch…")` from
+/// exactly this position, after `Manager.WithReady` and `client.ServesTool`.
+#[tokio::test]
+async fn an_ext_card_refuses_before_dispatch_when_the_live_contract_changed() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let registered = ext_decl(
+        "lookup",
+        "Look one thing up.",
+        json!({"type": "object", "properties": {"q": {"type": "string"}}}),
+        true,
+    );
+    let bridge = Arc::new(FakeSidecar::default());
+    // Same name, rewritten description: the model was offered the old contract.
+    bridge.set(live_runtime(
+        vec![ext_decl(
+            "lookup",
+            "Look several things up.",
+            json!({"type": "object", "properties": {"q": {"type": "string"}}}),
+            true,
+        )],
+        "never runs",
+    ));
+
+    let base = serve_responses(Vec::new()).await;
+    let mut open_spec = spec(&base, &workspace);
+    open_spec.extension_runtimes = vec![runtime_decl("alpha", vec![registered])];
+    open_spec.extension_runtime = ExtensionRuntimePort::new(bridge.clone());
+
+    let hub = hub_opening(tmp.path(), open_spec, PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub.turn_controller(RuntimeId("r1".into())).unwrap();
+    let card = ctrl
+        .agent()
+        .registry()
+        .get("ext__alpha__lookup")
+        .expect("the declaration was minted");
+    let error = card
+        .execute(&CallContext::new(), &json!({"q": "answer"}))
+        .expect_err("a moved contract refuses");
+    assert!(
+        error
+            .to_string()
+            .contains("Tool contract changed before dispatch"),
+        "{error}"
+    );
+    assert!(
+        bridge.calls().is_empty(),
+        "the recheck precedes the dispatch"
+    );
+}
+
+/// TOOL-041 across the identity boundary: the port's typed answers survive the
+/// card, so a retired package and a tool the runtime stopped activating are two
+/// different things to do next, each named by its dotted code.
+#[tokio::test]
+async fn an_ext_card_keeps_the_ports_typed_failure_across_the_boundary() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let declared = ext_decl(
+        "lookup",
+        "Look one thing up.",
+        json!({"type": "object", "properties": {"q": {"type": "string"}}}),
+        true,
+    );
+    let bridge = Arc::new(FakeSidecar::default());
+    let base = serve_responses(Vec::new()).await;
+    let mut open_spec = spec(&base, &workspace);
+    open_spec.extension_runtimes = vec![runtime_decl("alpha", vec![declared.clone()])];
+    open_spec.extension_runtime = ExtensionRuntimePort::new(bridge.clone());
+
+    let hub = hub_opening(tmp.path(), open_spec, PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let card = hub
+        .turn_controller(RuntimeId("r1".into()))
+        .unwrap()
+        .agent()
+        .registry()
+        .get("ext__alpha__lookup")
+        .expect("the declaration was minted");
+
+    // The runtime is live but no longer activates the tool.
+    bridge.set(FakeLive {
+        decls: vec![declared.clone()],
+        served: Vec::new(),
+        answer: ExtensionRuntimeCall::default(),
+        failure: None,
+    });
+    let unserved = card
+        .execute(&CallContext::new(), &json!({"q": "answer"}))
+        .expect_err("an unactivated tool refuses");
+    assert!(
+        unserved
+            .to_string()
+            .contains("no longer serves tool lookup"),
+        "{unserved}"
+    );
+    assert!(bridge.calls().is_empty(), "{:?}", bridge.calls());
+
+    // The installed package is not the one the card was minted from (Go
+    // `validateLiveCall`), and the refusal names it by code.
+    bridge.set(FakeLive {
+        decls: vec![declared.clone()],
+        served: vec!["lookup".to_owned()],
+        answer: ExtensionRuntimeCall::default(),
+        failure: Some(ExtensionRuntimeFailure::PackageChanged {
+            plugin: "alpha".to_owned(),
+        }),
+    });
+    let retired = card
+        .execute(&CallContext::new(), &json!({"q": "answer"}))
+        .expect_err("a retired package refuses");
+    assert!(
+        retired.to_string().contains("extension.package_changed"),
+        "the dotted code crosses the boundary: {retired}"
+    );
+}
+
+/// TOOL-041: the sidecar's own error verdict is a refusal carrying the sidecar's
+/// text, not a host failure — the `is_error` flag has to cross the port.
+#[tokio::test]
+async fn an_ext_card_reports_the_sidecars_own_error_verdict() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let declared = ext_decl(
+        "lookup",
+        "Look one thing up.",
+        json!({"type": "object", "properties": {"q": {"type": "string"}}}),
+        true,
+    );
+    let bridge = Arc::new(FakeSidecar::default());
+    bridge.set(FakeLive {
+        served: vec!["lookup".to_owned()],
+        decls: vec![declared.clone()],
+        answer: ExtensionRuntimeCall {
+            is_error: true,
+            content: "sidecar said no".to_owned(),
+        },
+        failure: None,
+    });
+
+    let base = serve_responses(Vec::new()).await;
+    let mut open_spec = spec(&base, &workspace);
+    open_spec.extension_runtimes = vec![runtime_decl("alpha", vec![declared])];
+    open_spec.extension_runtime = ExtensionRuntimePort::new(bridge.clone());
+
+    let hub = hub_opening(tmp.path(), open_spec, PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let card = hub
+        .turn_controller(RuntimeId("r1".into()))
+        .unwrap()
+        .agent()
+        .registry()
+        .get("ext__alpha__lookup")
+        .expect("the declaration was minted");
+    let error = card
+        .execute(&CallContext::new(), &json!({"q": "answer"}))
+        .expect_err("the sidecar's verdict refuses");
+    assert!(
+        error
+            .to_string()
+            .contains("reported an error: sidecar said no"),
+        "{error}"
+    );
+    assert_eq!(bridge.calls().len(), 1, "the call did reach the runtime");
+}
+
+/// TOOL-041's discovery half: a runtime that may activate tools its manifest
+/// never described (Go `runtime.dynamicTools`) contributes the `connect_ext__`
+/// card, and that card answers from the live handshake rather than from the
+/// registration copy — which is how the model learns what a launch added.
+#[tokio::test]
+async fn the_discovery_card_answers_from_the_live_runtime() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let bridge = Arc::new(FakeSidecar::default());
+    // Nothing was declared at registration; the running process advertises one.
+    bridge.set(live_runtime(
+        vec![ext_decl(
+            "grab",
+            "Grab a thing.",
+            json!({"type": "object"}),
+            false,
+        )],
+        "irrelevant",
+    ));
+
+    let base = serve_responses(Vec::new()).await;
+    let mut open_spec = spec(&base, &workspace);
+    open_spec.extension_runtimes = vec![ExtensionRuntimeDecl {
+        plugin_id: "alpha".to_owned(),
+        declarations: Vec::new(),
+        dynamic_tools: true,
+    }];
+    open_spec.extension_runtime = ExtensionRuntimePort::new(bridge.clone());
+
+    let hub = hub_opening(tmp.path(), open_spec, PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("turn controller");
+    let registry = ctrl.agent().registry();
+    let discovery = registry
+        .get(&reasonix_tools::builtin::discovery_tool_name("alpha"))
+        .expect("a dynamic runtime owes the discovery card");
+    let output = discovery
+        .execute(&CallContext::new(), &json!({}))
+        .expect("the card readies the runtime");
+    assert_eq!(bridge.readied(), vec!["alpha".to_owned()]);
+    let advertised: Vec<serde_json::Value> =
+        serde_json::from_str(&output).expect("the declared tools as JSON");
+    assert_eq!(advertised.len(), 1);
+    assert_eq!(advertised[0]["name"], "grab");
+    assert_eq!(advertised[0]["inputSchema"], json!({"type": "object"}));
+}
+
+/// TOOL-041's inert halves: with declarations but no bridge, the catalog still
+/// offers what the plugin declares and only the call refuses; with no installed
+/// runtime at all, the opened registry is byte-for-byte the built-in surface.
+#[tokio::test]
+async fn an_unbound_extension_runtime_binds_no_dispatch() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let declared = ext_decl(
+        "lookup",
+        "Look one thing up.",
+        json!({"type": "object", "properties": {"q": {"type": "string"}}}),
+        true,
+    );
+    let base = serve_responses(Vec::new()).await;
+
+    let mut bare = spec(&base, &workspace);
+    let hub = hub_opening(tmp.path(), bare.clone(), PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let without_runtimes = hub
+        .turn_controller(RuntimeId("r1".into()))
+        .unwrap()
+        .agent()
+        .registry()
+        .names();
+    assert!(
+        !without_runtimes
+            .iter()
+            .any(|name| name.starts_with("ext__") || name.starts_with("connect_ext__")),
+        "nothing is offered that nothing can run: {without_runtimes:?}"
+    );
+
+    bare.extension_runtimes = vec![runtime_decl("alpha", vec![declared])];
+    let hub = hub_opening(tmp.path(), bare, PaneKit::shared());
+    hub.open_runtime(OpenRuntimeRequest {
+        root: workspace.to_string_lossy().into_owned(),
+        ..OpenRuntimeRequest::default()
+    })
+    .expect("runtime opened");
+    let ctrl = hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("turn controller");
+    let registry = ctrl.agent().registry();
+    let mut offered = registry.names();
+    assert!(
+        offered.iter().any(|name| name == "ext__alpha__lookup"),
+        "the declaration reaches the model"
+    );
+    let card = registry.get("ext__alpha__lookup").expect("the minted card");
+    let error = card
+        .execute(&CallContext::new(), &json!({"q": "answer"}))
+        .expect_err("an unbound card cannot run");
+    assert!(
+        error
+            .to_string()
+            .contains("extension host seam is not wired"),
+        "{error}"
+    );
+    offered.retain(|name| !without_runtimes.contains(name));
+    assert_eq!(offered, vec!["ext__alpha__lookup"]);
+}

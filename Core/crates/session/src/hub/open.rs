@@ -136,6 +136,14 @@ pub struct RuntimeSpec {
     pub effort: String,
     pub reasoning_protocol: String,
     pub supported_efforts: Vec<String>,
+    /// The installed extension runtimes whose tools this registry mints `ext__`
+    /// cards from (Go `addExtensionTools`' deferred loop). Empty — the answer for
+    /// a host with nothing installed — leaves the registry unchanged.
+    pub extension_runtimes: Vec<crate::seams::ExtensionRuntimeDecl>,
+    /// The bridge those declarations came from. Bound, each `ext__` card runs its
+    /// call on the live sidecar and reads its live declarations for the contract
+    /// digest; unbound, the cards carry their own seam-unwired refusal.
+    pub extension_runtime: crate::seams::ExtensionRuntimePort,
 }
 
 impl Default for RuntimeSpec {
@@ -163,6 +171,8 @@ impl Default for RuntimeSpec {
             effort: String::new(),
             reasoning_protocol: String::new(),
             supported_efforts: Vec::new(),
+            extension_runtimes: Vec::new(),
+            extension_runtime: crate::seams::ExtensionRuntimePort::default(),
         }
     }
 }
@@ -410,6 +420,8 @@ impl Hub {
             &spec.mcp_bindings,
             &spec.mcp_dispatch,
             &spec.external_tools,
+            &spec.extension_runtimes,
+            &spec.extension_runtime,
         );
         let ctrl = TurnController::new(TurnControllerParts {
             config: AgentConfig {
@@ -691,6 +703,8 @@ fn open_registry(
     mcp_bindings: &[reasonix_tools::wiring::McpServerBinding],
     mcp_dispatch: &crate::seams::McpDispatchPort,
     external_tools: &[ExternalToolDescriptor],
+    extension_runtimes: &[crate::seams::ExtensionRuntimeDecl],
+    extension_runtime: &crate::seams::ExtensionRuntimePort,
 ) -> Arc<reasonix_tools::wiring::AssembledTools> {
     // Go `resolveToolEnvironment`: the guard is built once for the state root
     // and the explicit allow_write entries; an empty state root stays
@@ -730,6 +744,12 @@ fn open_registry(
     for binding in mcp_bindings {
         reasonix_tools::wiring::bind_mcp_server(registry, binding);
     }
+    // Each installed extension runtime mints `ext__` cards over the same bridge
+    // its declarations came from, so the card's contract-digest recheck reads the
+    // live sidecar rather than a registration-time copy (Go bound the card to the
+    // manager that starts the runtime).
+    let extension_host = super::extension_runtime_host(extension_runtime.clone());
+    super::mount_extension_runtimes(registry, extension_runtimes, extension_host.as_ref());
     Arc::new(assembled)
 }
 

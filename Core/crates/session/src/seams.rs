@@ -218,3 +218,156 @@ impl std::fmt::Debug for McpDispatchPort {
             .finish()
     }
 }
+
+/// One tool an installed extension runtime declares, as plain data. The ext lane
+/// reads the manifest and the handshake; the tools card mints the `ext__` name and
+/// digests the contract. This is the shape that crosses between them, so neither
+/// crate names the other (ADR-0001 layer table, `xtask/src/deps.rs:97-103`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtensionToolDecl {
+    /// The tool's bare name inside the plugin, before the `ext__` mint.
+    pub name: String,
+    /// The author-written description.
+    pub description: String,
+    /// The declared input schema.
+    pub input_schema: serde_json::Value,
+    /// The author's read-only claim; never inferred.
+    pub read_only: bool,
+}
+
+/// One installed runtime and the declarations its cards mint from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtensionRuntimeDecl {
+    /// The plugin id the runtime answers to, and the slug the name mints from.
+    pub plugin_id: String,
+    /// The tools this runtime registers, in declaration order.
+    pub declarations: Vec<ExtensionToolDecl>,
+    /// Go `runtime.dynamicTools`: the runtime activates tools its manifest never
+    /// described, so the `connect_ext__` discovery card is owed alongside them.
+    pub dynamic_tools: bool,
+}
+
+/// One extension call's answer, as plain data — tools' `ExtensionCall` twin. The
+/// sidecar's own verdict has to reach the card, or a tool refusing reads as the
+/// host failing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtensionRuntimeCall {
+    /// Whether the sidecar reported the call as an error.
+    pub is_error: bool,
+    /// The content the sidecar returned (its error text when `is_error`).
+    pub content: String,
+}
+
+/// Why one extension-runtime call did not run. Each variant is a different thing
+/// to do next; the sentence carries the diagnosis and the dotted code carries the
+/// identity, as [`McpCallFailure`] does for a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtensionRuntimeFailure {
+    /// No installed, enabled runtime answers to that plugin id.
+    NotRunning { plugin: String },
+    /// The installed package is not the one the registered cards were minted
+    /// from, so dispatching would run a binary nobody declared (Go
+    /// `validateLiveCall`).
+    PackageChanged { plugin: String },
+    /// The runtime is live but does not activate that tool.
+    NotServed { plugin: String, tool: String },
+    /// Starting the runtime or running the call failed (exec contract, spawn,
+    /// handshake, deadline, protocol).
+    Unavailable { plugin: String, detail: String },
+}
+
+impl ExtensionRuntimeFailure {
+    /// The dotted code a caller tells this failure apart by, across the wire.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotRunning { .. } => "extension.runtime_not_running",
+            Self::PackageChanged { .. } => "extension.package_changed",
+            Self::NotServed { .. } => "extension.tool_not_served",
+            Self::Unavailable { .. } => "extension.call_unavailable",
+        }
+    }
+}
+
+impl std::fmt::Display for ExtensionRuntimeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotRunning { plugin } => {
+                write!(
+                    f,
+                    "{}: {plugin} has no running extension runtime",
+                    self.code()
+                )
+            }
+            Self::PackageChanged { plugin } => write!(
+                f,
+                "{}: {plugin} changed or was disabled before dispatch; reload the extension runtime",
+                self.code()
+            ),
+            Self::NotServed { plugin, tool } => write!(
+                f,
+                "{}: extension {plugin} does not activate tool {tool}",
+                self.code()
+            ),
+            Self::Unavailable { plugin, detail } => {
+                write!(f, "{}: {plugin}: {detail}", self.code())
+            }
+        }
+    }
+}
+
+impl std::error::Error for ExtensionRuntimeFailure {}
+
+/// Runs one tool call on the extension runtime that serves it, and answers what
+/// that runtime declares right now.
+///
+/// Owned by the composition root, which holds the sidecar processes and the
+/// protocol types; this crate names neither. The four answers are the whole
+/// crossing: the live declarations are what a contract digest is rechecked
+/// against, and a runtime that will not start never reaches the transport. `None`
+/// leaves every `ext__` card unbound, so the declarations still reach the model
+/// and only the call refuses.
+pub trait ExtensionRuntimeDispatch: Send + Sync + 'static {
+    /// The declarations the runtime advertises now, without starting it.
+    fn declared_tools(&self, plugin_id: &str) -> Vec<ExtensionToolDecl>;
+
+    /// Whether the runtime serves the named tool.
+    fn serves_tool(&self, plugin_id: &str, tool_name: &str) -> bool;
+
+    /// Brings the runtime up on demand and returns its advertised declarations.
+    fn ensure_ready(
+        &self,
+        plugin_id: &str,
+    ) -> Result<Vec<ExtensionToolDecl>, ExtensionRuntimeFailure>;
+
+    /// Runs one call on the runtime that serves the tool.
+    fn call_tool(
+        &self,
+        plugin_id: &str,
+        tool_name: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<ExtensionRuntimeCall, ExtensionRuntimeFailure>;
+}
+
+/// The extension-runtime port as a construction input, shaped to keep
+/// [`RuntimeSpec`](crate::hub::RuntimeSpec) derives, empty until a composition
+/// root with installed runtimes hands one over.
+#[derive(Clone, Default)]
+pub struct ExtensionRuntimePort(Option<Arc<dyn ExtensionRuntimeDispatch>>);
+
+impl ExtensionRuntimePort {
+    pub fn new(dispatch: Arc<dyn ExtensionRuntimeDispatch>) -> Self {
+        Self(Some(dispatch))
+    }
+
+    pub fn get(&self) -> Option<Arc<dyn ExtensionRuntimeDispatch>> {
+        self.0.clone()
+    }
+}
+
+impl std::fmt::Debug for ExtensionRuntimePort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ExtensionRuntimePort")
+            .field(&self.0.as_ref().map(|_| "bound"))
+            .finish()
+    }
+}
