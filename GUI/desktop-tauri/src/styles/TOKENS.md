@@ -138,7 +138,7 @@ grid to break.
 - A hue used as a surface and as text on a tint of itself needs two values. The
   `*-ink` token is the reading value on a tint of the hue; the base stays the
   fill. In dark the two coincide, because there the tint is darker than the hue.
-  The light `--accent` base was once dark enough to carry white (#A76200, white
+- The light `--accent` base was once dark enough to carry white (#A76200, white
   on it at 4.4977 — not 4.5, with nothing left over); a fill that dark is brown,
   and it is the largest saturated area the light scheme has. It is the hue
   itself now, with dark ink on it. `--err` carries its own ink for the same

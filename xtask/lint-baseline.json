@@ -8,7 +8,7 @@
     "dead-line-ref": 0,
     "doc-language": 0,
     "doc-owner": 0,
-    "doc-prose": 21,
+    "doc-prose": 7,
     "file-size": 0,
     "function-size": 90,
     "instruction-budget": 0,
@@ -62,12 +62,6 @@
     "GUI/desktop-tauri/src-tauri/src/browser/protocol.rs": {
       "complexity": 2
     },
-    "GUI/desktop-tauri/src/styles/LAYOUT.md": {
-      "doc-prose": 5
-    },
-    "GUI/desktop-tauri/src/styles/TOKENS.md": {
-      "doc-prose": 2
-    },
     "GUI/desktop-tauri/src/styles/app.css": {
       "css-important": 21,
       "css-size": 5130
@@ -75,9 +69,6 @@
     "GUI/desktop-tauri/src/styles/studio.css": {
       "css-important": 82,
       "css-size": 3566
-    },
-    "docs/kernel-rs/AGENTS.md": {
-      "doc-prose": 7
     },
     "docs/parity/LEDGER.md": {
       "doc-prose": 7
