@@ -135,6 +135,15 @@ fn list_locations(locations: &[KnownHostLocation]) -> String {
         .collect()
 }
 
+/// The server's own method list, said only when the server said one: an empty
+/// list is a fact about the reply, not a placeholder to read as a method.
+fn list_methods(methods: &[String]) -> String {
+    match methods.is_empty() {
+        true => " (server offered nothing)".to_string(),
+        false => format!(" (server offers {})", methods.join(",")),
+    }
+}
+
 /// Why one authentication step could not produce its credential or was
 /// refused. A caller tells these apart by variant, never by message.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -155,10 +164,12 @@ pub enum AuthError {
     },
     #[error("remote: unsupported keyboard-interactive challenge from {host}")]
     UnsupportedChallenge { host: String },
-    #[error(
-        "remote: every authentication method was rejected by {host} (server offers {remaining})"
-    )]
-    AllRejected { host: String, remaining: String },
+    #[error("remote: every authentication method was rejected by {host}{}", list_methods(.remaining))]
+    AllRejected {
+        host: String,
+        /// The methods the server said it would still take; Go's `AllowedMethods`.
+        remaining: Vec<String>,
+    },
     #[error("remote: secret prompt failed: {0}")]
     Prompt(String),
 }

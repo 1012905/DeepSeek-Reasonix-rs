@@ -156,7 +156,7 @@ fn client_config() -> Arc<client::Config> {
 /// would still take when it was not.
 enum AuthOutcome {
     Accepted,
-    Rejected { remaining: String },
+    Rejected { remaining: Vec<String> },
 }
 
 /// Applies the authentication plan in order, stopping at the first accepted
@@ -168,6 +168,21 @@ async fn authenticate(
     auth: &AuthOptions,
 ) -> Result<(), DialError> {
     let label = host.label();
+    // The `none` request goes out on every dial, before anything configured:
+    // it is a transport probe, not an `AuthMethodPlan` arm. Go seeds the
+    // attempt list with it (x/crypto ssh/client_auth.go:71-79).
+    let probe = handle
+        .authenticate_none(&host.user)
+        .await
+        .map(auth_outcome)
+        .map_err(|error| DialError::Handshake {
+            host: label.clone(),
+            message: format!("{error}"),
+        })?;
+    let mut remaining = match probe {
+        AuthOutcome::Accepted => return Ok(()),
+        AuthOutcome::Rejected { remaining } => remaining,
+    };
     // A disabled agent is not looked for at all, so the fixed Windows pipe is
     // never knocked on for a dial that would not use it.
     let named = if auth.disable_agent() {
@@ -179,7 +194,6 @@ async fn authenticate(
         host: label.clone(),
         source,
     })?;
-    let mut remaining = String::new();
     let mut dead_agent: Option<(String, AgentFailure)> = None;
     for method in plan {
         let outcome = match method {
@@ -191,7 +205,7 @@ async fn authenticate(
                 Err(source) => {
                     dead_agent = Some((target.endpoint.0.clone(), source));
                     Ok(AuthOutcome::Rejected {
-                        remaining: String::new(),
+                        remaining: Vec::new(),
                     })
                 }
             },
@@ -233,11 +247,7 @@ async fn authenticate(
         Some((endpoint, reason)) => AuthError::Agent { endpoint, reason },
         None => AuthError::AllRejected {
             host: label.clone(),
-            remaining: if remaining.is_empty() {
-                "none reported".to_string()
-            } else {
-                remaining
-            },
+            remaining,
         },
     };
     Err(DialError::Auth {
@@ -258,7 +268,7 @@ async fn agent_auth(
     let held = agent::identities(&mut client).await?;
     let asked = agent::offered(&held, target);
     let mut outcome = AuthOutcome::Rejected {
-        remaining: String::new(),
+        remaining: Vec::new(),
     };
     for identity in asked {
         let key = identity.public_key();
@@ -428,16 +438,16 @@ async fn keyboard_interactive_auth(
         }
     }
     Ok(AuthOutcome::Rejected {
-        remaining: String::new(),
+        remaining: Vec::new(),
     })
 }
 
-fn remaining_names(methods: &MethodSet) -> String {
+fn remaining_names(methods: &MethodSet) -> Vec<String> {
     methods
         .iter()
         .map(<&'static str>::from)
-        .collect::<Vec<_>>()
-        .join(",")
+        .map(String::from)
+        .collect()
 }
 
 /// One authenticated russh session. The next hop's transport is a direct-tcpip
