@@ -1,8 +1,10 @@
-//! Parity ledger validation (AGENTS.md 5.2).
+//! Parity ledger validation (AGENTS.md §Parity ledger).
 //!
 //! "cargo xtask parity --check" parses docs/parity/LEDGER.md and fails on:
-//! malformed rows, duplicate IDs, unknown statuses, and done/blocked/break
-//! rows without evidence. Every in-scope behavior owns exactly one row; the
+//! malformed rows, duplicate IDs, empty cells, unknown statuses, a done or
+//! blocked row whose Evidence is empty or a "pending"/"-"/"—" sentinel, a
+//! deferred row without the literal "target ", and an intentional-break row
+//! without "docs/adr/". Every in-scope behavior owns exactly one row; the
 //! ledger is the single source of truth for rewrite progress.
 
 use std::collections::{BTreeMap, HashSet};

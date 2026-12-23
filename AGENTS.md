@@ -133,10 +133,16 @@ or narrowing writability, never widening what a check is taken to prove.
 ### Parity ledger
 
 `docs/parity/LEDGER.md` carries one row per acceptance-testable behavior.
-Statuses are `todo`, `wip`, `done`, `blocked`, `intentional-break`. A `done`
-row needs evidence (a test name or a reproducing command); `blocked` needs a
-reason; an `intentional-break` row links an ADR. The ledger, not this file, is
-the record of what the Rust kernel actually does.
+Statuses are `todo`, `wip`, `done`, `blocked`, `deferred`,
+`intentional-break`, as `xtask/src/ledger.rs` declares them.
+
+The gate judges Evidence shape, not its content: a `done` or `blocked` row's
+must be neither empty nor a `pending`/`-`/`—` sentinel, a `deferred` row's
+must add the literal `target `, an `intentional-break` row's must contain
+`docs/adr/`. Whether it names a real test, a reason, a target release, or a
+live ADR is review-held; the `blocked` arm has no row today, so it is latent.
+The ledger, not this file, is the record of what the Rust kernel actually
+does.
 
 ### Context projection
 

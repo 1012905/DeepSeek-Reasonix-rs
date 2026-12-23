@@ -357,8 +357,8 @@ No intentional breaks in this area. Notes for the Rust implementation:
 
 | ID | Area | Reference | Rust | Status | Evidence |
 |---|---|---|---|---|---|
-| HOST-001 | Host | main() argv precedence (mac handoff, tree handoff, schedule exec before flags) | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.1 |
-| HOST-002 | Host | Host flag set (-page, -instance-id, -studio-*, -cua-driver, -computer-*-socket, -crash-dir, -strip-package-grants) + modhost embedder | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.2 |
+| HOST-001 | Host | main() argv precedence (mac handoff, tree handoff, schedule exec before flags) | GUI/apps/reasonix-studio-host | deferred | M1: docs/contracts/host.md §1.1 |
+| HOST-002 | Host | Host flag set (-page, -instance-id, -studio-*, -cua-driver, -computer-*-socket, -crash-dir, -strip-package-grants) + modhost embedder | GUI/apps/reasonix-studio-host | deferred | M1: docs/contracts/host.md §1.2 |
 | HOST-003 | Host | Exit codes: 0 clean, 1 every startup failure | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.3 |
 | HOST-004 | Host | Startup phase log lines (startup phase=%s elapsed_ms=%d; boot.* phases; 12-phase order) | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.4 |
 | HOST-005 | Host | Parent lease: stdin named pipe or socket only; terminal/file/dev-null unsupervised | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §1.5 |
@@ -387,10 +387,10 @@ No intentional breaks in this area. Notes for the Rust implementation:
 | HOST-028 | Host | Telemetry consent: strict user-config re-read per ping; project config cannot enable; AllowMarketInstallReport release-only | GUI/apps/reasonix-studio-host | done | telemetry reporter + local-endpoint tests (LEDGER HOST-028, 2026-12-09) |
 | HOST-029 | Host | Tray: IconLive re-read (DesktopTray != off); fold from tracker; ApplyTrayPrefs noop | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.4 |
 | HOST-030 | Host | Notifications wrap every runtime live; disk watch says a low volume once, honours both switches, 5 min cadence | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.5 |
-| HOST-031 | Host | Install/update typed-nil guards: nil unless version+exe+pid stated; layout follows stated application | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.6 |
+| HOST-031 | Host | Install/update typed-nil guards: nil unless version+exe+pid stated; layout follows stated application | GUI/apps/reasonix-studio-host | deferred | M1: docs/contracts/host.md §6.6 |
 | HOST-032 | Host | No built page: kernel-only serve + log line | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.7 |
 | HOST-033 | Host | Host must not depend on the CLI crate (schedule child via schedulerun) | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.8 |
-| HOST-034 | Host | Hub wiring keys (Tray/Asks/Remote/DecorateSink/Grant) + background cleanup reconciler + OpenOnFallbackModel | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §6.8 |
+| HOST-034 | Host | Hub wiring keys (Tray/Asks/Remote/DecorateSink/Grant) + background cleanup reconciler + OpenOnFallbackModel | GUI/apps/reasonix-studio-host | deferred | M1: docs/contracts/host.md §6.8 |
 | HOST-035 | Host | Credential cookie contract: reasonix_token, httpOnly, sameSite strict, armed before load, restored on removal/refusal | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.2 |
 | HOST-036 | Host | Shell single instance scoped by -instance-id answer (profile + lock) | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.4 |
 | HOST-037 | Host | Quit drains through the lease (child stdin end); window-all-closed quits only after handshake | GUI/apps/reasonix-studio-host | todo | M1: docs/contracts/host.md §7.5 |
