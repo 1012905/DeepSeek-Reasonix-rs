@@ -44,6 +44,35 @@ jobs:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: site/package-lock.json
+      # The site branch carries no Markdown; the content pipeline renders docs/
+      # and release-notes/ from the kernel, so stage them before building.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          path: .content-main
+          sparse-checkout: |
+            docs
+            release-notes
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # The migration guide and the update pair live only at the commit this site
+      # was recovered from; no live ref carries them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 64ac95efed9922d30342d47e9502e2e7f131fe46
+          path: .content-seed
+          sparse-checkout: |
+            docs/MIGRATE.md
+            docs/MIGRATE.zh-CN.md
+            docs/UPDATE.md
+            docs/UPDATE.zh-CN.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Stage doc sources
+        run: |
+          cp -r .content-main/docs .content-main/release-notes .
+          cp .content-seed/docs/MIGRATE.md .content-seed/docs/MIGRATE.zh-CN.md docs/
+          cp .content-seed/docs/UPDATE.md .content-seed/docs/UPDATE.zh-CN.md docs/
       - name: Build and verify
         working-directory: site
         env:
