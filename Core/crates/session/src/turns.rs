@@ -279,6 +279,10 @@ pub struct TurnController {
     /// `c.inbox.activeItemIDs`). Recovery sees these as live ownership; the
     /// durable acknowledgement removes them after the TurnDone snapshot.
     active_inbox: Mutex<Vec<String>>,
+    /// The driver one claimed item runs through (Go `runInboxTurn`). Bound to
+    /// this controller at construction, so a queued follow-up reaches the turn
+    /// loop instead of waiting for a frontend to push it (SESS-061).
+    inbox_runner: Mutex<Option<Arc<dyn InboxTurnRunner>>>,
     /// Executor-layer projection revalidation seam (Go `RevalidateProjection`).
     /// The context-window owner plugs this in; `None` keeps the Go-nil path.
     projection: Arc<Mutex<Option<Arc<dyn ProjectionRevalidator>>>>,
@@ -423,6 +427,7 @@ impl TurnController {
             inbox: Mutex::new(None),
             composition_mu: Mutex::new(()),
             active_inbox: Mutex::new(Vec::new()),
+            inbox_runner: Mutex::new(None),
             projection: Arc::new(Mutex::new(None)),
             surface_provider: Arc::new(Mutex::new(None)),
             legacy_migration: Arc::new(Mutex::new(None)),
@@ -436,6 +441,14 @@ impl TurnController {
         // controller itself rather than a copy of its state.
         ctrl.agent.set_host_context(ctrl.clone());
         ctrl
+    }
+
+    /// Installs the queue driver claimed items run through (Go `runInboxTurn`).
+    /// The composition root calls it once per runtime, on the handle every later
+    /// clone shares; a controller without it admits items and dispatches none.
+    pub fn bind_inbox_driver(self: &Arc<Self>) {
+        *self.inbox_runner.lock().expect("inbox runner lock") =
+            Some(crate::inbox_run::ControllerInboxRunner::bound(self));
     }
 
     /// The agent machine this controller drives (Go `c.executor`).
@@ -811,25 +824,34 @@ impl TurnController {
     /// critical section; a failed admission leaves the prior queue intact
     /// (the store rolls its own transaction/blob back).
     pub fn enqueue_inbox(&self, request: EnqueueRequest) -> Result<InboxReceipt, InboxRefusal> {
-        let _composition_guard = self.composition_mu.lock().expect("composition mutex");
-        let inbox = self.ensure_inbox()?;
-        let submit_bytes = request.envelope.submit_text.len() as i64;
-        match inbox.enqueue(request) {
-            Ok(receipt) => {
-                sessioninbox::note_enqueue(submit_bytes);
-                Ok(receipt)
-            }
-            Err(err) => {
-                match &err {
-                    InboxStoreError::Empty => {}
-                    InboxStoreError::ItemTooLarge
-                    | InboxStoreError::CapacityItems
-                    | InboxStoreError::CapacityBytes => sessioninbox::note_capacity_reject(),
-                    _ => sessioninbox::note_tx_fail(),
+        let outcome = {
+            let _composition_guard = self.composition_mu.lock().expect("composition mutex");
+            let inbox = self.ensure_inbox()?;
+            let submit_bytes = request.envelope.submit_text.len() as i64;
+            match inbox.enqueue(request) {
+                Ok(receipt) => {
+                    sessioninbox::note_enqueue(submit_bytes);
+                    Ok(receipt)
                 }
-                Err(Self::map_inbox_refusal(err))
+                Err(err) => {
+                    match &err {
+                        InboxStoreError::Empty => {}
+                        InboxStoreError::ItemTooLarge
+                        | InboxStoreError::CapacityItems
+                        | InboxStoreError::CapacityBytes => sessioninbox::note_capacity_reject(),
+                        _ => sessioninbox::note_tx_fail(),
+                    }
+                    Err(Self::map_inbox_refusal(err))
+                }
             }
+        };
+        // Pending work is published before the queue is consulted (Go
+        // `EnqueueInbox` then `maybeDispatchInbox`), outside the composition
+        // section: the turn this starts is not part of this admission.
+        if outcome.is_ok() {
+            self.dispatch_inbox();
         }
+        outcome
     }
 
     /// The current inbox projection (Go `InboxSnapshot`). Reconciles orphaned
@@ -870,6 +892,9 @@ impl TurnController {
             sessioninbox::note_paused();
         } else {
             store.resume().map_err(Self::map_inbox_refusal)?;
+            // The hold that kept the FIFO in place lifted (Go
+            // `SetInboxPaused(false)`'s kick): the next queued item runs now.
+            self.dispatch_inbox();
         }
         Ok(())
     }
@@ -885,7 +910,12 @@ impl TurnController {
     /// Requeues a blocked or retry-safe uncertain item (Go `RetryInboxItem`).
     pub fn retry_inbox_item(&self, id: &str) -> Result<(), InboxRefusal> {
         let store = self.ensure_inbox()?;
-        store.retry_item(id).map_err(Self::map_inbox_refusal)
+        store.retry_item(id).map_err(Self::map_inbox_refusal)?;
+        // A requeued line is pending work the moment it moves back (Go
+        // `RetryInboxItem`'s kick), so an idle runtime takes it without waiting
+        // for the panel to ask again.
+        self.dispatch_inbox();
+        Ok(())
     }
 
     /// Removes a pending item (Go `DeleteInboxItem`).
@@ -1048,6 +1078,34 @@ impl TurnController {
                 self.untrack_active(&meta.id);
                 Err(InboxRefusal::Other)
             }
+        }
+    }
+
+    /// Claims and runs one queued item as this controller's next turn (Go
+    /// `dispatchInboxOnce`, which admits under the same lock it checks busy on).
+    /// Taking admission before the claim is what keeps a queued item out of the
+    /// uncertain state a busy rejection would leave it in: a caller that finds
+    /// the gate busy claims nothing.
+    fn dispatch_inbox(&self) {
+        // A claim is only honest when the turn that runs it can start: with no
+        // driver, no configured source, or no runtime, the item stays queued
+        // for the next turn to close rather than being marked uncertain.
+        if !self.has_inbox()
+            || !self.provider_configured()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let Some(runner) = self.inbox_runner.lock().expect("inbox runner lock").clone() else {
+            return;
+        };
+        if !self.try_admit() {
+            return;
+        }
+        if !matches!(self.dispatch_next_inbox_item(&*runner), Ok(Some(_))) {
+            // Nothing queued, or the claim refused: the slot was never handed to
+            // a turn, so close it here.
+            self.end_turn();
         }
     }
 
@@ -1505,6 +1563,9 @@ impl TurnController {
         }
         let receipt = self.finish_turn(result, cancelled, marker);
         self.end_turn();
+        // The finishing window closed with the queue still able to move: one
+        // durable item is claimed here (Go `finishGuardedTurn`'s deferred kick).
+        self.dispatch_inbox();
         receipt
     }
 
@@ -1672,6 +1733,10 @@ impl TurnController {
         // the blob quota, prune orphaned blobs (Go `gcLocked`).
         self.gc_checkpoints();
         let err_text = error.as_ref().map(|e| e.to_string()).unwrap_or_default();
+        // Durable acknowledgement lands before the completion event fans out
+        // (Go `finishGuardedTurn`): a frontend refreshing its inbox at TurnDone
+        // must not still see the items this turn consumed.
+        self.ack_active_inbox_items();
         self.sink.emit(Event {
             kind: TURN_DONE.to_owned(),
             err: err_text,

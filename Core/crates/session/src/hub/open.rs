@@ -278,6 +278,30 @@ impl Hub {
         Ok(runtime_summary(&slot.id, slot.controller.as_ref()))
     }
 
+    /// The extension-hosted provider one reference resolves to (EXT-016).
+    /// `Ok(None)` when no source is installed or the reference is the host
+    /// catalog's own, so the open keeps the endpoint the configuration named.
+    fn hosted_provider(
+        &self,
+        reference: &str,
+    ) -> Result<Option<Arc<dyn reasonix_provider::Provider>>, HubRefusal> {
+        let source = self
+            .ext_providers
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(source) = source else {
+            return Ok(None);
+        };
+        // No per-session effort reaches a runtime open, so a plugin ref runs
+        // under the effort its sidecar declares.
+        source
+            .hosted_provider(reference, "")
+            .map_err(|err| HubRefusal::ProviderConfig {
+                message: err.to_string(),
+            })
+    }
+
     /// Builds one runtime's controller from `spec` (Go `openBound`'s
     /// construction half). Open and the placeholder migration share it, so a
     /// migrated runtime is built exactly like an opened one. `kit` is the
@@ -300,6 +324,10 @@ impl Hub {
         };
         let provider: Arc<dyn reasonix_provider::Provider> = if unconfigured {
             Arc::new(crate::unconfigured::UnconfiguredProvider)
+        } else if let Some(hosted) = self.hosted_provider(&model)? {
+            // A sidecar serves this reference: neither the configured endpoint
+            // nor its answers gate describes an extension wire.
+            hosted
         } else {
             // A wire that answers the decision job cannot open a conversation
             // (Go `NewProviderWithProxy`'s AnswersMismatchError): the refusal
@@ -388,6 +416,10 @@ impl Hub {
             policy: spec.policy.clone(),
             memory: Some(memory),
         });
+        // The runtime this open built drives its own durable queue (SESS-061):
+        // the driver names the controller it was built with, so a claimed
+        // follow-up runs as this runtime's next turn.
+        ctrl.bind_inbox_driver();
         if unconfigured {
             ctrl.mark_unconfigured_provider();
         }
