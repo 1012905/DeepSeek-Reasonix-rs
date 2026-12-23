@@ -3,6 +3,7 @@
 // Usage: npm run check:interact  (needs a prior `npm run build`)
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,10 +11,14 @@ const siteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const repoRoot = path.resolve(siteRoot, '..');
 const PORT = Number(process.env.CHECK_PORT || 4401);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const HOME = `${ORIGIN}/DeepSeek-Reasonix-rs/`;
+const HOME = `${ORIGIN}/`;
+const current = JSON.parse(
+  readFileSync(path.join(siteRoot, 'src', 'data', 'release-line.json'), 'utf8'),
+).current;
 
 const candidates = [
   process.env.PLAYWRIGHT_ROOT && path.join(process.env.PLAYWRIGHT_ROOT, 'package.json'),
+  path.join(repoRoot, 'GUI', 'desktop-tauri', 'package.json'),
   path.join(repoRoot, 'desktop-tauri', 'package.json'),
   path.join(repoRoot, '..', '..', 'desktop-tauri', 'package.json'),
 ].filter(Boolean);
@@ -103,11 +108,12 @@ const browser = await chromium.launch();
     };
   });
   check(
-    'install panel CTA points at the Releases list, one primary, manual path folded',
-    install.text.includes('1.0.0') && install.text.includes('Legacy') && install.text.includes('已撤包')
+    'install panel CTA opens the pinned current release, one primary, manual path folded',
+    install.text.includes(current) && install.text.includes('Legacy') && install.text.includes('已撤包')
       && install.downloads === 0 && install.tabs === 0 && install.legacy > 0 && install.primary === 1
-      && install.mainHref.includes('releases?q=Reasonix+Studio') && !install.mainHref.includes('releases?q=studio-v') && !install.mainHref.includes('releases/tag/studio-v1.0.0') && !install.mainHref.includes('studio-v0.3.0')
-      && !install.cardHas03 && install.mainText.includes('下载 Reasonix Studio 1.0.0 (Rust) 安装包')
+      && install.mainHref.endsWith(`releases/tag/studio-v${current}`) && !install.mainHref.includes('releases?q=studio-v')
+      && !install.mainHref.includes('studio-v0.3.0') && !/releases\/tag\/studio-v1\.0\.0(?![-.\w])/.test(install.mainHref)
+      && !install.cardHas03 && install.mainText.includes(`下载 Reasonix Studio ${current} (Rust) 安装包`)
       && install.manualOpen === false,
     JSON.stringify(install),
   );
