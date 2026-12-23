@@ -59,6 +59,11 @@ const PROSE = [
     why: "input fixture quoting a frozen docs/parity/LEDGER.md row; markdownRefs parses #n refs and never opens the path",
   },
   {
+    file: "xtask/src/ledger.rs",
+    lines: [863],
+    why: "the wrong-case input of the anchor case-drift test; its whole job is to be flagged by check_anchors, which resolves it against a synthetic tracked set and never opens it",
+  },
+  {
     file: "xtask/src/lint/rules.rs",
     lines: [1230],
     why: "/// prose quoting a `test -e` probe to explain the NTFS case-fold that makes the filesystem an unusable oracle; a doc comment is never opened",
