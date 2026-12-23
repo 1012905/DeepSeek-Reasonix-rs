@@ -149,40 +149,21 @@ pub(crate) fn parse(specs: &[FlagSpec], args: &[String], interspersed: bool) -> 
                     let v = inline_value.as_deref().unwrap_or("true");
                     values.push((spec.name.to_owned(), bool_literal(v).to_string()));
                 }
-                FlagKind::String | FlagKind::Int => {
-                    let value = match inline_value {
-                        Some(v) => v,
-                        None if spec.optional_value => RESUME_PICKER_SENTINEL.to_owned(),
-                        None => match args.get(i + 1) {
-                            Some(next) => {
-                                i += 1;
-                                next.clone()
-                            }
-                            None => {
-                                return ParsedFlags::failed(format!(
-                                    "flag needs an argument: --{name}"
-                                ));
-                            }
-                        },
+                FlagKind::String | FlagKind::Int | FlagKind::StringArray => {
+                    let optional_ok =
+                        !matches!(spec.kind, FlagKind::StringArray) && spec.optional_value;
+                    let (value, last) = match flag_value(
+                        args,
+                        i,
+                        inline_value,
+                        optional_ok,
+                        &format!("--{name}"),
+                    ) {
+                        Ok(got) => got,
+                        Err(sentence) => return ParsedFlags::failed(sentence),
                     };
                     values.push((spec.name.to_owned(), value));
-                }
-                FlagKind::StringArray => {
-                    let value = match inline_value {
-                        Some(v) => v,
-                        None => match args.get(i + 1) {
-                            Some(next) => {
-                                i += 1;
-                                next.clone()
-                            }
-                            None => {
-                                return ParsedFlags::failed(format!(
-                                    "flag needs an argument: --{name}"
-                                ));
-                            }
-                        },
-                    };
-                    values.push((spec.name.to_owned(), value));
+                    i = last;
                 }
             }
             i += 1;
@@ -203,34 +184,19 @@ pub(crate) fn parse(specs: &[FlagSpec], args: &[String], interspersed: bool) -> 
             };
             match spec.kind {
                 FlagKind::Bool => {
-                    let value = if rest.is_empty() {
-                        "true"
-                    } else {
-                        rest.strip_prefix('=').unwrap_or(&rest)
-                    };
+                    let value = attached_value(&rest).unwrap_or("true");
                     values.push((spec.name.to_owned(), bool_literal(value).to_string()));
                 }
                 FlagKind::String | FlagKind::Int | FlagKind::StringArray => {
-                    let value = if let Some(v) = rest.strip_prefix('=') {
-                        v.to_owned()
-                    } else if !rest.is_empty() {
-                        rest
-                    } else if spec.optional_value {
-                        RESUME_PICKER_SENTINEL.to_owned()
-                    } else {
-                        match args.get(i + 1) {
-                            Some(next) => {
-                                i += 1;
-                                next.clone()
-                            }
-                            None => {
-                                return ParsedFlags::failed(format!(
-                                    "flag needs an argument: -{ch}"
-                                ));
-                            }
-                        }
-                    };
+                    let attached = attached_value(&rest).map(str::to_owned);
+                    let (value, last) =
+                        match flag_value(args, i, attached, spec.optional_value, &format!("-{ch}"))
+                        {
+                            Ok(got) => got,
+                            Err(sentence) => return ParsedFlags::failed(sentence),
+                        };
                     values.push((spec.name.to_owned(), value));
+                    i = last;
                 }
             }
             i += 1;
@@ -244,6 +210,38 @@ pub(crate) fn parse(specs: &[FlagSpec], args: &[String], interspersed: bool) -> 
         i += 1;
     }
     ParsedFlags::ok(values, positionals)
+}
+
+/// A shorthand flag's attached value: `-t=x` and `-txed` both carry one and a
+/// bare `-t` carries none, so the separator is presentation.
+fn attached_value(rest: &str) -> Option<&str> {
+    if rest.is_empty() {
+        return None;
+    }
+    Some(rest.strip_prefix('=').unwrap_or(rest))
+}
+
+/// The value a value-taking flag reads, with the index of the last token it
+/// consumed: an inline value, the absent-value sentinel when the spec allows
+/// one, or the following token. `Err` is the refusal sentence naming the flag
+/// as the user typed it.
+fn flag_value(
+    args: &[String],
+    at: usize,
+    inline: Option<String>,
+    optional_ok: bool,
+    rendered: &str,
+) -> Result<(String, usize), String> {
+    if let Some(value) = inline {
+        return Ok((value, at));
+    }
+    if optional_ok {
+        return Ok((RESUME_PICKER_SENTINEL.to_owned(), at));
+    }
+    match args.get(at + 1) {
+        Some(next) => Ok((next.clone(), at + 1)),
+        None => Err(format!("flag needs an argument: {rendered}")),
+    }
 }
 
 fn bool_literal(raw: &str) -> bool {
@@ -426,6 +424,70 @@ pub fn normalize_command(args: &[String]) -> (String, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_attached_shorthand_value_drops_only_its_separator() {
+        for (rest, want) in [
+            ("", None),
+            ("x", Some("x")),
+            ("=x", Some("x")),
+            ("ed", Some("ed")),
+            ("=", Some("")),
+            ("=a=b", Some("a=b")),
+        ] {
+            assert_eq!(attached_value(rest), want, "-t{rest}");
+        }
+    }
+
+    #[test]
+    fn a_value_flag_reads_its_inline_absent_or_following_value() {
+        let args = ["--name".to_string(), "value".to_string()];
+        let inline = Some("inline".to_string());
+        assert_eq!(
+            flag_value(&args, 0, inline, true, "--name"),
+            Ok(("inline".to_string(), 0))
+        );
+        assert_eq!(
+            flag_value(&args, 0, None, true, "--name"),
+            Ok((RESUME_PICKER_SENTINEL.to_string(), 0))
+        );
+        assert_eq!(
+            flag_value(&args, 0, None, false, "--name"),
+            Ok(("value".to_string(), 1))
+        );
+        assert_eq!(
+            flag_value(&args, 1, None, false, "--name"),
+            Err("flag needs an argument: --name".to_string())
+        );
+    }
+
+    #[test]
+    fn an_array_flag_never_reads_the_absent_value_sentinel() {
+        let specs = [
+            FlagSpec {
+                name: "tag",
+                short: Some('t'),
+                kind: FlagKind::StringArray,
+                optional_value: true,
+            },
+            FlagSpec {
+                name: "resume",
+                short: Some('r'),
+                kind: FlagKind::String,
+                optional_value: true,
+            },
+        ];
+        let array = parse(&specs, &["--tag".to_string()], true);
+        assert_eq!(
+            array.error.as_deref(),
+            Some("flag needs an argument: --tag")
+        );
+        let string = parse(&specs, &["-r".to_string()], true);
+        assert_eq!(string.value("resume"), Some(RESUME_PICKER_SENTINEL));
+        assert_eq!(string.error, None);
+        let attached = parse(&specs, &["-t=x".to_string()], true);
+        assert_eq!(attached.value("tag"), Some("x"));
+    }
 
     #[test]
     fn print_flag_detection_respects_terminator() {

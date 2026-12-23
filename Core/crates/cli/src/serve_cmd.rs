@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use reasonix_serve::bind::open_bind_refusal;
 
-use crate::flags::{parse, serve_specs};
+use crate::flags::{ParsedFlags, parse, serve_specs};
 use crate::host::{ServeAuth, ServeOptions};
 use crate::route::{CliOutcome, Route};
 use crate::text::*;
@@ -77,34 +77,9 @@ pub(crate) fn serve_command(
         }
     }
 
-    let auth = match flags.value("auth").unwrap_or("token") {
-        "none" => {
-            if flags.changed("token") {
-                return refuse("--token requires --auth token", route);
-            }
-            if flags.changed("token-file") {
-                return refuse("--token-file requires --auth token", route);
-            }
-            ServeAuth::None
-        }
-        "token" => {
-            let token = flags.value("token").map(str::to_owned);
-            let token_file = flags.value("token-file").map(PathBuf::from);
-            if token.is_some() && token_file.is_some() {
-                return refuse(
-                    "--token and --token-file name the token twice; give one",
-                    route,
-                );
-            }
-            ServeAuth::Token { token, token_file }
-        }
-        "password" => {
-            return refuse(
-                "password authentication is not implemented in this build",
-                route,
-            );
-        }
-        other => return refuse(format!("invalid --auth {other}; want none or token"), route),
+    let auth = match serve_auth(&flags) {
+        Ok(auth) => auth,
+        Err(sentence) => return refuse(sentence, route),
     };
 
     let addr = flags.value("addr").unwrap_or(DEFAULT_ADDR).to_owned();
@@ -147,6 +122,33 @@ pub(crate) fn serve_command(
     }
 }
 
+/// The `--auth` shape this build serves: `none` carries no token, `token` names
+/// it at most once, and `password` is not built here. `Err` is the refusal
+/// sentence.
+fn serve_auth(flags: &ParsedFlags) -> Result<ServeAuth, String> {
+    match flags.value("auth").unwrap_or("token") {
+        "none" => {
+            if flags.changed("token") {
+                return Err("--token requires --auth token".to_string());
+            }
+            if flags.changed("token-file") {
+                return Err("--token-file requires --auth token".to_string());
+            }
+            Ok(ServeAuth::None)
+        }
+        "token" => {
+            let token = flags.value("token").map(str::to_owned);
+            let token_file = flags.value("token-file").map(PathBuf::from);
+            if token.is_some() && token_file.is_some() {
+                return Err("--token and --token-file name the token twice; give one".to_string());
+            }
+            Ok(ServeAuth::Token { token, token_file })
+        }
+        "password" => Err("password authentication is not implemented in this build".to_string()),
+        other => Err(format!("invalid --auth {other}; want none or token")),
+    }
+}
+
 fn refuse(message: impl AsRef<str>, route: Route) -> CliOutcome {
     CliOutcome::new(
         String::new(),
@@ -154,4 +156,56 @@ fn refuse(message: impl AsRef<str>, route: Route) -> CliOutcome {
         2,
         route,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(args: &[&str]) -> ParsedFlags {
+        parse(
+            &serve_specs(),
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            true,
+        )
+    }
+
+    #[test]
+    fn every_auth_shape_is_read_or_refused_before_a_socket_exists() {
+        assert!(matches!(
+            serve_auth(&parsed(&["--auth", "none"])),
+            Ok(ServeAuth::None)
+        ));
+        assert!(matches!(
+            serve_auth(&parsed(&[])),
+            Ok(ServeAuth::Token { .. })
+        ));
+        assert_eq!(
+            serve_auth(&parsed(&["--token", "t"])),
+            Ok(ServeAuth::Token {
+                token: Some("t".to_string()),
+                token_file: None,
+            })
+        );
+        assert_eq!(
+            serve_auth(&parsed(&["--auth", "none", "--token", "t"])),
+            Err("--token requires --auth token".to_string())
+        );
+        assert_eq!(
+            serve_auth(&parsed(&["--auth", "none", "--token-file", "f"])),
+            Err("--token-file requires --auth token".to_string())
+        );
+        assert_eq!(
+            serve_auth(&parsed(&["--token", "t", "--token-file", "f"])),
+            Err("--token and --token-file name the token twice; give one".to_string())
+        );
+        assert_eq!(
+            serve_auth(&parsed(&["--auth", "password"])),
+            Err("password authentication is not implemented in this build".to_string())
+        );
+        assert_eq!(
+            serve_auth(&parsed(&["--auth", "bogus"])),
+            Err("invalid --auth bogus; want none or token".to_string())
+        );
+    }
 }

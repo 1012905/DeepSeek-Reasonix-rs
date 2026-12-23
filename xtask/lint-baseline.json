@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 136,
+    "complexity": 130,
     "css-important": 113,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -20,9 +20,6 @@
     "Core/crates/agent/src/window/sidecar.rs": {
       "complexity": 3
     },
-    "Core/crates/cli/src/flags.rs": {
-      "complexity": 5
-    },
     "Core/crates/cli/src/route.rs": {
       "complexity": 11
     },
@@ -34,9 +31,6 @@
     },
     "Core/crates/cli/src/run_cmd.rs": {
       "complexity": 12
-    },
-    "Core/crates/cli/src/serve_cmd.rs": {
-      "complexity": 1
     },
     "Core/crates/config/src/mutator.rs": {
       "complexity": 15
