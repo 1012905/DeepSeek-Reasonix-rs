@@ -1954,9 +1954,9 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "the GET /schedules/result answer",
         fields: None,
     },
-    // The branch, commit-file and change views carry the mirror's whole name set
-    // on the platform side; the serve git slice that serializes them is still
-    // owed, so these rows pin the contract rather than a live response.
+    // The branch, commit-file and change views are the element types the mounted
+    // workspace git reads serialize, so each pair is a live response, not a
+    // pinned intent.
     ReadyPair {
         go_file: "internal/platform/gitstatus/branches.go",
         go_type: "Branch",
@@ -1985,6 +1985,59 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_file: "Core/crates/platform/src/git/status.rs",
         rust_type: "Change",
         reason: "one porcelain path with its numstat, inside the changes listing",
+        fields: None,
+    },
+    // The five envelopes the serve git mount answers. Go writes the changes and
+    // diff answers as anonymous structs inline in their handlers, so those two
+    // rows name the handler, as the move and title rows do.
+    ReadyPair {
+        go_file: "internal/frontend/serve/changes.go",
+        go_type: "changes",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceChanges",
+        rust_file: "Core/crates/serve/src/workspace_git.rs",
+        rust_type: "ChangesView",
+        reason: "the whole GET /changes answer: the repo flag plus the changed paths",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/changes.go",
+        go_type: "changeDiff",
+        ts_file: WORKSPACE,
+        ts_type: "ChangeDiff",
+        rust_file: "Core/crates/serve/src/workspace_git.rs",
+        rust_type: "ChangeDiffView",
+        reason: "the whole diff answer of GET /changes/diff and GET /git/commit/diff",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/changes.go",
+        go_type: "workspaceGitView",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceGit",
+        rust_file: "Core/crates/serve/src/workspace_git.rs",
+        rust_type: "WorkspaceGitView",
+        reason: "the whole GET /workspace/git answer: identity, counts, refusal cause",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/branch.go",
+        go_type: "workspaceBranchesView",
+        ts_file: WORKSPACE,
+        ts_type: "WorkspaceBranches",
+        rust_file: "Core/crates/serve/src/workspace_git.rs",
+        rust_type: "BranchesView",
+        reason: "the whole GET /workspace/branches answer: repo flag plus the branch list",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/git_commit_detail.go",
+        go_type: "commitFilesView",
+        ts_file: WORKSPACE,
+        ts_type: "GitCommitFiles",
+        rust_file: "Core/crates/serve/src/workspace_git.rs",
+        rust_type: "CommitFilesView",
+        reason: "the whole GET /git/commit answer: repo flag, files, truncation",
         fields: None,
     },
     ReadyPair {
@@ -2229,18 +2282,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "AskAnswer",
         ts_file: WIRE,
         ts_type: "AskAnswer",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/branch.go",
-        go_type: "workspaceBranchesView",
-        ts_file: WORKSPACE,
-        ts_type: "WorkspaceBranches",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/changes.go",
-        go_type: "workspaceGitView",
-        ts_file: WORKSPACE,
-        ts_type: "WorkspaceGit",
     },
     PendingRow {
         go_file: "internal/frontend/serve/changes.go",
@@ -2703,12 +2744,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "gitReposView",
         ts_file: WORKSPACE,
         ts_type: "GitRepos",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/git_commit_detail.go",
-        go_type: "commitFilesView",
-        ts_file: WORKSPACE,
-        ts_type: "GitCommitFiles",
     },
     PendingRow {
         go_file: "internal/frontend/serve/themes.go",
