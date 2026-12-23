@@ -15,7 +15,7 @@ use reasonix_state::memory::{Memory, Options, Store};
 use reasonix_tools::builtin::memory::MemorySaveRequest;
 use reasonix_tools::wiring::{WireEnv, assemble_registry_with_env};
 use serde_json::json;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
@@ -68,11 +68,13 @@ async fn hanging_stream() -> String {
         let Ok((mut socket, _)) = listener.accept().await else {
             return;
         };
-        let mut request = [0u8; 65536];
-        let _ = socket.read(&mut request).await;
-        let _ = socket
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
-            .await;
+        // Framing, not a read count, says the request ended: answering on the
+        // first segment leaves the transport's body still in flight.
+        reasonix_testkit::relay::drain_request(&mut socket).await;
+        let head = reasonix_testkit::relay::declare_close(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n".to_vec(),
+        );
+        let _ = socket.write_all(&head).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
     });
     format!("http://{addr}")
