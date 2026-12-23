@@ -37,6 +37,7 @@ use crate::refuse::{
     WORKSPACE_FOLDER_MISSING, WORKSPACE_NONE, not_found, not_found_reason, refuse_response,
     write_err,
 };
+use crate::terminals::PaneTerminals;
 use crate::workspace_list::WorkspaceListContext;
 
 /// What the host decides once for the whole hub (docs/contract.md S3: the
@@ -149,7 +150,7 @@ pub(crate) struct RouterState {
     pub(crate) grants: crate::host_grants::HostGrants,
     /// The pane terminals: one manager per local runtime, torn down with the
     /// pane (Go `Server.terminals`).
-    pub(crate) terminals: Arc<crate::terminals::PaneTerminals>,
+    pub(crate) terminals: Arc<PaneTerminals>,
     /// The pane worktree state: the bind lock a switch and a preparation
     /// serialize on, and the operations that pane started, retired with the pane
     /// (Go `Server.bindMu` plus `Server.preparations`).
@@ -309,9 +310,7 @@ pub(crate) fn build_router_with_auth(
         studio_crash_dir: cfg.studio_crash_dir.clone(),
         usage,
         grants: cfg.grants,
-        terminals: Arc::new(crate::terminals::PaneTerminals::new(
-            cfg.terminals_launcher.clone(),
-        )),
+        terminals: Arc::new(PaneTerminals::new(cfg.terminals_launcher.clone())),
         worktrees: Arc::new(crate::workspace_prepare::Worktrees::default()),
         tree_changes,
         title,
@@ -911,7 +910,7 @@ pub(crate) fn runtime_routes(
     mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
     binding: reasonix_config::RootEnv,
     config_path: PathBuf,
-    terminals: Arc<crate::terminals::PaneTerminals>,
+    terminals: Arc<PaneTerminals>,
     worktrees: Arc<crate::workspace_prepare::Worktrees>,
     title: Arc<crate::title_machine::TitleMachine>,
     grants: crate::host_grants::HostGrants,
