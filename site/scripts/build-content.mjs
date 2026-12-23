@@ -18,8 +18,8 @@ const repo = 'https://github.com/1012905/DeepSeek-Reasonix-rs';
 const docsBlob = `${repo}/blob/main/docs`;
 const docsRaw = `${repo}/raw/main/docs`;
 
-// The commit this site was recovered from. Its migration and Chinese update
-// guides were never landed on `main`, so their source links name the SHA.
+// The commit this site was recovered from. Its migration guides were never
+// landed on `main`, so their source links must name the SHA.
 const seedRef = '64ac95efed9922d30342d47e9502e2e7f131fe46';
 
 // The documents this site publishes. Kept deliberately short: these are the
@@ -86,15 +86,14 @@ const DOCS = [
   {
     slug: 'update',
     file: 'UPDATE.md',
-    zh: 'UPDATE.zh-CN.md',
+    zh: null,
     titleEn: 'Updates',
     titleZh: '自动更新',
-    descEn: 'Where updates come from, how signatures are checked, what happens when an update fails, and how to roll back by hand.',
-    descZh: '更新来自哪里、如何验签、更新失败时会发生什么，以及怎样手动回退。',
-    // `main`'s UPDATE.md is the updater's kernel spec, not the reader's install
-    // guide, and it has no Chinese copy; this pair stays pinned to its source.
-    ref: seedRef,
-    zhRef: seedRef,
+    descEn: 'The update channel the client polls, the verification order before an installer runs, and how a rollback is staged.',
+    descZh: '客户端轮询的更新通道、安装器运行前的校验顺序，以及回退的编排方式。',
+    // The seed fork of this page told readers the updater polls a release asset;
+    // the live document names the channel the client actually asks, so the fork
+    // is retired instead of kept beside it. No live ref carries a Chinese copy.
   },
 ];
 

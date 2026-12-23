@@ -365,12 +365,24 @@ if (enDocPages.length !== 7) fail('en/docs', `expected 7 en doc pages, found ${e
 
 const updateZh = htmlByPath.get('docs/update/index.html') || '';
 const updateEn = htmlByPath.get('en/docs/update/index.html') || '';
-for (const [name, html, needles] of [
-  ['docs/update/index.html', updateZh, ['本仓库的 Releases', `${current} 是当前版本`, '0.3.0', 'Legacy', '0.9.0 已撤包', '一次性手动升级', '应用内自动更新', 'minisign', 'SHA-256', '失败与回退', 'DeepSeek-Reasonix-rs 交流群', '非上游官方群']],
-  ['en/docs/update/index.html', updateEn, ['releases come from', `${current} is current`, '0.3.0', 'Legacy', '0.9.0', 'one-time manual upgrade', 'in-app updates', 'minisign', 'SHA-256', 'Failure and rollback', 'DeepSeek-Reasonix-rs community group (QQ, 1127438296)', 'not an upstream official group']],
+// Both sides render `main`'s document, which has no Chinese copy, so the gate
+// names what that document states: the channel, the checks, the rollback shape.
+const updateFacts = [
+  'There is no telemetry and no third-party update source',
+  'studio-update/latest.json',
+  'Verification order',
+  'SHA-256',
+  'minisign',
+  'Install and rollback model',
+  'The held release',
+  'HTTP surface',
+];
+for (const [name, html] of [
+  ['docs/update/index.html', updateZh],
+  ['en/docs/update/index.html', updateEn],
 ]) {
   if (!html) fail(name, 'update page missing');
-  for (const needle of needles) if (!html.includes(needle)) fail(name, `missing update fact: ${needle}`);
+  for (const needle of updateFacts) if (!html.includes(needle)) fail(name, `missing update fact: ${needle}`);
 }
 
 const migrateZh = htmlByPath.get('docs/migrate/index.html') || '';
@@ -405,7 +417,10 @@ notes.push(`programs-segment install path occurrences: ${oldInstallDirPages.leng
 // `1.0.0` tag never existed, and an unlisted number is copy nobody measured.
 const unpinnedReleaseRefs = [];
 for (const [name, html] of htmlByPath) {
-  for (const m of html.matchAll(/releases\/(?:tag|download)\/studio-v([0-9][0-9A-Za-z.-]*)/g)) {
+  // A release the page itself names must be pinned. A fenced block quotes another
+  // line's catalog data — the retired Go index's tags — and is not site copy.
+  const prose = html.replace(/<pre[\s\S]*?<\/pre>/gi, ' ');
+  for (const m of prose.matchAll(/releases\/(?:tag|download)\/studio-v([0-9][0-9A-Za-z.-]*)/g)) {
     if (!pinnedVersions.has(m[1])) unpinnedReleaseRefs.push(`${name} -> studio-v${m[1]}`);
   }
 }
