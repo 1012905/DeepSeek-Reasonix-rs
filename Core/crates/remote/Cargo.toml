@@ -21,5 +21,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 ring = { workspace = true }
+# The in-process SSH server, consumed the way Go's tests import its sshtest.
+reasonix-testkit = { workspace = true, features = ["sshtest"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros"] }
