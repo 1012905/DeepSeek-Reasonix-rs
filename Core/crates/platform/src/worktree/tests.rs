@@ -447,6 +447,54 @@ fn stderr_suffix_keeps_a_truncated_stderr_valid_utf8() {
     );
 }
 
+#[test]
+fn command_error_bounds_a_multi_kib_stderr_at_the_error_field() {
+    let out = super::run::Run {
+        stdout: String::new(),
+        stderr: "x".repeat(4 * 1024),
+        code: Some(255),
+        stopped: false,
+    };
+    let err = super::run::command_error("remove the unpublished worktree", &out);
+    let (context, detail, stderr) = git_command_parts(&err);
+    assert_eq!(context, "remove the unpublished worktree");
+    assert_eq!(detail, "git exited with status 255");
+    // The bound is the 500-byte head plus ": " and one three-byte ellipsis.
+    assert_eq!(stderr.len(), 505, "stderr field = {} bytes", stderr.len());
+    assert_eq!(stderr.chars().count(), 503, "the cut landed mid-rune");
+    assert!(stderr.ends_with('…'), "truncated field lost its marker");
+    assert!(
+        err.to_string().len() < 700,
+        "rendered error = {} bytes",
+        err.to_string().len()
+    );
+}
+
+/// The GitCommand a path reported, read by variant: wording never decides it.
+fn git_command_parts(err: &WorktreeError) -> (&'static str, String, String) {
+    match err {
+        WorktreeError::GitCommand {
+            context,
+            detail,
+            stderr,
+        } => (*context, detail.clone(), stderr.clone()),
+        other => panic!("error is {other:?}, want a GitCommand"),
+    }
+}
+
+/// The one `worktree add` a fixture registered, by its git-admin directory.
+fn admin_dir(repo: &Repo, want: &str) -> std::path::PathBuf {
+    let entries = std::fs::read_dir(join_native(&repo.common_dir, "worktrees"))
+        .unwrap_or_else(|err| panic!("read worktree admin dirs: {err}"));
+    let found: Vec<_> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{want} needs exactly one registered worktree"
+    );
+    found.into_iter().next().expect("one entry")
+}
+
 // A conditional include keyed on the new worktree's branch is evaluated in the
 // checkout child's gitdir, never in the source repository — so a driver
 // listing done from the source cannot see it, and the checkout must still not
@@ -967,6 +1015,148 @@ fn discard_unpublished_retains_a_changed_branch_on_windows() {
         join_native(&result.worktree_root, "README.md").is_file(),
         "changed workspace was removed"
     );
+}
+
+// Each rollback drop site: git answered non-zero, so git's own words are the
+// only producer of why, and they must reach the caller rather than be dropped.
+
+#[test]
+fn discard_unpublished_reports_why_the_worktree_listing_failed() {
+    if !require_git() {
+        return;
+    }
+    let mut tmp = Tmp::new();
+    let repo = init_repo(&mut tmp);
+    let repo_repo = opened(&repo);
+    let managed = tmp.dir();
+    let result = create(&repo_repo, &managed, None).expect("create");
+    // An empty commondir is what a half-written registration leaves, and every
+    // worktree subcommand dies reading it.
+    let admin = admin_dir(&repo_repo, "listing");
+    let token = admin
+        .file_name()
+        .expect("admin dir name")
+        .to_string_lossy()
+        .into_owned();
+    let commondir = join_native(&admin.to_string_lossy(), "commondir");
+    let held = std::fs::read(&commondir).expect("read commondir");
+    std::fs::write(&commondir, "").expect("empty commondir");
+    let err = discard_unpublished(&repo_repo, &managed, &result, None)
+        .expect_err("a died worktree listing must be refused");
+    let (context, detail, stderr) = git_command_parts(&err);
+    assert_eq!(context, "list the registered worktrees");
+    assert!(!detail.is_empty(), "the exit identity was lost: {err}");
+    assert!(
+        stderr.contains(&token),
+        "git's reason for the listing is missing: {stderr:?}"
+    );
+    assert!(
+        err.to_string().contains(&token),
+        "the rendered refusal drops git's reason: {err}"
+    );
+    std::fs::write(&commondir, held).expect("restore commondir");
+}
+
+#[test]
+fn discard_unpublished_reports_why_the_worktree_removal_failed() {
+    if !require_git() {
+        return;
+    }
+    let mut tmp = Tmp::new();
+    let repo = init_repo(&mut tmp);
+    let repo_repo = opened(&repo);
+    let managed = tmp.dir();
+    let result = create(&repo_repo, &managed, None).expect("create");
+    // The registration stays readable, so the listing passes and only the
+    // removal's own validation can refuse: a backlink that is not a gitfile.
+    let token = Path::new(&result.worktree_root)
+        .file_name()
+        .expect("worktree dir name")
+        .to_string_lossy()
+        .into_owned();
+    let backlink = join_native(&result.worktree_root, ".git");
+    let held = std::fs::read(&backlink).expect("read the backlink");
+    std::fs::write(&backlink, "gitdir: not-a-gitdir-link\n").expect("replace the backlink");
+    let err = discard_unpublished(&repo_repo, &managed, &result, None)
+        .expect_err("an unremovable worktree must be refused");
+    let (context, detail, stderr) = git_command_parts(&err);
+    assert_eq!(context, "remove the unpublished worktree");
+    assert!(!detail.is_empty(), "the exit identity was lost: {err}");
+    assert!(
+        stderr.contains(&token),
+        "git's reason for the removal is missing: {stderr:?}"
+    );
+    assert!(
+        err.to_string().contains(&token),
+        "the rendered refusal drops git's reason: {err}"
+    );
+    std::fs::write(&backlink, held).expect("restore the backlink");
+}
+
+#[test]
+fn discard_unpublished_reports_why_the_branch_delete_failed() {
+    if !require_git() {
+        return;
+    }
+    let mut tmp = Tmp::new();
+    let repo = init_repo(&mut tmp);
+    let repo_repo = opened(&repo);
+    let managed = tmp.dir();
+    let result = create(&repo_repo, &managed, None).expect("create");
+    // The shape a concurrent git produces: the ref's own lock is held, so the
+    // deletion refuses while the worktree removal above it already passed.
+    let token = format!("refs/heads/{}", result.branch);
+    let lock = join_native(
+        &repo_repo.common_dir,
+        &format!("refs/heads/{}.lock", result.branch),
+    );
+    std::fs::create_dir_all(lock.parent().expect("ref parent")).expect("mkdir refs");
+    std::fs::write(&lock, "").expect("plant the ref lock");
+    let err = discard_unpublished(&repo_repo, &managed, &result, None)
+        .expect_err("a locked branch delete must be refused");
+    let (context, detail, stderr) = git_command_parts(&err);
+    assert_eq!(context, "delete the worktree's branch");
+    assert!(!detail.is_empty(), "the exit identity was lost: {err}");
+    assert!(
+        stderr.contains(&token),
+        "git's reason for the branch delete is missing: {stderr:?}"
+    );
+    assert!(
+        err.to_string().contains(&token),
+        "the rendered refusal drops git's reason: {err}"
+    );
+    std::fs::remove_file(&lock).expect("release the planted lock");
+}
+
+#[test]
+fn sources_reports_why_the_branch_listing_failed() {
+    if !require_git() {
+        return;
+    }
+    let mut tmp = Tmp::new();
+    let repo = init_repo(&mut tmp);
+    let repo_repo = opened(&repo);
+    // git quotes the offending line back, so the planted marker is the token.
+    let token = "reasonix-corrupt-packed-refs";
+    std::fs::write(
+        join_native(&repo_repo.common_dir, "packed-refs"),
+        format!("{token}\n"),
+    )
+    .expect("write an unreadable packed-refs");
+    let err = sources(&repo_repo, None).expect_err("a died branch listing must be refused");
+    let (context, detail, stderr) = git_command_parts(&err);
+    assert_eq!(context, "list the repository's branches");
+    assert!(!detail.is_empty(), "the exit identity was lost: {err}");
+    assert!(
+        stderr.contains(token),
+        "git's reason for the branch listing is missing: {stderr:?}"
+    );
+    assert!(
+        err.to_string().contains(token),
+        "the rendered refusal drops git's reason: {err}"
+    );
+    let packed = join_native(&repo_repo.common_dir, "packed-refs");
+    std::fs::remove_file(&packed).expect("drop the planted packed-refs");
 }
 
 // The apply family (Go apply_ancestor_test.go).

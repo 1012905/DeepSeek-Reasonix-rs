@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use super::error::WorktreeError;
 use super::gate;
-use super::run::{self, exit_detail};
+use super::run::{self, command_error};
 use super::{CreateResult, base_go, go_rel, is_local, join, parent_go};
 use crate::git::Repo;
 use crate::git::real_path;
@@ -27,11 +27,7 @@ pub fn discard_unpublished(
 
     let registered = gate::run_worktree(repo, &["list", "--porcelain", "-z"], outer)?;
     if !registered.ok() {
-        return Err(WorktreeError::GitCommand {
-            context: "list the registered worktrees",
-            detail: exit_detail(&registered),
-            stderr: String::new(),
-        });
+        return Err(command_error("list the registered worktrees", &registered));
     }
     // A symlinked parent resolves the spelling git registered the entry under.
     let mut root = candidate.clone();
@@ -83,11 +79,7 @@ pub fn discard_unpublished(
     }
     let removed = gate::run_worktree(repo, &["remove", "--force", &candidate], outer)?;
     if !removed.ok() {
-        return Err(WorktreeError::GitCommand {
-            context: "remove the unpublished worktree",
-            detail: exit_detail(&removed),
-            stderr: String::new(),
-        });
+        return Err(command_error("remove the unpublished worktree", &removed));
     }
     let deleted = run::run(
         repo,
@@ -100,11 +92,7 @@ pub fn discard_unpublished(
         outer,
     )?;
     if !deleted.ok() {
-        return Err(WorktreeError::GitCommand {
-            context: "delete the worktree's branch",
-            detail: exit_detail(&deleted),
-            stderr: String::new(),
-        });
+        return Err(command_error("delete the worktree's branch", &deleted));
     }
     Ok(())
 }
