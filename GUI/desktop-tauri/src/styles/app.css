@@ -1910,7 +1910,7 @@
     .rmark path { stroke-dashoffset: 0 }
 
     .reload, .reload .rdot, .rnote { animation: none !important }
-    .pane[data-run="done"] .rmark { animation: none !important; filter: none !important }
+    .pane[data-run="done"] .rmark { animation: none !important; filter: none }
     .bar .c::after { display: none }
     .mode .vl, .mode.danger::before, .compose .row > *, .call[data-running] > .g .sym { animation: none !important }
 

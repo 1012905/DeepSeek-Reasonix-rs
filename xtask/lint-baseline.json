@@ -3,7 +3,7 @@
     "codeowners": 0,
     "commented-code": 0,
     "complexity": 127,
-    "css-important": 113,
+    "css-important": 103,
     "css-size": 8696,
     "dead-line-ref": 0,
     "doc-language": 0,
@@ -69,11 +69,11 @@
       "doc-prose": 2
     },
     "GUI/desktop-tauri/src/styles/app.css": {
-      "css-important": 22,
+      "css-important": 21,
       "css-size": 5130
     },
     "GUI/desktop-tauri/src/styles/studio.css": {
-      "css-important": 91,
+      "css-important": 82,
       "css-size": 3566
     },
     "docs/kernel-rs/AGENTS.md": {
