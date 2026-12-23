@@ -1568,7 +1568,7 @@ impl TurnController {
     }
 
     /// Ends one running tool call without ending the turn (Go
-    /// `CancelToolCall`); reports whether the call was still pending.
+    /// `CancelToolCall`); reports whether a call was executing under that id.
     pub fn cancel_tool_call(&self, id: &str) -> bool {
         self.agent.cancel_tool_call(id)
     }

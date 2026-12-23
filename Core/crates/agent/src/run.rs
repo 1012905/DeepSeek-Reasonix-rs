@@ -20,7 +20,7 @@ use reasonix_tools::Registry;
 use crate::boundary::{
     classify_response_boundary, finish_reason_message, truncated_terminal, truncation_cause,
 };
-use crate::cancel::{CallStops, CancelToken};
+use crate::cancel::{CallStops, CancelToken, StopOutcome};
 use crate::config::{AgentConfig, MAX_EMPTY_FINAL_BLOCKS, MAX_SAMPLING_ATTEMPTS};
 use crate::error::{StopCause, TurnError};
 use crate::execute::{self, BatchInputs};
@@ -249,10 +249,18 @@ impl Agent {
         &self.registry
     }
 
-    /// Ends one running call without ending the turn (Go:
-    /// `CancelToolCall`); reports whether the call was still pending.
-    pub fn cancel_tool_call(&self, id: &str) -> bool {
+    /// Stops one call and returns what the stop reached: a call the dispatch
+    /// path is running, a stop already on record, or nothing running. A caller
+    /// that must tell those apart — a route answering 204 or 409 — calls this.
+    pub fn stop_tool_call(&self, id: &str) -> StopOutcome {
         self.stops.cancel(id)
+    }
+
+    /// Whether a call was executing under this id when the stop landed (Go:
+    /// `CancelToolCall`'s bool), as [`Self::stop_tool_call`]'s `was_running`
+    /// projection. A mark for a call the batch has not reached still skips it.
+    pub fn cancel_tool_call(&self, id: &str) -> bool {
+        self.stops.cancel(id).was_running()
     }
 
     /// Cancels the whole turn at the next await point (Go: the Run
