@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 180,
+    "complexity": 178,
     "css-important": 113,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -17,9 +17,6 @@
     "wire-parity": 0
   },
   "files": {
-    "Core/crates/acp/src/available_commands.rs": {
-      "complexity": 2
-    },
     "Core/crates/agent/src/window/sidecar.rs": {
       "complexity": 3
     },
