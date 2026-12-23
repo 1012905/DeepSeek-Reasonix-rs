@@ -122,7 +122,6 @@ impl DelegationError {
             DelegationError::RecordWriteFailed { .. } => "delegation.record_write_failed",
         }
     }
-}
 
     /// The record a failed run left behind, when the failure names one. A child
     /// that started and stopped is still readable by reference, so the spawn
@@ -141,7 +140,11 @@ impl std::fmt::Display for DelegationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DelegationError::RunnerUnavailable => {
-                write!(f, "{}: sub-agents are not available in this session", self.code())
+                write!(
+                    f,
+                    "{}: sub-agents are not available in this session",
+                    self.code()
+                )
             }
             DelegationError::StoreUnavailable => write!(
                 f,
@@ -171,7 +174,11 @@ impl std::fmt::Display for DelegationError {
                 index + 1
             ),
             DelegationError::InvalidReference { reference } => {
-                write!(f, "{}: invalid subagent reference {reference:?}", self.code())
+                write!(
+                    f,
+                    "{}: invalid subagent reference {reference:?}",
+                    self.code()
+                )
             }
             DelegationError::AlreadyRunning { reference } => write!(
                 f,
