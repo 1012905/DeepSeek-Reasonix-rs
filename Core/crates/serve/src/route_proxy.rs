@@ -98,6 +98,8 @@ mod tests {
         "/default-mode",
         "/subagent-claims",
         "/write-lease",
+        "/browser-tools",
+        "/present-files",
         // The window/desktop config panes: tray and notifications on the hub
         // host mux (tray.go, notifications.go), trace-export, mods and the
         // surface slots on the runtime mux (observability.go, mods.go,

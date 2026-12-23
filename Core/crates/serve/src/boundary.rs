@@ -17,6 +17,8 @@ use axum::routing::get;
 use serde::{Deserialize, Serialize};
 
 use reasonix_config::Config;
+use reasonix_config::RootEnv;
+use reasonix_config::root_load::{LoadForRootOptions, load_for_root};
 
 use crate::refuse::{self, Reason, read_lenient_bounded, refuse_response, save_refusal};
 use crate::router::{RouterState, write_json};
@@ -30,8 +32,8 @@ const BODY_LIMIT: usize = 4 << 10;
 const PANE_BODY_LIMIT: usize = 1 << 10;
 
 /// The user-file panes: each edits one key, so they share a read-back and a
-/// refusal path. The `[agent]` four decide what a turn may do; the display three
-/// decide only how a turn is drawn, which is why none of them carries a grant.
+/// refusal path. The `[agent]` four and the `[tools]` two decide what a turn may
+/// do or reach, so they ride a grant; the display three only how a turn is drawn.
 pub(crate) fn boundary_routes() -> Router<RouterState> {
     Router::new()
         .route(
@@ -74,6 +76,18 @@ pub(crate) fn boundary_routes() -> Router<RouterState> {
             "/turn-narration-settings",
             get(read_turn_narration)
                 .post(save_turn_narration)
+                .fallback(wrong_method),
+        )
+        .route(
+            "/present-files",
+            get(read_present_files)
+                .post(save_present_files)
+                .fallback(wrong_method),
+        )
+        .route(
+            "/browser-tools",
+            get(read_browser_tools)
+                .post(save_browser_tools)
                 .fallback(wrong_method),
         )
 }
@@ -487,5 +501,149 @@ async fn save_turn_narration(State(state): State<RouterState>, request: Request)
     match config.save_to_in(binding, path) {
         Ok(()) => write_json(&turn_narration_view(&config, path)),
         Err(error) => save_refusal(refuse::TURN_NARRATION_SAVE_FAILED, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /browser-tools, /present-files (Go boundary.go:25-28, browser_settings.go,
+// present_files_settings.go)
+// ---------------------------------------------------------------------------
+
+/// Go `control.BrowserToolsSettings` (`browser_settings.go:8-12`): the switch, the
+/// value this workspace's merge resolves to, and the file the switch writes.
+#[derive(Serialize)]
+struct BrowserToolsView {
+    enabled: bool,
+    effective: bool,
+    path: String,
+}
+
+/// Go `control.PresentFilesSettings` (`present_files_settings.go:5-8`): a
+/// user-file-only key, so no project merge can disagree and there is no
+/// `effective` to answer.
+#[derive(Serialize)]
+struct PresentFilesView {
+    enabled: bool,
+    path: String,
+}
+
+/// Both bodies are the one field, so both share the absent-field refusal shape.
+#[derive(Deserialize)]
+struct ToolsSwitchBody {
+    enabled: Option<bool>,
+}
+
+/// Go `ToolsConfig.BrowserToolsEnabled` (`browser.go:60-62`): an absent key is on,
+/// so the pane reports the built-in state rather than an invented off.
+fn browser_tools_enabled(config: &Config) -> bool {
+    config.tools.browser_tools.unwrap_or(true)
+}
+
+fn browser_tools_view(
+    config: &Config,
+    path: &Path,
+    binding: &RootEnv,
+    root: &str,
+) -> BrowserToolsView {
+    let enabled = browser_tools_enabled(config);
+    BrowserToolsView {
+        effective: merged_browser_tools(binding, root, enabled),
+        enabled,
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+/// Go `browser_settings.go:22-26`: the workspace merge answers `effective`, and a
+/// root with nothing to read falls back to the user switch rather than claiming a
+/// merge the machine never resolved.
+fn merged_browser_tools(binding: &RootEnv, root: &str, fallback: bool) -> bool {
+    if root.trim().is_empty() {
+        return fallback;
+    }
+    browser_tools_enabled(&load_for_root(
+        binding,
+        Path::new(root),
+        LoadForRootOptions {
+            with_project: true,
+            migrate_on_disk: false,
+        },
+    ))
+}
+
+/// The runtime whose workspace answers `effective`: a local one, because a remote
+/// runtime's root is a path on that host, not a file this load can open.
+fn merge_root(state: &RouterState) -> String {
+    state
+        .hub
+        .runtimes()
+        .into_iter()
+        .find(crate::machine::is_local)
+        .map(|runtime| runtime.root)
+        .unwrap_or_default()
+}
+
+async fn read_browser_tools(State(state): State<RouterState>) -> Response {
+    let (path, binding) = state.appearance.config_target();
+    let root = merge_root(&state);
+    write_json(&browser_tools_view(
+        &Config::load_for_edit(path),
+        path,
+        binding,
+        &root,
+    ))
+}
+
+async fn save_browser_tools(State(state): State<RouterState>, request: Request) -> Response {
+    let body: ToolsSwitchBody = match read_lenient_bounded(request, BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(enabled) = body.enabled else {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(refuse::BROWSER_TOOLS_NO_ENABLED, "enabled is required"),
+        );
+    };
+    let (path, binding) = state.appearance.config_target();
+    let root = merge_root(&state);
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    config.set_browser_tools(enabled);
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&browser_tools_view(&config, path, binding, &root)),
+        Err(error) => save_refusal(refuse::BROWSER_TOOLS_SAVE_FAILED, &error),
+    }
+}
+
+fn present_files_view(config: &Config, path: &Path) -> PresentFilesView {
+    PresentFilesView {
+        enabled: config.tools.present_files,
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+async fn read_present_files(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&present_files_view(&Config::load_for_edit(path), path))
+}
+
+async fn save_present_files(State(state): State<RouterState>, request: Request) -> Response {
+    let body: ToolsSwitchBody = match read_lenient_bounded(request, BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(enabled) = body.enabled else {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(refuse::PRESENT_FILES_NO_ENABLED, "enabled is required"),
+        );
+    };
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    config.set_present_files(enabled);
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&present_files_view(&config, path)),
+        Err(error) => save_refusal(refuse::PRESENT_FILES_SAVE_FAILED, &error),
     }
 }

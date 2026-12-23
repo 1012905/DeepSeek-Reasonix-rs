@@ -52,7 +52,7 @@ pub(crate) fn without_settings_prefix(path: &str) -> String {
 }
 
 /// A remote pane never owns this machine's settings (hub_settings.go).
-fn is_local(runtime: &RuntimeSummary) -> bool {
+pub(crate) fn is_local(runtime: &RuntimeSummary) -> bool {
     runtime.host.trim().is_empty()
 }
 

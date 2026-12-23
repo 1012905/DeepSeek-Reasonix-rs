@@ -256,6 +256,18 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/turn-narration-settings",
     },
+    // The two `[tools]` switches (boundary.go:25-28, present_files_settings.go):
+    // each writes one user-file key, and both ride the provider-edit grant.
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/browser-tools",
+    },
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/present-files",
+    },
     // mcp.go: the server directory and the settings verbs the card drives.
     CensusEntry {
         family: "mcp",
@@ -1284,13 +1296,13 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: thirty-five families, two hundred
-        // thirteen mounted templates, each number the sum of the vec below.
+        // fifteen mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("auto_archive", 1),
-                ("boundary", 7),
+                ("boundary", 9),
                 ("commands", 7),
                 ("events", 2),
                 ("git", 6),
