@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 127,
+    "complexity": 83,
     "css-important": 103,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -17,18 +17,6 @@
     "wire-parity": 0
   },
   "files": {
-    "Core/crates/cli/src/route.rs": {
-      "complexity": 11
-    },
-    "Core/crates/cli/src/route/machine.rs": {
-      "complexity": 16
-    },
-    "Core/crates/cli/src/route/verbs_b.rs": {
-      "complexity": 5
-    },
-    "Core/crates/cli/src/run_cmd.rs": {
-      "complexity": 12
-    },
     "Core/crates/config/src/mutator.rs": {
       "complexity": 15
     },

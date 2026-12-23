@@ -214,23 +214,10 @@ pub fn dispatch_with_host(
         return bare_invocation(&normalized, env);
     }
     let rest = &normalized[1..];
+    if let Some(outcome) = dispatch_front_verb(&cmd, rest, env, host) {
+        return outcome;
+    }
     match cmd.as_str() {
-        "run" => interactive::run_command(rest, env),
-        "serve" => verbs_a::serve_command(false, rest, host),
-        "web" => verbs_a::serve_command(true, rest, host),
-        "tui" | "chat" | "code" => interactive::tui_command(rest, env),
-        "setup" => verbs_b::setup_command(rest),
-        "config" => verbs_b::config_command(rest),
-        "init" => init_hint(),
-        "acp" => verbs_a::acp_command(rest),
-        "mcp" => verbs_a::mcp_command(rest),
-        "login" | "whoami" | "logout" => verbs_b::account_command(&cmd, rest),
-        "remote" => verbs_b::remote_command(rest, env),
-        "plugin" => verbs_a::plugin_command(rest),
-        "import" => import_command(rest),
-        "subagent" => verbs_a::subagent_command(rest),
-        "doctor" => verbs_a::doctor_command(rest),
-        "report" => verbs_b::report_command(rest),
         "session" => machine::session_command(rest),
         "sessions" => machine::sessions_command(rest),
         "catalogs" => machine::catalogs_command(rest),
@@ -248,6 +235,37 @@ pub fn dispatch_with_host(
         "sandbox" => sandbox_command(rest),
         other => unknown_command(other),
     }
+}
+
+/// The interactive and daemon verbs. Split from the tail table so neither match
+/// crosses the branch ceiling; the pattern sets are disjoint, so the order the
+/// caller consults them in cannot change which arm answers.
+fn dispatch_front_verb(
+    cmd: &str,
+    rest: &[String],
+    env: &CliEnv,
+    host: Option<&dyn crate::host::HostFrontend>,
+) -> Option<CliOutcome> {
+    let outcome = match cmd {
+        "run" => interactive::run_command(rest, env),
+        "serve" => verbs_a::serve_command(false, rest, host),
+        "web" => verbs_a::serve_command(true, rest, host),
+        "tui" | "chat" | "code" => interactive::tui_command(rest, env),
+        "setup" => verbs_b::setup_command(rest),
+        "config" => verbs_b::config_command(rest),
+        "init" => init_hint(),
+        "acp" => verbs_a::acp_command(rest),
+        "mcp" => verbs_a::mcp_command(rest),
+        "login" | "whoami" | "logout" => verbs_b::account_command(cmd, rest),
+        "remote" => verbs_b::remote_command(rest, env),
+        "plugin" => verbs_a::plugin_command(rest),
+        "import" => import_command(rest),
+        "subagent" => verbs_a::subagent_command(rest),
+        "doctor" => verbs_a::doctor_command(rest),
+        "report" => verbs_b::report_command(rest),
+        _ => return None,
+    };
+    Some(outcome)
 }
 
 /// `reasonix` with no verb: both terminals start the TUI; otherwise the bare

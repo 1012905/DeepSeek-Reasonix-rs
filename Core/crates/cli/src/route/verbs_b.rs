@@ -305,18 +305,19 @@ fn complete_protocol(args: &[String], env: &CliEnv) -> CliOutcome {
 // docs-manifest (CLI-042).
 // ---------------------------------------------------------------------------
 
-/// `reasonix docs-manifest [--verify-source DIR] [--expect-version V] [--expect-revision R]`.
-///
-/// The reference is an undocumented release diagnostic (`docs_manifest.go:17-69`):
-/// it prints the embedded corpus manifest as one JSON line and refuses (exit 1)
-/// when the corpus build version disagrees with the CLI's own stamp or when
-/// `--verify-source` finds a different corpus on disk.
-pub(crate) fn docs_manifest_command(rest: &[String], info: &BuildInfo) -> CliOutcome {
-    let route = || verb_route("docs-manifest", "", rest.to_vec(), ParsedFlags::default());
+/// The three flags `docs-manifest` accepts; an absent one asks nothing.
+struct DocsManifestFlags {
+    verify_source: Option<String>,
+    expect_version: Option<String>,
+    expect_revision: Option<String>,
+}
+
+/// Reads only the three accepted flags; the error text carries the refusal so the
+/// caller renders it with exit 2 against the route the command already parsed.
+fn scan_docs_flags(rest: &[String]) -> Result<DocsManifestFlags, String> {
     let mut verify_source: Option<String> = None;
     let mut expect_version: Option<String> = None;
     let mut expect_revision: Option<String> = None;
-
     let mut i = 0;
     while i < rest.len() {
         let arg = rest[i].as_str();
@@ -328,14 +329,7 @@ pub(crate) fn docs_manifest_command(rest: &[String], info: &BuildInfo) -> CliOut
             "--verify-source" => &mut verify_source,
             "--expect-version" => &mut expect_version,
             "--expect-revision" => &mut expect_revision,
-            _ => {
-                return CliOutcome::new(
-                    String::new(),
-                    format!("{DOCS_MANIFEST_FLAGS_ONLY}\n"),
-                    2,
-                    route(),
-                );
-            }
+            _ => return Err(format!("{DOCS_MANIFEST_FLAGS_ONLY}\n")),
         };
         let value = match inline {
             Some(value) => value,
@@ -345,21 +339,39 @@ pub(crate) fn docs_manifest_command(rest: &[String], info: &BuildInfo) -> CliOut
                     next.clone()
                 }
                 None => {
-                    return CliOutcome::new(
-                        String::new(),
-                        format!(
-                            "{}\n",
-                            DOCS_MANIFEST_FLAG_NEEDS_ARGUMENT.replace("%s", flag)
-                        ),
-                        2,
-                        route(),
-                    );
+                    return Err(format!(
+                        "{}\n",
+                        DOCS_MANIFEST_FLAG_NEEDS_ARGUMENT.replace("%s", flag)
+                    ));
                 }
             },
         };
         *slot = Some(value);
         i += 1;
     }
+    Ok(DocsManifestFlags {
+        verify_source,
+        expect_version,
+        expect_revision,
+    })
+}
+
+/// `reasonix docs-manifest [--verify-source DIR] [--expect-version V] [--expect-revision R]`.
+///
+/// The reference is an undocumented release diagnostic (`docs_manifest.go:17-69`):
+/// it prints the embedded corpus manifest as one JSON line and refuses (exit 1)
+/// when the corpus build version disagrees with the CLI's own stamp or when
+/// `--verify-source` finds a different corpus on disk.
+pub(crate) fn docs_manifest_command(rest: &[String], info: &BuildInfo) -> CliOutcome {
+    let route = || verb_route("docs-manifest", "", rest.to_vec(), ParsedFlags::default());
+    let DocsManifestFlags {
+        verify_source,
+        expect_version,
+        expect_revision,
+    } = match scan_docs_flags(rest) {
+        Ok(flags) => flags,
+        Err(message) => return CliOutcome::new(String::new(), message, 2, route()),
+    };
 
     let manifest = match crate::docs_manifest::embedded_docs_manifest() {
         Ok(manifest) => manifest,
