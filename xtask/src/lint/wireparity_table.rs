@@ -2185,6 +2185,66 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "what a move would cost, answered before any of it is done",
         fields: None,
     },
+    ReadyPair {
+        go_file: "internal/frontend/serve/jobs.go",
+        go_type: "JobOutput",
+        ts_file: SESSION,
+        ts_type: "JobOutput",
+        rust_file: "Core/crates/tools/src/builtin/jobs/views.rs",
+        rust_type: "Peek",
+        reason: "the job-tail peek: text, state, byte count, and the cut flag",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/browser/session.go",
+        go_type: "TabInfo",
+        ts_file: SESSION,
+        ts_type: "BrowserTab",
+        rust_file: "Core/crates/tools/src/builtin/browser.rs",
+        rust_type: "TabInfo",
+        reason: "one open tab as the browser machine names it",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/remote_browse.go",
+        go_type: "RemoteListing",
+        ts_file: REMOTE,
+        ts_type: "RemoteListing",
+        rust_file: "Core/crates/remote/src/attach.rs",
+        rust_type: "Listing",
+        reason: "one far directory in that machine's own spelling",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/remote_browse.go",
+        go_type: "RemoteFolder",
+        ts_file: REMOTE,
+        ts_type: "RemoteFolder",
+        rust_file: "Core/crates/remote/src/attach.rs",
+        rust_type: "Folder",
+        reason: "one folder inside a remote listing",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/session/control/commit.go",
+        go_type: "CommitResult",
+        ts_file: WORKSPACE,
+        ts_type: "CommitResult",
+        rust_file: "Core/crates/platform/src/git/gitcommit.rs",
+        rust_type: "CommitOutcome",
+        reason: "the commit that was recorded",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/platform/gitcommit/gitcommit.go",
+        go_type: "File",
+        ts_file: WORKSPACE,
+        ts_type: "CommitFile",
+        rust_file: "Core/crates/platform/src/git/gitcommit.rs",
+        rust_type: "StagedFile",
+        reason: "one staged path with its counts and secret flag",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2311,12 +2371,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "SessionUsage",
     },
     PendingRow {
-        go_file: "internal/frontend/serve/jobs.go",
-        go_type: "JobOutput",
-        ts_file: SESSION,
-        ts_type: "JobOutput",
-    },
-    PendingRow {
         go_file: "internal/tools/jobs/jobs_view.go",
         go_type: "View",
         ts_file: SESSION,
@@ -2351,12 +2405,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "ColdStartUsage",
         ts_file: SESSION,
         ts_type: "ColdStartUsage",
-    },
-    PendingRow {
-        go_file: "internal/platform/browser/session.go",
-        go_type: "TabInfo",
-        ts_file: SESSION,
-        ts_type: "BrowserTab",
     },
     // The serve view (history.rs:50) carries every name the mirror declares
     // except `attachments`, which the Go row sends (history.go:42), so no
@@ -2494,18 +2542,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "RemoteHost",
     },
     PendingRow {
-        go_file: "internal/frontend/serve/remote_browse.go",
-        go_type: "RemoteListing",
-        ts_file: REMOTE,
-        ts_type: "RemoteListing",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/remote_browse.go",
-        go_type: "RemoteFolder",
-        ts_file: REMOTE,
-        ts_type: "RemoteFolder",
-    },
-    PendingRow {
         go_file: "internal/frontend/serve/remote_book.go",
         go_type: "WSLDistros",
         ts_file: REMOTE,
@@ -2547,9 +2583,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: HUB,
         ts_type: "TreeWorkspace",
     },
-    // No Rust wire type bears these three names; status answers
-    // `decisions: null` (status.rs:93). Pointing the row at the separate `Ask*`
-    // pair fails on `callId`/`default`/`surface`, which this mirror never reads.
+    // No Rust wire type bears these three names; status answers with the
+    // `decisions` key absent, not null: CONDITIONAL_KEYS means `None` is
+    // absence (status.rs:48-52, :304). `Ask*` fails on callId/default/surface.
     PendingRow {
         go_file: "internal/session/control/decisions.go",
         go_type: "Decision",
@@ -2702,21 +2738,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
     },
     PendingRow {
         go_file: "internal/session/control/commit.go",
-        go_type: "CommitResult",
-        ts_file: WORKSPACE,
-        ts_type: "CommitResult",
-    },
-    PendingRow {
-        go_file: "internal/session/control/commit.go",
         go_type: "StageRequest",
         ts_file: WORKSPACE,
         ts_type: "StageRequest",
-    },
-    PendingRow {
-        go_file: "internal/platform/gitcommit/gitcommit.go",
-        go_type: "File",
-        ts_file: WORKSPACE,
-        ts_type: "CommitFile",
     },
     PendingRow {
         go_file: "internal/session/control/discard.go",
