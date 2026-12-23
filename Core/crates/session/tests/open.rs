@@ -1578,7 +1578,10 @@ async fn opening_a_saved_transcript_replays_it_into_the_first_request() {
         .last()
         .expect("a request carries at least one message");
     assert_eq!(last.0, "user");
-    assert_eq!(last.1, "follow-up please");
+    assert!(
+        last.1.starts_with("follow-up please"),
+        "the new turn closes the request: {last:?}"
+    );
 }
 
 #[tokio::test]
@@ -1619,7 +1622,12 @@ async fn a_fresh_open_sends_no_history_to_the_provider() {
         .filter(|(role, _)| role == "user")
         .map(|(_, c)| c.as_str())
         .collect();
-    assert_eq!(user_messages, vec!["fresh question"]);
+    assert_eq!(user_messages.len(), 1);
+    assert!(
+        user_messages[0].starts_with("fresh question"),
+        "{:?}",
+        user_messages[0]
+    );
 }
 
 use reasonix_contract::eventwire::extension::ExtensionSurface;

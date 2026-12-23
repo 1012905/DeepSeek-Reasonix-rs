@@ -861,8 +861,8 @@ async fn save_preset(State(state): State<RouterState>, request: Request) -> Resp
         );
     }
     // Session posture on the turn group, never config (Go SetAgentPreset):
-    // the write is the set, no rebuild follows. The projection a changed
-    // posture owes the next turn has no consuming machine in this build.
+    // the write is the set, no rebuild follows, and the next turn's tail
+    // carries the new role block (Go openUserTurn's execution-policy).
     ctrl.set_agent_preset(&body.preset);
     StatusCode::NO_CONTENT.into_response()
 }
@@ -942,11 +942,12 @@ async fn save_effort(State(state): State<RouterState>, request: Request) -> Resp
             );
         }
     };
-    // The rebuild half of Go's switchEffort (NoteEffortChoice, SetEffortInPlace,
-    // switchModel) has no machine in this build, so active work is refused
-    // outright instead of queued behind a switch nobody can perform. Go's
-    // BackgroundJobs count has no kernel reader here either.
-    if ctrl.running() || ctrl.pending_prompt() {
+    // Go applies a depth the provider takes per request in place, so a busy
+    // session is no reason against it; only "auto" (which needs a rebuild no
+    // machine here performs, and Go's BackgroundJobs count has no kernel
+    // reader) still refuses active work.
+    let in_place = !effort.is_empty();
+    if !in_place && (ctrl.running() || ctrl.pending_prompt()) {
         return refuse_response(
             StatusCode::CONFLICT,
             &Reason::new(
@@ -975,7 +976,14 @@ async fn save_effort(State(state): State<RouterState>, request: Request) -> Resp
         );
     }
     match config.save_to_in(binding, path) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            if in_place {
+                // Go SetEffortInPlace: the level rides the next model call on
+                // this runtime, not only the next open's config read.
+                ctrl.set_request_effort(&effort);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(error) => save_refusal(refuse::SETTINGS_SAVE_FAILED, &error),
     }
 }

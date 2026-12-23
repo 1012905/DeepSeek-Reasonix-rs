@@ -36,7 +36,13 @@ async fn a_text_turn_streams_deltas_and_lands_the_answer() {
     let msgs = session.snapshot();
     assert_eq!(msgs.len(), 2, "{msgs:?}");
     assert_eq!(msgs[0].role.as_str(), "user");
-    assert_eq!(msgs[0].content, "say hello");
+    // Go openUserTurn: the frozen role block rides the persisted tail; the
+    // raw text stays in raw_content for history strip.
+    assert_eq!(
+        msgs[0].content,
+        "say hello\n\n<execution-policy preset=\"balanced\" version=\"3\">\nverify=targeted\n</execution-policy>"
+    );
+    assert_eq!(msgs[0].raw_content, "say hello");
     assert!(msgs[0].created_at > 0);
     assert_eq!(msgs[1].role.as_str(), "assistant");
     assert_eq!(msgs[1].content, "hello world");

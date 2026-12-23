@@ -100,9 +100,9 @@ impl RequestComposer for DefaultComposer {
             tools,
             temperature: base.temperature,
             max_tokens: base.max_tokens,
-            // The session's mode/effort dials (Go: sess.mode/sess.effort)
-            // belong to the request-mode machine, not yet ported; the
-            // override stays unset rather than guessed.
+            // The composer never guesses a depth: the agent applies the
+            // session's switched effort after this seam returns (Go: the
+            // post-extension assignment in sampling_request.go).
             effort_override: String::new(),
         })
     }

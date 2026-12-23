@@ -35,6 +35,53 @@ pub fn is_valid(raw: &str) -> bool {
     )
 }
 
+/// The block's schema version (Go `PolicyVersion`): bump when the transient
+/// execution-policy block's shape changes.
+pub const POLICY_VERSION: i64 = 3;
+
+/// How much post-mutation checking the host requires (Go `VerificationLevel`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verification {
+    None,
+    Targeted,
+    Full,
+}
+
+/// The compiled verification floor for a preset (Go `PolicyOf`); unknown
+/// values answer balanced's (Go: `PolicyOf` — review intensity stays with the
+/// mutation receipts, no role setting knows it in advance).
+pub fn policy_of(preset: &str) -> Verification {
+    if normalize(preset) == DELIVERY {
+        Verification::Full
+    } else {
+        Verification::Targeted
+    }
+}
+
+fn verify_name(level: Verification) -> &'static str {
+    match level {
+        Verification::Targeted => "targeted",
+        Verification::Full => "full",
+        Verification::None => "none",
+    }
+}
+
+/// The transient provider-visible block freezing this turn's role setting
+/// (Go `taskpolicy.ExecutionPolicyBlock`). Appended to the user turn's tail;
+/// the original text stays in `raw_content` for history stripping.
+pub fn execution_policy_block(preset: &str, plan_mode_read_only: bool) -> String {
+    let preset = normalize(preset);
+    let mut block = format!(
+        "<execution-policy preset=\"{preset}\" version=\"{POLICY_VERSION}\">\nverify={}",
+        verify_name(policy_of(preset)),
+    );
+    if plan_mode_read_only {
+        block.push_str("\nconstraint=plan-mode-read-only");
+    }
+    block.push_str("\n</execution-policy>");
+    block
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +104,21 @@ mod tests {
         assert_eq!(normalize("full"), BALANCED);
         assert_eq!(normalize("DELIVERY"), DELIVERY);
         assert_eq!(normalize("quality"), DELIVERY);
+    }
+
+    #[test]
+    fn the_policy_block_is_frozen_to_the_go_bytes() {
+        assert_eq!(
+            execution_policy_block("balanced", false),
+            "<execution-policy preset=\"balanced\" version=\"3\">\nverify=targeted\n</execution-policy>"
+        );
+        assert_eq!(
+            execution_policy_block("quality", false),
+            "<execution-policy preset=\"delivery\" version=\"3\">\nverify=full\n</execution-policy>"
+        );
+        assert_eq!(
+            execution_policy_block("", true),
+            "<execution-policy preset=\"balanced\" version=\"3\">\nverify=targeted\nconstraint=plan-mode-read-only\n</execution-policy>"
+        );
     }
 }

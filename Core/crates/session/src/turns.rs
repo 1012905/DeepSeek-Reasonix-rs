@@ -230,10 +230,6 @@ pub struct TurnController {
     /// The canonical `provider/model` ref the open resolved (Go
     /// `currentModelRef`); `/context/window` writes against its model.
     provider_ref: Mutex<String>,
-    /// The session role setting subsequent turns compose under (Go
-    /// `Controller.agentPreset`): session state on the controller, never
-    /// config, so no rebuild touches it.
-    agent_preset: Mutex<String>,
     /// Set when the open built this controller on the unconfigured
     /// placeholder; every turn is refused at the boundary while it holds.
     unconfigured_provider: AtomicBool,
@@ -406,7 +402,6 @@ impl TurnController {
             todos,
             wallet: Mutex::new(None),
             provider_ref: Mutex::new(String::new()),
-            agent_preset: Mutex::new(reasonix_contract::agentpreset::BALANCED.to_owned()),
             unconfigured_provider: AtomicBool::new(false),
             workspace_root,
             session_dir: Arc::new(Mutex::new(session_dir)),
@@ -527,8 +522,9 @@ impl TurnController {
 
     /// Updates the session role setting for subsequent turns without
     /// rebuilding the controller, provider, or tool schemas (Go
-    /// `SetAgentPreset`): trimmed, empty answers balanced, and the retired
-    /// economy/full names map through. Callers hold the active-work guards.
+    /// `Controller.SetAgentPreset`): the legacy names map through before the
+    /// agent stores the canonical posture it composes under. Callers hold the
+    /// active-work guards.
     pub fn set_agent_preset(&self, preset: &str) {
         let mut preset = preset.trim().to_owned();
         if preset.is_empty() {
@@ -539,12 +535,25 @@ impl TurnController {
             "full" => preset = reasonix_contract::agentpreset::BALANCED.to_owned(),
             _ => {}
         }
-        *self.agent_preset.lock().expect("preset lock") = preset;
+        self.agent.set_agent_preset(&preset);
     }
 
-    /// The current session role setting (Go `AgentPreset`).
+    /// The current session role setting (Go `Controller.AgentPreset`).
     pub fn agent_preset(&self) -> String {
-        self.agent_preset.lock().expect("preset lock").clone()
+        self.agent.agent_preset()
+    }
+
+    /// Applies a reasoning depth to later requests without a rebuild (Go
+    /// `Controller.SetEffortInPlace` minus the selection record): the level
+    /// rides each request, so the cached prefix is untouched and a running
+    /// turn keeps its frozen one.
+    pub fn set_request_effort(&self, level: &str) {
+        self.agent.set_request_effort(level);
+    }
+
+    /// The depth the next request carries over the built one, "" when none.
+    pub fn request_effort(&self) -> String {
+        self.agent.request_effort()
     }
 
     /// Marks this controller's provider as the unconfigured placeholder the

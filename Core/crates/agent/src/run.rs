@@ -110,6 +110,7 @@ pub struct Agent {
     stops: CallStops,
     cancel: CancelToken,
     running: AtomicBool,
+    pub(crate) posture: std::sync::Mutex<crate::posture::Posture>,
 }
 
 impl Agent {
@@ -134,6 +135,7 @@ impl Agent {
             stops: CallStops::default(),
             cancel: CancelToken::default(),
             running: AtomicBool::new(false),
+            posture: std::sync::Mutex::new(crate::posture::Posture::balanced()),
         }
     }
 
@@ -483,7 +485,7 @@ impl Agent {
         }
         self.session.add(Message {
             role: Role::USER,
-            content: raw.to_owned(),
+            content: self.execution_policy_tail(raw),
             raw_content: raw.to_owned(),
             created_at,
             ..Message::default()
@@ -492,6 +494,20 @@ impl Agent {
         if let Some(saver) = saver {
             saver.save_admitted_message();
         }
+    }
+
+    /// Freezes this turn's role setting into the provider-visible tail (Go
+    /// `openUserTurn`'s execution-policy append). Raw text stays in
+    /// `raw_content`, so history strip and titles never see the block.
+    fn execution_policy_tail(&self, input: &str) -> String {
+        if input.contains("<execution-policy") {
+            return input.to_owned();
+        }
+        format!(
+            "{}\n\n{}",
+            input.trim_end(),
+            reasonix_contract::agentpreset::execution_policy_block(&self.agent_preset(), false)
+        )
     }
 
     fn emit_turn_phase(&self, name: &str) {
@@ -542,16 +558,24 @@ impl Agent {
             .composer
             .clone()
             .unwrap_or_else(|| Arc::new(crate::compose::DefaultComposer::default()));
-        if let Some(window) = self.window() {
+        let mut request = if let Some(window) = self.window() {
             window.set_composer(composer.clone());
-            return window.prepare_request(composer);
+            window.prepare_request(composer)?
+        } else {
+            composer.compose(
+                &self.config.system_prompt,
+                &append_host_context_tail(self.session.snapshot(), &self.host_context_blocks()),
+                &self.registry,
+                &base,
+            )?
+        };
+        let level = self.request_effort();
+        if !level.is_empty() {
+            // Go: set after the extension ruling — the session's switched depth
+            // rides each request, and the transport re-checks the vocabulary.
+            request.effort_override = level;
         }
-        composer.compose(
-            &self.config.system_prompt,
-            &append_host_context_tail(self.session.snapshot(), &self.host_context_blocks()),
-            &self.registry,
-            &base,
-        )
+        Ok(request)
     }
 
     /// Coordinates the replay lifecycle for one model round: prepare once,

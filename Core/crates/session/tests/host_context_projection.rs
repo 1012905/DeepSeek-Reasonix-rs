@@ -264,7 +264,11 @@ async fn an_interrupted_run_reaches_the_provider_request_bytes() {
     // The prompt the user actually typed precedes them: the host speaks last.
     let prompt = msgs
         .iter()
-        .position(|m| m["content"].as_str() == Some("continue"))
+        .position(|m| {
+            m["content"]
+                .as_str()
+                .is_some_and(|c| c.starts_with("continue"))
+        })
         .expect("the prompt reaches the request");
     assert!(prompt < adj, "the host tail follows the turn's prompt");
 }

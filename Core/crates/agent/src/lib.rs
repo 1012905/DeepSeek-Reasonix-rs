@@ -24,6 +24,7 @@ pub mod error;
 pub mod execute;
 pub mod folders;
 pub mod hostbindings;
+mod posture;
 pub mod run;
 pub mod schedule;
 pub mod seams;
