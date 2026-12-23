@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex};
 use russh::keys::ssh_key::private::{Ed25519Keypair, KeypairData};
 use russh::keys::{PrivateKey, PublicKey};
 use russh::server::{Auth, ChannelOpenHandle, Config, Handle, Msg, Session};
-use russh::{Channel, ChannelId, ChannelMsg, ChannelOpenFailure};
-use tokio::io::AsyncWriteExt;
+use russh::{Channel, ChannelId, ChannelOpenFailure};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::{AbortHandle, JoinHandle};
@@ -67,17 +67,6 @@ impl Options {
     /// A server that accepts any client and echoes every command.
     pub fn open() -> Self {
         Self::default()
-    }
-
-    /// A server whose `exec` answers come from a script.
-    pub fn scripted<F>(f: F) -> Self
-    where
-        F: Fn(&str) -> ExecReply + Send + Sync + 'static,
-    {
-        Self {
-            exec: Some(Arc::new(f)),
-            ..Self::default()
-        }
     }
 
     /// A server that accepts this password for any user.
@@ -431,11 +420,10 @@ impl russh::server::Handler for ServerHandler {
         let claimed = self.channels.remove(&channel);
         async move {
             if served {
-                // A claimed subsystem is the whole answer this arm gives: nothing
-                // speaks a protocol over the channel yet, so its bytes are read
-                // and discarded rather than left to fill the window.
+                // A claimed subsystem answers the claim and carries whatever bytes
+                // arrive back to the client; no SFTP codec is ported (ADR 0007).
                 if let Some(channel) = claimed {
-                    tokio::spawn(drain_channel(channel));
+                    tokio::spawn(echo_channel(channel));
                 }
                 session.channel_success(channel)?;
             } else {
@@ -629,13 +617,20 @@ where
     let _ = channel.shutdown().await;
 }
 
-/// Reads a subsystem channel until it closes, so an accepted subsystem does not
-/// stall on a window nobody drains.
-pub async fn drain_channel(mut channel: Channel<Msg>) {
-    while let Some(msg) = channel.wait().await {
-        if matches!(msg, ChannelMsg::Close) {
+/// Carries a claimed subsystem's bytes back to the client until either side ends,
+/// so an accepted subsystem neither stalls on an undrained window nor pretends to
+/// speak a protocol: no SFTP codec is ported (ADR 0007).
+async fn echo_channel(channel: Channel<Msg>) {
+    let mut stream = channel.into_stream();
+    let mut buf = [0u8; 512];
+    loop {
+        let Ok(want) = stream.read(&mut buf).await else {
+            return;
+        };
+        if want == 0 || stream.write_all(&buf[..want]).await.is_err() {
             return;
         }
+        let _ = stream.flush().await;
     }
 }
 
@@ -645,13 +640,12 @@ mod tests {
     use crate::auth::AuthOptions;
     use crate::connector::RusshConnector;
     use crate::dial::{DEFAULT_DIAL_TIMEOUT, EstablishedChain, dial_ssh};
-    use crate::error::{AuthError, DialError, ExecError, HostKeyError};
+    use crate::error::{AuthError, DialError, ExecError, HostKeyError, SubsystemError};
     use crate::exec::{Cancel, ScriptRequest, SshRunner};
     use crate::host::ResolvedHost;
     use crate::knownhosts::{HostKeyPolicy, HostKeyPrompt, HostKeyQuestion};
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as BASE64;
-    use russh::client::Handle as ClientHandle;
     use russh::keys::PublicKeyOrCertificate;
     use std::path::Path;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -771,37 +765,6 @@ mod tests {
         )
         .await
         .expect("dial the test server")
-    }
-
-    /// A client that trusts any key, for the arms `RusshConnector` does not
-    /// drive yet: raw exec, subsystem and `-R` requests.
-    struct Raw;
-
-    impl russh::client::Handler for Raw {
-        type Error = russh::Error;
-
-        async fn check_server_key(
-            &mut self,
-            _key: &PublicKeyOrCertificate,
-        ) -> Result<bool, Self::Error> {
-            Ok(true)
-        }
-    }
-
-    /// A raw client, authenticated the way Go's `ssh.Dial` does: it offers `none`
-    /// first, which this server accepts while no credential is configured. russh
-    /// refuses a channel on an unauthenticated connection, so a test that drives
-    /// one has to authenticate before opening anything.
-    async fn connect_raw(server: &Server) -> ClientHandle<Raw> {
-        let mut handle = russh::client::connect(
-            Arc::new(russh::client::Config::default()),
-            host(server).addr(),
-            Raw,
-        )
-        .await
-        .expect("raw handshake");
-        handle.authenticate_none(USER).await.expect("none auth");
-        handle
     }
 
     /// The client half of a `-R`: every connection the far side accepts on the
@@ -1068,19 +1031,29 @@ mod tests {
         server.close().await;
     }
 
+    /// Go reaches an exec channel through `Client.SSH`; the seam's answer is the
+    /// handle it lends, so a script runs on the dialled session and not on a
+    /// second connection the test opened itself.
     #[tokio::test]
-    async fn a_script_collects_the_two_streams_and_the_status() {
-        let server = Server::start(Options::scripted(|command| {
-            if command.contains("loud") {
-                return ("out".to_string(), "err".to_string(), 3);
-            }
-            (command.to_string(), String::new(), 0)
-        }))
+    async fn a_script_runs_on_the_handle_the_session_lends() {
+        let server = Server::start(Options {
+            exec: Some(Arc::new(|command: &str| {
+                if command.contains("loud") {
+                    return ("out".to_string(), "err".to_string(), 3);
+                }
+                (command.to_string(), String::new(), 0)
+            })),
+            ..Options::password("pw")
+        })
         .await;
-        let handle = connect_raw(&server).await;
-        let handle = tokio::sync::Mutex::new(handle);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chain = dial(&server, &password("pw"), &policy(dir.path(), decider(true))).await;
+        let handle = chain
+            .target
+            .ssh()
+            .expect("a russh session lends its own handle");
         let cancel = Cancel::new();
-        let result = SshRunner::new(&handle)
+        let result = SshRunner::new(handle)
             .run(ScriptRequest {
                 op: "probe",
                 stdin: None,
@@ -1097,18 +1070,19 @@ mod tests {
             server.exec_log(),
             vec!["/bin/sh -c 'echo loud' sh".to_string()]
         );
-        drop(handle);
+        chain.close().await;
         server.close().await;
     }
 
     #[tokio::test]
     async fn a_cancelled_script_names_the_cancellation() {
-        let server = Server::start(Options::open()).await;
-        let handle = connect_raw(&server).await;
-        let handle = tokio::sync::Mutex::new(handle);
+        let server = Server::start(Options::password("pw")).await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chain = dial(&server, &password("pw"), &policy(dir.path(), decider(true))).await;
+        let handle = chain.target.ssh().expect("the session lends its handle");
         let cancel = Cancel::new();
         cancel.cancel();
-        let error = SshRunner::new(&handle)
+        let error = SshRunner::new(handle)
             .run(ScriptRequest {
                 op: "install",
                 stdin: None,
@@ -1122,66 +1096,76 @@ mod tests {
             matches!(error, ExecError::Cancelled { ref op } if op == "install"),
             "{error:?}"
         );
-        drop(handle);
+        chain.close().await;
         server.close().await;
     }
 
+    /// Go's `sftpfs.New` asks for the subsystem by hand so a refusal is the typed
+    /// `ErrSubsystemRefused` rather than the library's unnamed error string, and
+    /// `Client.Volume` selects the exec arm on that answer. The codec itself is not
+    /// ported (ADR 0007), so the claim is proven by a byte round-trip.
     #[tokio::test]
-    async fn an_unclaimed_subsystem_is_refused_and_the_channel_survives() {
-        let server = Server::start(Options::open()).await;
-        let handle = connect_raw(&server).await;
-        let mut channel = handle.channel_open_session().await.expect("session");
-        channel
-            .request_subsystem(true, SFTP_SUBSYSTEM)
-            .await
-            .expect("subsystem request");
-        assert!(
-            matches!(channel.wait().await, Some(ChannelMsg::Failure)),
-            "an unclaimed subsystem must be refused"
-        );
-        channel
-            .exec(false, crate::execfs::command_line("echo on", &[]))
-            .await
-            .expect("exec after a refusal");
-        let mut answer = String::new();
-        let mut status = None;
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => answer.push_str(&String::from_utf8_lossy(&data)),
-                ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
-                ChannelMsg::Close => break,
-                _ => {}
-            }
-        }
-        // The default script echoes the command line it was sent, which is what
-        // proves the request reached the far side after the refusal.
-        assert_eq!(answer, crate::execfs::command_line("echo on", &[]));
-        assert_eq!(status, Some(0));
-        drop(channel);
-        drop(handle);
-        server.close().await;
-    }
-
-    #[tokio::test]
-    async fn a_rooted_sftp_subsystem_is_accepted() {
+    async fn a_claimed_subsystem_carries_bytes_over_the_session_seam() {
         let root = tempfile::tempdir().expect("sftp root");
         let server = Server::start(Options {
             sftp_root: Some(root.path().to_path_buf()),
-            ..Options::open()
+            ..Options::password("pw")
         })
         .await;
-        let handle = connect_raw(&server).await;
-        let mut channel = handle.channel_open_session().await.expect("session");
-        channel
-            .request_subsystem(true, SFTP_SUBSYSTEM)
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chain = dial(&server, &password("pw"), &policy(dir.path(), decider(true))).await;
+        let mut pipe = chain
+            .target
+            .subsystem(SFTP_SUBSYSTEM)
             .await
-            .expect("subsystem request");
-        assert!(
-            matches!(channel.wait().await, Some(ChannelMsg::Success)),
-            "a rooted server must claim sftp"
-        );
-        drop(channel);
-        drop(handle);
+            .expect("the server claims sftp");
+        pipe.write_all(b"sftp-init").await.expect("write claim");
+        let mut back = [0u8; 9];
+        pipe.read_exact(&mut back).await.expect("read answer");
+        assert_eq!(&back, b"sftp-init");
+        drop(pipe);
+        chain.close().await;
+        server.close().await;
+    }
+
+    /// A refusal is the server's answer to one request: the session stays usable,
+    /// so the caller can take the exec arm the refusal selects.
+    #[tokio::test]
+    async fn a_refused_subsystem_is_typed_and_the_session_still_lends_its_handle() {
+        let server = Server::start(Options::password("pw")).await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chain = dial(&server, &password("pw"), &policy(dir.path(), decider(true))).await;
+        // A boxed stream carries no `Debug`, so the answer is read apart.
+        match chain.target.subsystem(SFTP_SUBSYSTEM).await {
+            Err(error) => assert!(
+                matches!(error, SubsystemError::Refused { ref name } if name == SFTP_SUBSYSTEM),
+                "{error:?}"
+            ),
+            Ok(_) => panic!("this server serves no sftp"),
+        }
+        let handle = chain
+            .target
+            .ssh()
+            .expect("a refusal says nothing about the session");
+        let cancel = Cancel::new();
+        let result = SshRunner::new(handle)
+            .run(ScriptRequest {
+                op: "fallback",
+                stdin: None,
+                body: "echo on",
+                args: &[],
+                cancel: &cancel,
+            })
+            .await
+            .expect("the exec arm runs after the refusal");
+        assert_eq!(result.exit_code, 0);
+        // The second attempt answers the same way: the transport is alive and the
+        // server still refuses, which is the pair `Volume` selects the arm on.
+        match chain.target.subsystem(SFTP_SUBSYSTEM).await {
+            Err(error) => assert!(matches!(error, SubsystemError::Refused { .. }), "{error:?}"),
+            Ok(_) => panic!("an unrooted server must keep refusing sftp"),
+        }
+        chain.close().await;
         server.close().await;
     }
 

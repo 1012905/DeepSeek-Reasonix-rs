@@ -212,6 +212,26 @@ pub enum ExecError {
     Unparsable { op: String, message: String },
 }
 
+/// Why a subsystem could not be claimed on an established session. Go carries the
+/// refusal as `sftpfs.ErrSubsystemRefused` and `Client.Volume` selects the exec
+/// arm on that one answer, so a refusal must never read as a dead transport.
+// Go: sftpfs.go:60-63, client.go:195.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SubsystemError {
+    /// The server answered the request with a failure: it does not serve this
+    /// subsystem, and the session itself is unharmed.
+    #[error("remote: the server refused the {name} subsystem")]
+    Refused { name: String },
+    /// The channel never carried the request, or the connection ended before the
+    /// answer: no claim was judged either way.
+    #[error("remote: the {name} subsystem channel failed: {message}")]
+    Transport { name: String, message: String },
+    /// This session's transport claims no subsystem at all, so the caller's
+    /// question was never asked.
+    #[error("remote: {name}: this session's transport claims no subsystem")]
+    Unsupported { name: String },
+}
+
 /// Why a dial did not end in an authenticated session. Jump failures carry
 /// their hop index and label; host-key refusals keep their own identity.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

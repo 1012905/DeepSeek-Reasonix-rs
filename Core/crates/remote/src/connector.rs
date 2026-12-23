@@ -9,15 +9,15 @@ use std::time::Duration;
 use russh::client::Handle;
 use russh::keys::agent::AgentIdentity;
 use russh::keys::{Algorithm, HashAlg, PublicKeyOrCertificate};
-use russh::{MethodSet, client};
+use russh::{ChannelMsg, MethodSet, client};
 
 use crate::agent::{self, AgentFailure};
 use crate::auth::{self, AuthMethodPlan, AuthOptions};
 use crate::dial::{
     ByteStream, CloseFuture, ConnectFuture, Connector, EstablishedSession, HopTransport,
-    OpenStreamFuture,
+    OpenStreamFuture, SubsystemFuture,
 };
-use crate::error::{AuthError, DialError, HostKeyError, HostKeyRejected};
+use crate::error::{AuthError, DialError, HostKeyError, HostKeyRejected, SubsystemError};
 use crate::host::ResolvedHost;
 use crate::knownhosts::{HostKeyCallback, HostKeyPolicy, SshKeyData};
 
@@ -36,7 +36,11 @@ pub enum HandlerError {
 /// asking cannot outwait the dial.
 const KEYBOARD_INTERACTIVE_LIMIT: usize = 8;
 
-struct HostKeyHandler {
+/// The handshake handler: it verifies a server's key through the policy's
+/// callback and answers nothing else. Public because the session seam lends the
+/// handle it types; its state stays private, so a caller may open channels and
+/// cannot widen what a key is checked against.
+pub struct HostKeyHandler {
     address: String,
     callback: Arc<HostKeyCallback>,
 }
@@ -69,6 +73,12 @@ impl client::Handler for HostKeyHandler {
         Ok(true)
     }
 }
+
+/// The handle an established session holds. russh's `Handle` is `Send` but not
+/// `Sync`, so the mutex is what lets the seam lend it: the lock covers a channel
+/// open, never a channel's life.
+// Go: client.go:54, handed out by Client.SSH at client.go:168.
+pub type SessionHandle = tokio::sync::Mutex<Handle<HostKeyHandler>>;
 
 /// Establishes SSH sessions with russh.
 #[derive(Clone, Default)]
@@ -433,7 +443,7 @@ fn remaining_names(methods: &MethodSet) -> String {
 /// One authenticated russh session. The next hop's transport is a direct-tcpip
 /// channel through this session; closing sends a disconnect.
 struct RusshSession {
-    handle: tokio::sync::Mutex<Handle<HostKeyHandler>>,
+    handle: SessionHandle,
 }
 
 impl EstablishedSession for RusshSession {
@@ -469,5 +479,49 @@ impl EstablishedSession for RusshSession {
             // Drop the handle even if the disconnect could not be sent; the
             // session task closes the transport when its sender goes away.
         })
+    }
+
+    fn ssh(&self) -> Option<&SessionHandle> {
+        Some(&self.handle)
+    }
+
+    fn subsystem<'a>(&'a self, name: &'a str) -> SubsystemFuture<'a> {
+        let name = name.to_string();
+        Box::pin(async move {
+            // The lock covers the channel open alone, as in `SshRunner`, so a
+            // claimed subsystem never holds the connection hostage to its own life.
+            let mut channel = {
+                let handle = self.handle.lock().await;
+                handle
+                    .channel_open_session()
+                    .await
+                    .map_err(|error| subsystem_transport(&name, &error))?
+            };
+            channel
+                .request_subsystem(true, name.as_str())
+                .await
+                .map_err(|error| subsystem_transport(&name, &error))?;
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => {
+                    Ok(Box::new(channel.into_stream()) as Box<dyn ByteStream>)
+                }
+                Some(ChannelMsg::Failure) => Err(SubsystemError::Refused { name }),
+                Some(other) => Err(SubsystemError::Transport {
+                    name,
+                    message: format!("the channel answered the claim with {other:?}"),
+                }),
+                None => Err(SubsystemError::Transport {
+                    name,
+                    message: "the channel closed before answering the claim".to_string(),
+                }),
+            }
+        })
+    }
+}
+
+fn subsystem_transport(name: &str, source: &russh::Error) -> SubsystemError {
+    SubsystemError::Transport {
+        name: name.to_string(),
+        message: source.to_string(),
     }
 }
