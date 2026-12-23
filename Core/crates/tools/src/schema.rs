@@ -98,12 +98,11 @@ fn canonicalize_value(v: &mut Value) {
                     }
                 }
             }
-            match map.get("dependentRequired") {
-                Some(Value::Object(_)) => {}
-                Some(_) => {
-                    map.remove("dependentRequired");
-                }
-                None => {}
+            if map
+                .get("dependentRequired")
+                .is_some_and(|inner| !inner.is_object())
+            {
+                map.remove("dependentRequired");
             }
             for (key, inner) in map.iter_mut() {
                 if NAMED_SCHEMA_KEYS.contains(&key.as_str()) || key == "dependentRequired" {

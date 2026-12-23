@@ -601,7 +601,9 @@ mod tests {
 
     impl HealthProbe for FailingProbe {
         fn check(&self, _exe: &std::path::Path) -> Result<HealthState, HealthError> {
-            Err(HealthError { detail: "probe unreachable".to_string() })
+            Err(HealthError {
+                detail: "probe unreachable".to_string(),
+            })
         }
     }
 
@@ -918,7 +920,10 @@ mod tests {
 
     #[test]
     fn a_skipped_launch_is_refused_before_the_probe_is_asked() {
-        let args = Args { no_launch: true, ..Default::default() };
+        let args = Args {
+            no_launch: true,
+            ..Default::default()
+        };
         let mut warnings = Vec::new();
         let health = check_health(&args, Path::new("target"), &FailingProbe, &mut warnings);
         assert_eq!(health, HealthState::Failed);
@@ -957,7 +962,10 @@ mod tests {
                 uninstall_string: None,
             },
         };
-        let args = Args { installer: Some(tmp.path().join("setup.exe")), ..Default::default() };
+        let args = Args {
+            installer: Some(tmp.path().join("setup.exe")),
+            ..Default::default()
+        };
         let mut warnings = Vec::new();
         let failure = match install_target(
             &args,
@@ -973,6 +981,9 @@ mod tests {
         assert_eq!(failure.stage, Stage::Install);
         assert!(failure.message.starts_with("refusing downgrade: "));
         assert_eq!(failure.backup_root.as_deref(), Some(Path::new("backup")));
-        assert!(warnings.is_empty(), "the guard runs before any cleanup warning");
+        assert!(
+            warnings.is_empty(),
+            "the guard runs before any cleanup warning"
+        );
     }
 }
