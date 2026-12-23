@@ -107,15 +107,9 @@ pub fn clean(path: &str) -> String {
     }
     let n = rest.len();
     while r < n {
-        if is_path_separator(rest[r])
-            || (rest[r] == b'.' && (r + 1 == n || is_path_separator(rest[r + 1])))
-        {
+        if is_empty_element(rest, r) {
             r += 1;
-        } else if rest[r] == b'.'
-            && r + 1 < n
-            && rest[r + 1] == b'.'
-            && (r + 2 == n || is_path_separator(rest[r + 2]))
-        {
+        } else if is_parent_element(rest, r) {
             r += 2;
             if w > dotdot {
                 w -= 1;
@@ -133,7 +127,7 @@ pub fn clean(path: &str) -> String {
                 dotdot = w;
             }
         } else {
-            if (rooted && w != 1) || (!rooted && w != 0) {
+            if needs_separator(rooted, w) {
                 out.push(sep);
                 w += 1;
             }
@@ -152,6 +146,33 @@ pub fn clean(path: &str) -> String {
         String::from_utf8_lossy(&original[..vol_len]),
         String::from_utf8_lossy(&out)
     ))
+}
+
+/// A separator, or a `.` that stands alone as one element: both drop out of the
+/// cleaned body without touching the preceding element.
+fn is_empty_element(rest: &[u8], r: usize) -> bool {
+    let Some(&ch) = rest.get(r) else {
+        return false;
+    };
+    is_path_separator(ch) || (ch == b'.' && (r + 1 == rest.len() || is_path_separator(rest[r + 1])))
+}
+
+/// A `..` element: two dots that end the component they start.
+fn is_parent_element(rest: &[u8], r: usize) -> bool {
+    let n = rest.len();
+    let Some(&first) = rest.get(r) else {
+        return false;
+    };
+    first == b'.'
+        && r + 1 < n
+        && rest[r + 1] == b'.'
+        && (r + 2 == n || is_path_separator(rest[r + 2]))
+}
+
+/// The body already holds a root separator (or nothing) before `w`, so the next
+/// element needs one written.
+fn needs_separator(rooted: bool, w: usize) -> bool {
+    (rooted && w != 1) || (!rooted && w != 0)
 }
 
 /// Go `filepath.IsAbs`. A leading double separator with a volume is absolute
@@ -431,5 +452,55 @@ mod tests {
         assert_eq!(clean("//a//b//"), "/a/b");
         assert!(is_abs("/a"));
         assert!(!is_abs("a"));
+    }
+
+    #[test]
+    fn element_predicates_read_the_component_boundary() {
+        let empty: &[(&str, usize, bool)] = &[
+            ("/", 0, true),
+            ("/.", 1, true),
+            ("/.x", 1, false),
+            ("a/", 1, true),
+            ("a/.", 2, true),
+            ("a/.b", 2, false),
+            ("./", 0, true),
+            ("..", 0, false),
+            ("../.", 3, true),
+            ("x", 0, false),
+            ("", 0, false),
+            ("", 4, false),
+        ];
+        for (path, at, expected) in empty {
+            assert_eq!(
+                is_empty_element(path.as_bytes(), *at),
+                *expected,
+                "empty element at {path:?}[{at}]"
+            );
+        }
+
+        let parent: &[(&str, usize, bool)] = &[
+            ("..", 0, true),
+            ("../", 0, true),
+            ("a/../", 2, true),
+            ("a/..b", 2, false),
+            ("...", 0, false),
+            (".", 0, false),
+            ("x", 0, false),
+            ("", 0, false),
+            ("", 4, false),
+        ];
+        for (path, at, expected) in parent {
+            assert_eq!(
+                is_parent_element(path.as_bytes(), *at),
+                *expected,
+                "parent element at {path:?}[{at}]"
+            );
+        }
+
+        assert!(needs_separator(true, 0));
+        assert!(!needs_separator(true, 1));
+        assert!(needs_separator(true, 2));
+        assert!(!needs_separator(false, 0));
+        assert!(needs_separator(false, 1));
     }
 }

@@ -175,62 +175,16 @@ fn redact_key_values(s: &str) -> String {
             sep += 1;
             continue;
         }
-        let mut key_end = sep;
-        while key_end > 0 && is_ascii_space(b[key_end - 1]) {
-            key_end -= 1;
-        }
-        if key_end > 0 && (b[key_end - 1] == b'\'' || b[key_end - 1] == b'"') {
-            key_end -= 1;
-        }
-        let mut key_start = key_end;
-        while key_start > 0 && is_credential_key_byte(b[key_start - 1]) {
-            key_start -= 1;
-        }
+        let (key_start, key_end) = key_bounds(b, sep);
         let key = &s[key_start..key_end];
         if !credential_text_key_sensitive(key) {
             sep += 1;
             continue;
         }
-
-        let mut value_start = sep + 1;
-        while value_start < b.len() && is_ascii_space(b[value_start]) {
-            value_start += 1;
-        }
-        if value_start < b.len() && (b[value_start] == b'\'' || b[value_start] == b'"') {
-            value_start += 1;
-        }
-        let scheme_start = value_start;
-        while value_start < b.len() && is_credential_key_byte(b[value_start]) {
-            value_start += 1;
-        }
-        if value_start < b.len()
-            && is_ascii_space(b[value_start])
-            && authorization_scheme(&s[scheme_start..value_start])
-        {
-            while value_start < b.len() && is_ascii_space(b[value_start]) {
-                value_start += 1;
-            }
-            if value_start < b.len() && (b[value_start] == b'\'' || b[value_start] == b'"') {
-                value_start += 1;
-            }
-        } else {
-            value_start = scheme_start;
-        }
-
-        let mut value_end = value_start;
-        while value_end < b.len()
-            && !is_ascii_space(b[value_end])
-            && b[value_end] != b'\''
-            && b[value_end] != b'"'
-            && b[value_end] != b','
-            && b[value_end] != b';'
-        {
-            value_end += 1;
-        }
-        if value_end == value_start {
+        let Some((value_start, value_end)) = credential_value(s, sep) else {
             sep += 1;
             continue;
-        }
+        };
         out.push_str(&s[last..value_start]);
         let value = &s[value_start..value_end];
         if authorization_key(key) {
@@ -252,6 +206,74 @@ fn redact_key_values(s: &str) -> String {
 
 fn is_credential_key_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.'
+}
+
+fn is_ascii_quote(b: u8) -> bool {
+    b == b'\'' || b == b'"'
+}
+
+/// The key a separator at `sep` closes, without the whitespace or the quote
+/// that may sit between the name and the separator.
+fn key_bounds(b: &[u8], sep: usize) -> (usize, usize) {
+    let mut end = sep;
+    while end > 0 && is_ascii_space(b[end - 1]) {
+        end -= 1;
+    }
+    if end > 0 && is_ascii_quote(b[end - 1]) {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && is_credential_key_byte(b[start - 1]) {
+        start -= 1;
+    }
+    (start, end)
+}
+
+/// The value half of a sensitive pair: past an authorization scheme and an
+/// opening quote, ending at the token's own delimiter.
+fn credential_value(s: &str, sep: usize) -> Option<(usize, usize)> {
+    let b = s.as_bytes();
+    let mut start = skip_spaces(b, sep + 1);
+    if start < b.len() && is_ascii_quote(b[start]) {
+        start += 1;
+    }
+    let scheme_start = start;
+    start = skip_key_bytes(b, start);
+    if start < b.len() && is_ascii_space(b[start]) && authorization_scheme(&s[scheme_start..start])
+    {
+        start = skip_spaces(b, start);
+        if start < b.len() && is_ascii_quote(b[start]) {
+            start += 1;
+        }
+    } else {
+        start = scheme_start;
+    }
+    let mut end = start;
+    while end < b.len() && !ends_value_token(b[end]) {
+        end += 1;
+    }
+    (end > start).then_some((start, end))
+}
+
+/// A credential value stops at whitespace or a pair delimiter, never inside one.
+fn ends_value_token(b: u8) -> bool {
+    is_ascii_space(b) || is_ascii_quote(b) || b == b',' || b == b';'
+}
+
+fn skip_spaces(b: &[u8], from: usize) -> usize {
+    let mut i = from;
+    while i < b.len() && is_ascii_space(b[i]) {
+        i += 1;
+    }
+    i
+}
+
+fn skip_key_bytes(b: &[u8], from: usize) -> usize {
+    let mut i = from;
+    while i < b.len() && is_credential_key_byte(b[i]) {
+        i += 1;
+    }
+    i
 }
 
 fn is_ascii_space(b: u8) -> bool {
@@ -443,5 +465,52 @@ mod tests {
             "dial failed for token=****",
             "the message is scrubbed, and a nil error is not a sentence"
         );
+    }
+
+    #[test]
+    fn key_bounds_name_the_key_not_its_padding() {
+        let cases: &[(&str, &str)] = &[
+            ("api_key:1", "api_key"),
+            ("api_key : 1", "api_key"),
+            ("\"token\":1", "token"),
+            ("'access_token': 1", "access_token"),
+            ("x, key = 1", "key"),
+        ];
+        for (text, want) in cases {
+            let sep = text.find([':', '=']).expect("separator under test");
+            let (start, end) = key_bounds(text.as_bytes(), sep);
+            assert_eq!(&text[start..end], *want, "key of {text}");
+        }
+    }
+
+    #[test]
+    fn a_credential_value_crosses_padding_quotes_and_schemes() {
+        let cases: &[(&str, Option<&str>)] = &[
+            ("api_key=abc123", Some("abc123")),
+            ("api_key =  'abc123'", Some("abc123")),
+            ("Authorization: Bearer abc123", Some("abc123")),
+            ("api_key=abc123;x=9", Some("abc123")),
+            ("api_key=abc def", Some("abc")),
+            ("api_key=", None),
+        ];
+        for (text, want) in cases {
+            let sep = text.find(['=', ':']).expect("separator under test");
+            let found = credential_value(text, sep).map(|(a, b)| &text[a..b]);
+            assert_eq!(found, *want, "value of {text}");
+        }
+    }
+
+    #[test]
+    fn the_scan_predicates_agree_with_the_pair_grammar() {
+        assert_eq!(skip_spaces(b"a  \tb", 1), 4);
+        assert_eq!(skip_key_bytes(b"ab12_x;", 0), 6);
+        assert_eq!(skip_key_bytes(b"key'v", 0), 3);
+        assert!(is_ascii_quote(b'\'') && is_ascii_quote(b'"') && !is_ascii_quote(b'`'));
+        for b in *b" \t,;\"" {
+            assert!(ends_value_token(b), "{} ends a value", b as char);
+        }
+        for b in *b"a5-/+" {
+            assert!(!ends_value_token(b), "{} is inside a value", b as char);
+        }
     }
 }
