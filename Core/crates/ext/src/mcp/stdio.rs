@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use reasonix_platform::proctree::{self, TreeGuard};
 use serde_json::{Value, json};
 
 use super::cancellation::{CANCELLED_METHOD, CancelCause, INITIALIZE_METHOD, cancel_request};
@@ -209,7 +210,7 @@ pub struct StdioTransport {
     name: String,
     workspace_root: String,
     default_call_timeout: Duration,
-    pid: u32,
+    guard: TreeGuard,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     next_id: AtomicI64,
     pending: Arc<Mutex<HashMap<i64, Sender<CallOutcome>>>>,
@@ -234,7 +235,7 @@ impl std::fmt::Debug for StdioTransport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StdioTransport")
             .field("name", &self.name)
-            .field("pid", &self.pid)
+            .field("pid", &self.guard.pid())
             .field("era", &self.era.lock().expect("era mutex"))
             .finish()
     }
@@ -286,18 +287,16 @@ impl StdioTransport {
         cmd.stdin(Stdio::piped());
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
-        configure_child(&mut cmd);
-        let mut child = cmd.spawn().map_err(|err| StdioError::Spawn {
+        let mut tracked = proctree::spawn(&mut cmd).map_err(|err| StdioError::Spawn {
             plugin: options.name.clone(),
             command: redact_credentials(&exe.display().to_string()),
             message: redact_credentials(&err.to_string()),
         })?;
-        let pid = child.id();
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr_pipe = child.stderr.take();
+        let stdin = tracked.child().stdin.take();
+        let stdout = tracked.child().stdout.take();
+        let stderr_pipe = tracked.child().stderr.take();
         let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
-            let _ = child.kill();
+            let _ = tracked.child().kill();
             return Err(StdioError::NoPipes {
                 plugin: options.name.clone(),
             });
@@ -309,6 +308,7 @@ impl StdioTransport {
         let exited = Arc::new(AtomicBool::new(false));
         let stderr = Arc::new(TailBuffer::new(STDERR_TAIL_BYTES));
         let stderr_thread = stderr_pipe.map(|pipe| spawn_stderr_drain(pipe, Arc::clone(&stderr)));
+        let (child, guard) = tracked.into_parts();
         let reaper = spawn_reaper(child, Arc::clone(&exited));
         let (reply_tx, reply_rx) = mpsc::sync_channel::<Value>(REPLY_QUEUE_BOUND);
         let progress: Arc<Mutex<Option<ProgressSink>>> = Arc::new(Mutex::new(None));
@@ -329,7 +329,7 @@ impl StdioTransport {
             name: options.name,
             workspace_root: options.workspace_root,
             default_call_timeout: options.default_call_timeout,
-            pid,
+            guard,
             stdin,
             next_id: AtomicI64::new(0),
             pending,
@@ -355,7 +355,7 @@ impl StdioTransport {
 
     /// The process ID, for a bounded tree kill by a supervisor.
     pub fn pid(&self) -> u32 {
-        self.pid
+        self.guard.pid()
     }
 
     /// Whether the child has already exited.
@@ -530,7 +530,7 @@ impl StdioTransport {
         if self.killed.swap(true, Ordering::SeqCst) {
             return;
         }
-        kill_process_tree(self.pid);
+        self.guard.kill();
     }
 
     fn wait_for_exit(&self, budget: Duration) -> bool {
@@ -751,50 +751,6 @@ fn spawn_reaper(mut child: Child, exited: Arc<AtomicBool>) -> JoinHandle<()> {
         exited.store(true, Ordering::SeqCst);
     })
 }
-
-#[cfg(windows)]
-fn configure_child(cmd: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(unix)]
-fn configure_child(cmd: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    cmd.process_group(0);
-}
-
-#[cfg(not(any(windows, unix)))]
-fn configure_child(_cmd: &mut Command) {}
-
-#[cfg(windows)]
-fn kill_process_tree(pid: u32) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut command = Command::new("taskkill");
-    command.args(["/F", "/T", "/PID", &pid.to_string()]);
-    command.stdin(Stdio::null());
-    command.stdout(Stdio::null());
-    command.stderr(Stdio::null());
-    command.creation_flags(CREATE_NO_WINDOW);
-    let _ = command.status();
-}
-
-#[cfg(unix)]
-fn kill_process_tree(pid: u32) {
-    for target in [format!("-{pid}"), pid.to_string()] {
-        let _ = Command::new("kill")
-            .args(["-KILL", &target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
-#[cfg(not(any(windows, unix)))]
-fn kill_process_tree(_pid: u32) {}
 
 /// Names the era a connection ended up in, for diagnostics.
 pub fn describe_era(era: &Era) -> &'static str {

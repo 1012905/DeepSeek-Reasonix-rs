@@ -2150,6 +2150,7 @@ dependencies = [
  "hyper-util",
  "reasonix-contract",
  "reasonix-core",
+ "reasonix-platform",
  "reasonix-provider",
  "regex",
  "ring",

@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use reasonix_platform::proctree::{self, TreeGuard};
+
 use super::installed::{RuntimeEnv, RuntimeSpec};
 use super::{StartupFailure, startup_failure};
 use crate::redact::{redact_credentials, redact_error_text};
@@ -250,7 +252,7 @@ impl TailBuffer {
 /// A spawned sidecar: pipes, the stderr tail, and the reaper.
 pub struct SidecarProcess {
     name: String,
-    pid: u32,
+    guard: TreeGuard,
     stdin: Mutex<Option<ChildStdin>>,
     stdout: Mutex<Option<ChildStdout>>,
     stderr: Arc<TailBuffer>,
@@ -265,7 +267,7 @@ impl std::fmt::Debug for SidecarProcess {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SidecarProcess")
             .field("name", &self.name)
-            .field("pid", &self.pid)
+            .field("pid", &self.guard.pid())
             .field("exited", &self.exited.load(Ordering::SeqCst))
             .finish()
     }
@@ -294,20 +296,19 @@ impl SidecarProcess {
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
         cmd.current_dir(root);
-        configure_child(&mut cmd);
-        let mut child = cmd.spawn().map_err(|err| spawn_error(&command, err))?;
-        let pid = child.id();
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr_pipe = child.stderr.take();
+        let mut tracked = proctree::spawn(&mut cmd).map_err(|err| spawn_error(&command, err))?;
+        let stdin = tracked.child().stdin.take();
+        let stdout = tracked.child().stdout.take();
+        let stderr_pipe = tracked.child().stderr.take();
         let stderr = Arc::new(TailBuffer::new(STDERR_TAIL_BYTES));
         let stderr_thread = stderr_pipe.map(|pipe| spawn_stderr_reader(pipe, Arc::clone(&stderr)));
         let exited = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new(None));
+        let (child, guard) = tracked.into_parts();
         let reaper = spawn_reaper(child, Arc::clone(&exited), Arc::clone(&status));
         Ok(Self {
             name: name.to_string(),
-            pid,
+            guard,
             stdin: Mutex::new(stdin),
             stdout: Mutex::new(stdout),
             stderr,
@@ -332,7 +333,7 @@ impl SidecarProcess {
     }
 
     pub fn pid(&self) -> u32 {
-        self.pid
+        self.guard.pid()
     }
 
     pub fn stderr_tail(&self) -> String {
@@ -369,7 +370,7 @@ impl SidecarProcess {
         if self.killed.swap(true, Ordering::SeqCst) {
             return;
         }
-        kill_process_tree(self.pid);
+        self.guard.kill();
     }
 
     /// The bounded close sequence: stdin EOF, a short grace, a tree kill, and
@@ -465,55 +466,6 @@ fn spawn_error(command: &Path, err: std::io::Error) -> SpawnError {
 fn is_bad_exec_format(err: &std::io::Error) -> bool {
     cfg!(windows) && err.raw_os_error() == Some(193)
 }
-
-#[cfg(windows)]
-fn configure_child(cmd: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(unix)]
-fn configure_child(cmd: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    // A private process group makes the negative-pid kill reach descendants.
-    cmd.process_group(0);
-}
-
-#[cfg(not(any(windows, unix)))]
-fn configure_child(_cmd: &mut Command) {}
-
-#[cfg(windows)]
-fn kill_process_tree(pid: u32) {
-    use std::os::windows::process::CommandExt;
-    // taskkill /T walks the live tree; /F ends it. Bounded so a hung taskkill
-    // cannot stall teardown.
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut command = Command::new("taskkill");
-    command.args(["/F", "/T", "/PID", &pid.to_string()]);
-    command.stdin(Stdio::null());
-    command.stdout(Stdio::null());
-    command.stderr(Stdio::null());
-    command.creation_flags(CREATE_NO_WINDOW);
-    let _ = command.status();
-}
-
-#[cfg(unix)]
-fn kill_process_tree(pid: u32) {
-    // The child leads its own process group, so the negative pid reaches every
-    // descendant. `kill(1)` keeps the port without linking libc.
-    for target in [format!("-{pid}"), pid.to_string()] {
-        let _ = Command::new("kill")
-            .args(["-KILL", &target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
-#[cfg(not(any(windows, unix)))]
-fn kill_process_tree(_pid: u32) {}
 
 #[cfg(test)]
 mod tests {

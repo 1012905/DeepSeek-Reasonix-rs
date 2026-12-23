@@ -41,7 +41,7 @@ pub(crate) fn run(
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
-    configure_child(&mut command);
+    crate::proctree::configure(&mut command);
 
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -89,7 +89,7 @@ pub(crate) fn run(
         }
     }
     if timed_out {
-        kill_process_tree(child.id());
+        crate::proctree::kill(child.id());
         status = child.wait().ok();
     } else if wait_error.is_some() {
         let _ = child.kill();
@@ -149,51 +149,4 @@ fn drain(
         String::from_utf8_lossy(&buffers[0]).into_owned(),
         String::from_utf8_lossy(&buffers[1]).into_owned(),
     )
-}
-
-#[cfg(windows)]
-fn configure_child(command: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(unix)]
-fn configure_child(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
-}
-
-#[cfg(not(any(windows, unix)))]
-fn configure_child(_command: &mut Command) {}
-
-#[cfg(windows)]
-fn kill_process_tree(pid: u32) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut command = Command::new("taskkill");
-    command.args(["/F", "/T", "/PID", &pid.to_string()]);
-    command.creation_flags(CREATE_NO_WINDOW);
-    let _ = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(unix)]
-fn kill_process_tree(pid: u32) {
-    for target in [format!("-{pid}"), pid.to_string()] {
-        let _ = Command::new("kill")
-            .args(["-KILL", &target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
-#[cfg(not(any(windows, unix)))]
-fn kill_process_tree(pid: u32) {
-    let _ = pid;
 }
