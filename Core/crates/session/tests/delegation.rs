@@ -13,7 +13,9 @@ use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_contract::provider::Role;
 use reasonix_session::controller::{BroadcasterHandle, Controller};
-use reasonix_session::hub::{Hub, HubOptions, HubPaths, RuntimeKit, RuntimeKitFactory, RuntimeSpec};
+use reasonix_session::hub::{
+    Hub, HubOptions, HubPaths, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
+};
 use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 use reasonix_session::turns::TurnReceipt;
 use reasonix_state::sessionstore::session::load_session;
@@ -187,11 +189,10 @@ async fn spawn_one_child(state_root: &std::path::Path, workspace: &std::path::Pa
             ..OpenRuntimeRequest::default()
         })
         .expect("runtime opened");
-    let ctrl = hub.turn_controller(RuntimeId("r1".into())).expect("controller");
-    let receipt = ctrl
-        .submit("delegate this")
-        .await
-        .expect("turn admitted");
+    let ctrl = hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("controller");
+    let receipt = ctrl.submit("delegate this").await.expect("turn admitted");
     let path = ctrl.session_path();
     let parent = std::path::Path::new(&path)
         .file_stem()
@@ -273,12 +274,8 @@ async fn a_spawn_through_the_hub_runs_a_child_and_archives_its_record() {
 
     // The archived transcript is the child's own conversation: its task first,
     // the tool it drove, and the answer — never the parent's turn.
-    let child = load_session(
-        &run.dir
-            .join(format!("{reference}.jsonl"))
-            .to_string_lossy(),
-    )
-    .expect("child transcript loads");
+    let child = load_session(&run.dir.join(format!("{reference}.jsonl")).to_string_lossy())
+        .expect("child transcript loads");
     let rows = child.snapshot();
     assert_eq!(
         rows.first().map(|row| row.content.as_str()),
@@ -362,9 +359,15 @@ async fn the_archived_answer_reads_back_and_another_parents_is_refused() {
     );
 
     let missing = tool
-        .execute(&owned, &json!({ "ref": "sa_20260101_000000_000000000_000000000000" }))
+        .execute(
+            &owned,
+            &json!({ "ref": "sa_20260101_000000_000000000_000000000000" }),
+        )
         .expect_err("no such record");
-    assert!(missing.to_string().contains("subagent.not_found"), "{missing}");
+    assert!(
+        missing.to_string().contains("subagent.not_found"),
+        "{missing}"
+    );
     run.hub.close_runtime(&run.id).expect("runtime closed");
 }
 
@@ -386,11 +389,7 @@ async fn a_child_that_cannot_finish_leaves_a_failed_record() {
             "[DONE]",
         ]),
         unauthorized(),
-        chunked_sse(&[
-            &text_frame("noted."),
-            &usage_frame(70, 4, "stop"),
-            "[DONE]",
-        ]),
+        chunked_sse(&[&text_frame("noted."), &usage_frame(70, 4, "stop"), "[DONE]"]),
     ])
     .await;
     let hub = Hub::with_options(
@@ -418,7 +417,9 @@ async fn a_child_that_cannot_finish_leaves_a_failed_record() {
             ..OpenRuntimeRequest::default()
         })
         .expect("runtime opened");
-    let ctrl = hub.turn_controller(RuntimeId("r1".into())).expect("controller");
+    let ctrl = hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("controller");
     let receipt = ctrl.submit("delegate this").await.expect("turn admitted");
     assert!(receipt.error.is_none(), "{:?}", receipt.error);
 
@@ -436,7 +437,10 @@ async fn a_child_that_cannot_finish_leaves_a_failed_record() {
         .unwrap_or_else(|| panic!("the child was expected to fail: {agent}"));
     assert!(error.contains("delegation.child_failed"), "{error}");
     assert!(error.contains("turn.provider"), "{error}");
-    let reference = agent["ref"].as_str().expect("a failed child is archived").to_owned();
+    let reference = agent["ref"]
+        .as_str()
+        .expect("a failed child is archived")
+        .to_owned();
 
     let record = meta(
         &subagents_dir(std::path::Path::new(&ctrl.session_dir())),
@@ -482,7 +486,9 @@ async fn reading_without_a_persisted_parent_refuses() {
             ..OpenRuntimeRequest::default()
         })
         .expect("runtime opened");
-    let ctrl = hub.turn_controller(RuntimeId("r1".into())).expect("controller");
+    let ctrl = hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("controller");
     let tool = ctrl
         .registry()
         .get("read_subagent_result")
@@ -507,9 +513,7 @@ async fn reading_without_a_persisted_parent_refuses() {
         )
         .expect_err("grammar is checked before the disk is read");
     assert!(
-        malformed
-            .to_string()
-            .contains("subagent.invalid_ref"),
+        malformed.to_string().contains("subagent.invalid_ref"),
         "{malformed}"
     );
     hub.close_runtime(&opened.id).expect("runtime closed");

@@ -18,11 +18,11 @@ use reasonix_agent::seams::{Asker, Gate, ParentSessionSource, TargetAccessSeam};
 use reasonix_agent::sink::Discard;
 use reasonix_agent::{Agent, AgentConfig, TurnError};
 use reasonix_contract::provider::{Message, Role};
+use reasonix_state::sessionstore::Session;
 use reasonix_state::sessionstore::session::load_session;
 use reasonix_state::sessionstore::subagent_records::{
     ContextCapsule, SubagentMeta, SubagentStatus, subagents_dir, valid_subagent_ref,
 };
-use reasonix_state::sessionstore::Session;
 use reasonix_tools::Registry;
 use reasonix_tools::abi::CallContext;
 use reasonix_tools::builtin::delegate::{
@@ -233,25 +233,25 @@ impl HubDelegation {
     /// delegation error instead).
     fn settle(
         &self,
-        runtime: &ChildRuntime,
+        record: &Settlement<'_>,
         reference: &str,
-        parent: &str,
-        spec: &RunSpec,
-        scope: &[String],
         session: &Session,
         status: SubagentStatus,
     ) -> Result<(), DelegationError> {
-        let transcript = self.transcript_path(runtime, reference);
-        session
-            .save(&transcript.to_string_lossy())
-            .map_err(|err| DelegationError::RecordWriteFailed {
+        let transcript = self.transcript_path(record.runtime, reference);
+        session.save(&transcript.to_string_lossy()).map_err(|err| {
+            DelegationError::RecordWriteFailed {
                 detail: format!("save subagent transcript {reference}: {err}"),
-            })?;
-        let meta = self.fresh_meta(reference, parent, spec, scope, status);
-        std::fs::write(self.meta_path(runtime, reference), gojson_meta(&meta)?)
-            .map_err(|err| DelegationError::RecordWriteFailed {
-                detail: format!("settle subagent record {reference}: {err}"),
-            })
+            }
+        })?;
+        let meta = self.fresh_meta(reference, record.parent, record.spec, record.scope, status);
+        std::fs::write(
+            self.meta_path(record.runtime, reference),
+            gojson_meta(&meta)?,
+        )
+        .map_err(|err| DelegationError::RecordWriteFailed {
+            detail: format!("settle subagent record {reference}: {err}"),
+        })
     }
 
     /// Runs one child to an answer on its own thread and runtime. The transcript
@@ -395,7 +395,10 @@ impl HubDelegation {
     }
 
     fn held(&self, reference: &str) -> bool {
-        self.running.lock().expect("running lock").contains(reference)
+        self.running
+            .lock()
+            .expect("running lock")
+            .contains(reference)
     }
 }
 
@@ -404,6 +407,16 @@ impl HubDelegation {
 struct InFlight<'a> {
     delegation: &'a HubDelegation,
     reference: String,
+}
+
+/// The identity inputs one child's record is written from, settled once per run:
+/// a completed answer and a stopped child archive the same record, so the two
+/// writes must not be free to disagree about owner, request or surface.
+struct Settlement<'a> {
+    runtime: &'a ChildRuntime,
+    parent: &'a str,
+    spec: &'a RunSpec,
+    scope: &'a [String],
 }
 
 impl InFlight<'_> {
@@ -576,25 +589,24 @@ impl DelegationRunner for HubDelegation {
             reference.as_ref().map_or("", |held| held.reference()),
             &session,
         );
+        let record = Settlement {
+            runtime: &runtime,
+            parent,
+            spec,
+            scope: &scope,
+        };
         let answer = match outcome {
             Ok(answer) => answer,
             Err(err) => {
                 // A stopped child still has a transcript to archive (Go
                 // `SaveFailed`).
-                if let Some(held) = &reference {
-                    if let Err(write) = self.settle(
-                        &runtime,
-                        held.reference(),
-                        parent,
-                        spec,
-                        &scope,
-                        &session,
-                        SubagentStatus::Failed,
-                    ) {
-                        return Err(DelegationError::RecordWriteFailed {
-                            detail: format!("{err}; {write}"),
-                        });
-                    }
+                if let Some(held) = &reference
+                    && let Err(write) =
+                        self.settle(&record, held.reference(), &session, SubagentStatus::Failed)
+                {
+                    return Err(DelegationError::RecordWriteFailed {
+                        detail: format!("{err}; {write}"),
+                    });
                 }
                 return Err(err);
             }
@@ -602,19 +614,16 @@ impl DelegationRunner for HubDelegation {
         let (read, wrote) = touched_paths(&session.snapshot());
         if let Some(held) = &reference {
             self.settle(
-                &runtime,
+                &record,
                 held.reference(),
-                parent,
-                spec,
-                &scope,
                 &session,
                 SubagentStatus::Completed,
             )?;
         }
         Ok(RunOutput {
-            reference: reference.as_ref().map_or(String::new(), |held| {
-                held.reference().to_owned()
-            }),
+            reference: reference
+                .as_ref()
+                .map_or(String::new(), |held| held.reference().to_owned()),
             answer,
             read,
             wrote,

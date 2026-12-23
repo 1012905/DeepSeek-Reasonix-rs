@@ -386,7 +386,8 @@ impl Hub {
                 .into_owned()
         };
         let memory_options = spec.memory_options;
-        let memory_policy = spec.memory_policy;        let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
+        let memory_policy = spec.memory_policy;
+        let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
             Options {
                 cwd: root.clone().into(),
                 user_dir: self.paths.state_root.clone(),
@@ -411,8 +412,7 @@ impl Hub {
         // The delegation seam registers its two cards while the registry walks
         // step 8, but a child needs the authority the controller holds, so it
         // binds after assembly (Go `NewRunner` inside `NewController`).
-        let delegation =
-            crate::delegation::HubDelegation::new(&root, &model, &spec.system_prompt);
+        let delegation = crate::delegation::HubDelegation::new(&root, &model, &spec.system_prompt);
         let assembled = open_registry(
             memory.clone(),
             &root,
