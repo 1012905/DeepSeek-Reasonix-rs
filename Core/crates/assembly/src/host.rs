@@ -371,60 +371,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // The modhost embedder (HOST-002) is registered by the binary before this
     // boot runs: Go's `modhost.SetEmbedder` sits in `main`, not in a builder.
 
-    // The one-time config upgrades run before the load: the 3..6 version
-    // ladder, the shipped desktop posture release, and the provider-key ledger.
-    // A failure is logged and the tolerant load continues, exactly like the
-    // CLI's startup migration lane.
-    match serve::boot::upgrade_user_config() {
-        Ok(_changed) => {}
-        Err(error) => on_log(&format!("warning: config upgrade failed: {error}")),
-    }
-    // The workspace MCP backfill (`migrateMCPConfigForCLIWorkspace`,
-    // cli.go:200-206): the launch cwd's project servers are lifted into the
-    // user config once, before this profile's load reads it. A completed
-    // marker makes every later launch a no-op; a failure stays on the log.
-    match crate::workspace_mcp::backfill_workspace_mcp_for_cwd(&opts.cwd) {
-        Ok(_) => {}
-        Err(error) => on_log(&format!("warning: MCP config migration failed: {error}")),
-    }
-    on_phase("config-upgrade");
-    // The flag-aware load entry: the studio host carries no argv flags of its
-    // own, so this layer is empty, but the production boot uses the same path
-    // a flag-carrying frontend fills.
-    let mut config =
-        serve::boot::load_config_with_flags(&opts.cwd, &serve::boot::FlagOverrides::default())
-            .map_err(|e| BootError::Config(e.to_string()))?;
-    // The installed extension packages (load.go step 20): the installer's
-    // state beneath the home is mapped onto the config here, before any
-    // catalogue, pane or runtime reads it. A package that will not read is a
-    // warning on the log, never a boot stopper.
-    let overlay = serve::boot::overlay_installed_packages_for_root(
-        &mut config,
-        &serve::boot::reasonix_config::RootEnv::process(),
-        &opts.cwd.to_string_lossy(),
-    );
-    for warning in &overlay.warnings {
-        on_log(&format!("warning: {warning}"));
-    }
-    on_phase("config");
-
-    // Every entry point points the catalogue before anything renders; a host
-    // that skips it answers in the machine's language instead of the setting's.
-    // The handle stays live: `POST /appearance` swaps its tag in place.
-    let language = std::sync::Arc::new(serve::appearance::KernelLanguage::new(
-        &config.language,
-        std::sync::Arc::new(|preference: &str| kernel_language_preference(preference)),
-    ));
-
-    // Per-runtime sink wrappers land with the agent slice: emit::turn_emit_pipeline
-    // composes the chain once per runtime and hands the turn machine its side.
-    // The reporter the sink chain would wrap answers to this consent (host.md §6.3).
-    let consent = crate::host_telemetry::studio_consent(
-        &serve::boot::user_config_path(),
-        &config,
-        &opts.version,
-    );
-    on_phase("sinks");
+    let LaunchConfig {
+        config,
+        language,
+        consent,
+    } = load_launch_config(&opts, on_log.as_ref(), on_phase.as_ref())?;
 
     let hub_paths = HubPaths::from_process_roots().unwrap_or_else(|| HubPaths {
         state_root: PathBuf::new(),
@@ -468,43 +419,13 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     ));
     let ext_surfaces = Arc::new(crate::ext_surface::ExtHubSurfaceProvider::new(ext_hub));
     let kit = Arc::new(crate::emit::PaneKit::with_approval(false, Some(approval)));
-    // The MCP stage of the launch (Go `boot.Build`'s `LaunchMcp`): one host per
-    // process, built before a runtime can open, so a catalog change that lands
-    // later already has panes to be republished to.
-    let mcp = crate::mcp_host::launch(&kit);
-    // The dial stage (Go `registerConfiguredServer`): a server the user declared
-    // over HTTP/SSE is connected here, off the async path, before any runtime can
-    // open. A server that will not come up keeps its own typed row for the status
-    // surface and one warning line on the boot log; it never stops the boot.
-    let state_dir = serve::boot::reasonix_config::reasonix_state_dir();
-    let dial = std::sync::Arc::new(crate::mcp_dial::McpDial::new(
-        mcp.clone(),
-        state_dir.clone(),
-    ));
-    let dial_outcome = match tokio::task::spawn_blocking({
-        let dial = dial.clone();
-        let entries = config.plugins.clone();
-        let root = root.clone();
-        move || dial.dial(&entries, &root)
-    })
-    .await
-    {
-        Ok(outcome) => outcome,
-        Err(join) => {
-            on_log(&format!("warning: the MCP dial did not finish: {join}"));
-            crate::mcp_dial::DialOutcome::default()
-        }
-    };
-    for failure in &dial_outcome.failures {
-        on_log(&format!(
-            "warning: an MCP server failed to start: {failure}"
-        ));
-    }
-    // The same host answers the MCP settings family. The store publishes a
-    // declaration's cached catalog and redials a reachable one through the dial.
-    let mcp_runtime: Arc<dyn serve::mcp_routes::McpRuntime> = Arc::new(
-        crate::mcp_runtime::McpRuntimeStore::with_dial(mcp.clone(), state_dir, dial.clone()),
-    );
+    // The MCP stage lands before a runtime can open, so a catalog change that
+    // arrives later already has panes to be republished to.
+    let McpSurface {
+        host: mcp,
+        dial,
+        runtime: mcp_runtime,
+    } = open_mcp_surface(&kit, &config, &root, on_log.as_ref()).await;
     publish_dialled_servers(&mut spec, Some(&dial));
     let hub = Arc::new(Hub::with_options(
         hub_paths,
@@ -523,34 +444,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     )));
     on_phase("hub");
 
-    // The loopback ACP service lets an editor's stdio-only ACP client attach to
-    // this running Studio instead of spawning a separate CLI. Off unless the
-    // desktop setting enables it; bind failures stay on the log and never block
-    // the host boot.
-    let acp = if config.desktop_acp_enabled() {
-        // The advertised agent name follows the running executable's stem; the
-        // rename lane owns the installed binary name, so this code does not pin
-        // a brand literal.
-        let agent_name = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "reasonix".to_owned());
-        match crate::host_acp::AcpServiceHandle::spawn(
-            serve::boot::reasonix_config::reasonix_state_dir(),
-            hub.clone(),
-            agent_name,
-            opts.version.clone(),
-        ) {
-            Ok(handle) => Some(handle),
-            Err(e) => {
-                on_log(&format!("ACP service failed to start: {e}"));
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let acp = start_acp_service(&config, &hub, &opts.version, on_log.as_ref());
 
     // Runtime adoption lands with the open machine.
     on_phase("adopt");
@@ -573,6 +467,232 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // pending-cleanup sweep runs off the boot path (host.md §6.8).
     serve::session_sweep::spawn_background_cleanup(session_dir);
 
+    let bind = bind_launch_listener(&opts)?;
+
+    let updater = host_updater(opts.install.as_ref(), &config, on_log.as_ref());
+    if let Some(install) = opts.install.as_ref() {
+        release_stale_pin(
+            &serve::boot::user_config_path(),
+            &serve::boot::reasonix_config::RootEnv::process(),
+            install.version(),
+            on_log.as_ref(),
+        );
+    }
+    let router = build_launch_router(&opts, &bind, hub, &page, &language, mcp_runtime, &updater);
+    on_phase("bind");
+
+    // The credential-writing setup surface opens on this listener only, and the
+    // address it was bound to is what settles the verdict (host.md §4.3).
+    let provider_setup = provider_setup_for_listener(&listener_addr(&bind.listener));
+    on_phase("provider-setup");
+
+    // The SSH authority is built from the config this boot loaded, so a saved
+    // host needs the next launch to become dialable (Go's `remotehost.New`
+    // takes the same snapshot lifetime).
+    let remote = Arc::new(crate::remote_dial::RemoteDial::from_launch(&config));
+
+    Ok(HostBoot {
+        listener: bind.listener,
+        origin: bind.origin,
+        token: bind.token,
+        router,
+        page,
+        language,
+        provider_setup,
+        schedule,
+        consent,
+        updater,
+        acp,
+        mcp,
+        remote,
+    })
+}
+
+/// What the loaded config decides for the launch, in the order the boot reads it.
+struct LaunchConfig {
+    config: serve::boot::Config,
+    language: Arc<serve::appearance::KernelLanguage>,
+    consent: crate::host_telemetry::StudioConsent,
+}
+
+/// The config this launch reads: the one-time upgrades, the load they feed, and
+/// the two surfaces the loaded answer decides. A failed upgrade or an
+/// unreadable package is a warning and the tolerant load continues; only a
+/// failed load stops the boot.
+fn load_launch_config(
+    opts: &HostBootOptions,
+    on_log: &(dyn Fn(&str) + Send + Sync),
+    on_phase: &(dyn Fn(&str) + Send + Sync),
+) -> Result<LaunchConfig, BootError> {
+    // The one-time config upgrades run before the load: the 3..6 version
+    // ladder, the shipped desktop posture release, and the provider-key ledger.
+    // A failure is logged and the tolerant load continues, exactly like the
+    // CLI's startup migration lane.
+    match serve::boot::upgrade_user_config() {
+        Ok(_changed) => {}
+        Err(error) => on_log(&format!("warning: config upgrade failed: {error}")),
+    }
+    // The workspace MCP backfill (`migrateMCPConfigForCLIWorkspace`,
+    // cli.go:200-206): the launch cwd's project servers are lifted into the
+    // user config once, before this profile's load reads it. A completed
+    // marker makes every later launch a no-op; a failure stays on the log.
+    match crate::workspace_mcp::backfill_workspace_mcp_for_cwd(&opts.cwd) {
+        Ok(_) => {}
+        Err(error) => on_log(&format!("warning: MCP config migration failed: {error}")),
+    }
+    on_phase("config-upgrade");
+    // The flag-aware load entry: the studio host carries no argv flags of its
+    // own, so this layer is empty, but the production boot uses the same path
+    // a flag-carrying frontend fills.
+    let mut config =
+        serve::boot::load_config_with_flags(&opts.cwd, &serve::boot::FlagOverrides::default())
+            .map_err(|e| BootError::Config(e.to_string()))?;
+    // The installed extension packages (load.go step 20): the installer's
+    // state beneath the home is mapped onto the config here, before any
+    // catalogue, pane or runtime reads it. A package that will not read is a
+    // warning on the log, never a boot stopper.
+    let overlay = serve::boot::overlay_installed_packages_for_root(
+        &mut config,
+        &serve::boot::reasonix_config::RootEnv::process(),
+        &opts.cwd.to_string_lossy(),
+    );
+    for warning in &overlay.warnings {
+        on_log(&format!("warning: {warning}"));
+    }
+    on_phase("config");
+
+    // Every entry point points the catalogue before anything renders; a host
+    // that skips it answers in the machine's language instead of the setting's.
+    // The handle stays live: `POST /appearance` swaps its tag in place.
+    let language = Arc::new(serve::appearance::KernelLanguage::new(
+        &config.language,
+        Arc::new(|preference: &str| kernel_language_preference(preference)),
+    ));
+
+    // Per-runtime sink wrappers land with the agent slice: emit::turn_emit_pipeline
+    // composes the chain once per runtime and hands the turn machine its side.
+    // The reporter the sink chain would wrap answers to this consent (host.md §6.3).
+    let consent = crate::host_telemetry::studio_consent(
+        &serve::boot::user_config_path(),
+        &config,
+        &opts.version,
+    );
+    on_phase("sinks");
+
+    Ok(LaunchConfig {
+        config,
+        language,
+        consent,
+    })
+}
+
+/// The launch's MCP surface (Go `boot.Build`'s `LaunchMcp`): the one host per
+/// process every pane republishes to, the dial that fills it, and the store
+/// that answers the MCP settings family.
+struct McpSurface {
+    host: Arc<crate::mcp_host::McpHostAssembly>,
+    dial: Arc<crate::mcp_dial::McpDial>,
+    runtime: Arc<dyn serve::mcp_routes::McpRuntime>,
+}
+
+/// Builds and dials that surface (Go `registerConfiguredServer`): a server the
+/// user declared over HTTP/SSE is connected here, off the async path, before any
+/// runtime can open. A server that will not come up keeps its own typed row for
+/// the status surface and one warning line on the boot log; it never stops the
+/// boot.
+async fn open_mcp_surface(
+    kit: &Arc<crate::emit::PaneKit>,
+    config: &serve::boot::Config,
+    root: &Path,
+    on_log: &(dyn Fn(&str) + Send + Sync),
+) -> McpSurface {
+    let host = crate::mcp_host::launch(kit);
+    let state_dir = serve::boot::reasonix_config::reasonix_state_dir();
+    let dial = Arc::new(crate::mcp_dial::McpDial::new(
+        host.clone(),
+        state_dir.clone(),
+    ));
+    let dial_outcome = match tokio::task::spawn_blocking({
+        let dial = dial.clone();
+        let entries = config.plugins.clone();
+        let root = root.to_path_buf();
+        move || dial.dial(&entries, &root)
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(join) => {
+            on_log(&format!("warning: the MCP dial did not finish: {join}"));
+            crate::mcp_dial::DialOutcome::default()
+        }
+    };
+    for failure in &dial_outcome.failures {
+        on_log(&format!(
+            "warning: an MCP server failed to start: {failure}"
+        ));
+    }
+    // The store publishes a declaration's cached catalog and redials a
+    // reachable one through the dial.
+    let runtime: Arc<dyn serve::mcp_routes::McpRuntime> = Arc::new(
+        crate::mcp_runtime::McpRuntimeStore::with_dial(host.clone(), state_dir, dial.clone()),
+    );
+    McpSurface {
+        host,
+        dial,
+        runtime,
+    }
+}
+
+/// The loopback ACP service lets an editor's stdio-only ACP client attach to
+/// this running Studio instead of spawning a separate CLI. Off unless the
+/// desktop setting enables it; bind failures stay on the log and never block
+/// the host boot.
+fn start_acp_service(
+    config: &serve::boot::Config,
+    hub: &Arc<Hub>,
+    version: &str,
+    on_log: &(dyn Fn(&str) + Send + Sync),
+) -> Option<crate::host_acp::AcpServiceHandle> {
+    if config.desktop_acp_enabled() {
+        // The advertised agent name follows the running executable's stem; the
+        // rename lane owns the installed binary name, so this code does not pin
+        // a brand literal.
+        let agent_name = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "reasonix".to_owned());
+        match crate::host_acp::AcpServiceHandle::spawn(
+            serve::boot::reasonix_config::reasonix_state_dir(),
+            hub.clone(),
+            agent_name,
+            version.to_owned(),
+        ) {
+            Ok(handle) => Some(handle),
+            Err(e) => {
+                on_log(&format!("ACP service failed to start: {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    }
+}
+
+/// The launch's inbound half: the credential the gate checks, the socket it
+/// answers on, and the two origins — the handshake's and the router's, which
+/// differ exactly on a bind the caller named.
+struct LaunchBind {
+    token: String,
+    listener: tokio::net::TcpListener,
+    origin: String,
+    router_origin: String,
+}
+
+/// Mints or keeps the stated credential, then binds. An unusable token is
+/// refused before a socket is taken, so a launch never answers on an address it
+/// cannot authenticate.
+fn bind_launch_listener(opts: &HostBootOptions) -> Result<LaunchBind, BootError> {
     let token = match opts.token.trim() {
         "" => serve::auth::generate_token()
             .map_err(|e| BootError::Auth(format!("cannot generate the launch token: {e}")))?,
@@ -598,20 +718,31 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     };
     let listener =
         serve::to_tokio_listener(listener).map_err(|e| BootError::Bind(e.to_string()))?;
-    let updater = host_updater(opts.install.as_ref(), &config, on_log.as_ref());
-    if let Some(install) = opts.install.as_ref() {
-        release_stale_pin(
-            &serve::boot::user_config_path(),
-            &serve::boot::reasonix_config::RootEnv::process(),
-            install.version(),
-            on_log.as_ref(),
-        );
-    }
-    let router = serve::router::build_router_with_token_mode(
+    Ok(LaunchBind {
+        token,
+        listener,
+        origin,
+        router_origin,
+    })
+}
+
+/// Mounts the router the bound listener serves: the credential and origin the
+/// gate checks, the page directory, and the surfaces the launch owns — its
+/// grants, crash folder, and MCP store — all travel into it here.
+fn build_launch_router(
+    opts: &HostBootOptions,
+    bind: &LaunchBind,
+    hub: Arc<Hub>,
+    page: &Option<PathBuf>,
+    language: &Arc<serve::appearance::KernelLanguage>,
+    mcp_runtime: Arc<dyn serve::mcp_routes::McpRuntime>,
+    updater: &Option<Arc<serve::updater::Updater>>,
+) -> axum::Router {
+    serve::router::build_router_with_token_mode(
         hub,
         serve::router::RouterConfig {
-            token: token.clone(),
-            origin: router_origin,
+            token: bind.token.clone(),
+            origin: bind.router_origin.clone(),
             page_dir: page.clone(),
             on_tree_changed: None,
             workspaces: None,
@@ -632,34 +763,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             title: None,
         },
         opts.token_mode,
-    );
-    on_phase("bind");
-
-    // The credential-writing setup surface opens on this listener only, and the
-    // address it was bound to is what settles the verdict (host.md §4.3).
-    let provider_setup = provider_setup_for_listener(&listener_addr(&listener));
-    on_phase("provider-setup");
-
-    // The SSH authority is built from the config this boot loaded, so a saved
-    // host needs the next launch to become dialable (Go's `remotehost.New`
-    // takes the same snapshot lifetime).
-    let remote = Arc::new(crate::remote_dial::RemoteDial::from_launch(&config));
-
-    Ok(HostBoot {
-        listener,
-        origin,
-        token,
-        router,
-        page,
-        language,
-        provider_setup,
-        schedule,
-        consent,
-        updater,
-        acp,
-        mcp,
-        remote,
-    })
+    )
 }
 
 /// The updater the hub receives: none at all unless the shell stated an
