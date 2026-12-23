@@ -76,14 +76,14 @@ fn scratch(name: &str) -> TempDir {
 /// the state folder are two directories rather than one.
 fn binding(home: &Path, state: &Path) -> RootEnv {
     let mut vars = BTreeMap::new();
-    #[cfg(windows)]
-    let os_cache = "LOCALAPPDATA";
-    #[cfg(not(windows))]
-    let os_cache = "XDG_CACHE_HOME";
-    // The locks and cache roots follow the OS location; naming it here keeps the
-    // survey walking the fixture instead of the machine's real cache.
+    // The cache and locks roots follow the OS location; naming both here keeps
+    // the survey walking the fixture, and an unused name reads as unset.
     vars.insert(
-        os_cache.to_owned(),
+        "LOCALAPPDATA".to_owned(),
+        home.join("cache").to_string_lossy().into_owned(),
+    );
+    vars.insert(
+        "XDG_CACHE_HOME".to_owned(),
         home.join("cache").to_string_lossy().into_owned(),
     );
     RootEnv {
@@ -535,7 +535,9 @@ async fn a_journalled_done_move_is_not_reported_as_pending() {
             escape(&surface.home.join("relocated"))
         ),
     );
-    let (_, json, text) = call(&surface.app, Method::GET, "/storage", "").await;
+    let (status, json, text) = call(&surface.app, Method::GET, "/storage", "").await;
+    assert_eq!(status, 200, "the claim rides the mounted read: {text}");
+    assert_eq!(json["roots"].as_array().expect("roots").len(), 5, "{text}");
     assert!(json.get("pending").is_none(), "{text}");
 }
 
