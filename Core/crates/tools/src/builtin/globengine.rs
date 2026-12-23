@@ -104,6 +104,45 @@ fn scan_chunk(pattern: &str, windows: bool) -> (bool, &str, &str) {
     (star, &pattern[start..], "")
 }
 
+/// The rune a `[...]` class tests and how far it advances: a chunk that already
+/// lost consumes nothing, and an undecodable byte still consumes one.
+fn class_rune(rest: &str, failed: bool) -> (char, usize) {
+    if failed {
+        return ('\u{FFFD}', 0);
+    }
+    match decode_rune(rest) {
+        Some((c, n)) => (c, n),
+        None => ('\u{FFFD}', 1),
+    }
+}
+
+/// Past a bracketed class, which starts at its first content byte: the rest of
+/// the pattern and whether the class rejects `r`. `None` is a malformed class.
+fn scan_bracket_class(mut chunk: &str, r: char, windows: bool) -> Option<(&str, bool)> {
+    let mut negated = false;
+    if !chunk.is_empty() && chunk.as_bytes()[0] == b'^' {
+        negated = true;
+        chunk = &chunk[1..];
+    }
+    let mut matched = false;
+    let mut nrange = 0usize;
+    loop {
+        if !chunk.is_empty() && chunk.as_bytes()[0] == b']' && nrange > 0 {
+            return Some((&chunk[1..], matched == negated));
+        }
+        let (lo, rest) = get_esc(chunk, windows).ok()?;
+        chunk = rest;
+        let mut hi = lo;
+        if !chunk.is_empty() && chunk.as_bytes()[0] == b'-' {
+            let (h, rest2) = get_esc(&chunk[1..], windows).ok()?;
+            hi = h;
+            chunk = rest2;
+        }
+        matched = matched || (lo <= r && r <= hi);
+        nrange += 1;
+    }
+}
+
 fn match_chunk(chunk: &str, s: &str, windows: bool) -> ChunkMatch {
     let mut chunk = chunk;
     let mut failed = false;
@@ -113,51 +152,15 @@ fn match_chunk(chunk: &str, s: &str, windows: bool) -> ChunkMatch {
         failed = failed || s_idx >= b.len();
         match chunk.as_bytes()[0] {
             b'[' => {
-                let mut r = '\u{FFFD}';
-                if !failed {
-                    let rest = &s[s_idx..];
-                    let n = match decode_rune(rest) {
-                        Some((c, n)) => {
-                            r = c;
-                            n
-                        }
-                        None => 1,
-                    };
-                    s_idx += n;
-                }
-                chunk = &chunk[1..];
-                let mut negated = false;
-                if !chunk.is_empty() && chunk.as_bytes()[0] == b'^' {
-                    negated = true;
-                    chunk = &chunk[1..];
-                }
-                let mut matched = false;
-                let mut nrange = 0usize;
-                loop {
-                    if !chunk.is_empty() && chunk.as_bytes()[0] == b']' && nrange > 0 {
-                        chunk = &chunk[1..];
-                        break;
-                    }
-                    match get_esc(chunk, windows) {
-                        Ok((lo, rest)) => {
-                            chunk = rest;
-                            let mut hi = lo;
-                            if !chunk.is_empty() && chunk.as_bytes()[0] == b'-' {
-                                match get_esc(&chunk[1..], windows) {
-                                    Ok((h, rest2)) => {
-                                        hi = h;
-                                        chunk = rest2;
-                                    }
-                                    Err(()) => return ChunkMatch::NoMatch(Some(BadPattern)),
-                                }
-                            }
-                            matched = matched || (lo <= r && r <= hi);
-                            nrange += 1;
-                        }
-                        Err(()) => return ChunkMatch::NoMatch(Some(BadPattern)),
+                let (r, adv) = class_rune(&s[s_idx..], failed);
+                s_idx += adv;
+                match scan_bracket_class(&chunk[1..], r, windows) {
+                    None => return ChunkMatch::NoMatch(Some(BadPattern)),
+                    Some((rest, mismatched)) => {
+                        chunk = rest;
+                        failed = failed || mismatched;
                     }
                 }
-                failed = failed || matched == negated;
             }
             b'?' => {
                 if !failed {
@@ -1751,5 +1754,49 @@ mod tests {
             };
             assert_eq!(got, *want, "pattern {:?} name {:?}", pattern, name);
         }
+    }
+
+    #[test]
+    fn a_bracket_class_reads_ranges_negation_and_its_own_end() {
+        type ClassCase = (&'static str, char, Option<(&'static str, bool)>);
+        let cases: &[ClassCase] = &[
+            ("abc]tail", 'b', Some(("tail", false))),
+            ("abc]tail", 'z', Some(("tail", true))),
+            ("^abc]tail", 'b', Some(("tail", true))),
+            ("^abc]tail", 'z', Some(("tail", false))),
+            ("a-c]tail", 'c', Some(("tail", false))),
+            ("a-c]tail", 'd', Some(("tail", true))),
+            ("0123456789-]tail", 'a', None),
+            ("-]tail", '-', None),
+            ("a-]tail", 'a', None),
+            ("]a]tail", 'a', None),
+        ];
+        for (chunk, rune, want) in cases {
+            assert_eq!(
+                scan_bracket_class(chunk, *rune, false),
+                *want,
+                "class [{chunk}] against {rune:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unterminated_or_empty_class_is_a_bad_pattern() {
+        for bad in ["abc", "", "^", "^abc", "a-", "\\"] {
+            assert!(
+                scan_bracket_class(bad, 'a', false).is_none(),
+                "class [{bad}] must be rejected"
+            );
+        }
+        assert!(match_filepath("x[abc", "xa").is_err());
+        assert!(match_filepath("x[^]", "xa").is_err());
+    }
+
+    #[test]
+    fn a_class_reads_its_rune_only_while_the_chunk_can_win() {
+        assert_eq!(class_rune("ab", false), ('a', 1));
+        assert_eq!(class_rune("", false), ('\u{FFFD}', 1));
+        assert_eq!(class_rune("ab", true), ('\u{FFFD}', 0));
+        assert_eq!(class_rune("🙂x", false), ('🙂', 4));
     }
 }

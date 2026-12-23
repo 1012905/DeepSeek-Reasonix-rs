@@ -48,6 +48,17 @@ fn trimmed(value: &str) -> &str {
     value.trim()
 }
 
+/// The advertised description: the source's own text, or the phrase naming what
+/// the source is. A blank value is a missing description, not an empty one.
+fn advertised(value: &str, name: &str, kind: &str) -> String {
+    let value = trimmed(value);
+    if value.is_empty() {
+        format!("Run the {name} {kind}")
+    } else {
+        value.to_owned()
+    }
+}
+
 /// Aggregates commands, skills, MCP prompts, and extension actions into the
 /// advertised slash menu. Commands are inserted first and win any name clash;
 /// the result is sorted by name (`service.go:1246-1329`).
@@ -64,10 +75,7 @@ pub fn available_commands(
         if cmd.hidden || name.is_empty() {
             continue;
         }
-        let description = match trimmed(&cmd.description) {
-            "" => format!("Run the {name} command"),
-            d => d.to_owned(),
-        };
+        let description = advertised(&cmd.description, &name, "command");
         let input = match trimmed(&cmd.arg_hint) {
             hint if !hint.is_empty() => Some(AvailableCommandInput {
                 hint: hint.to_owned(),
@@ -89,10 +97,7 @@ pub fn available_commands(
         if name.is_empty() || by_name.contains_key(&name) {
             continue;
         }
-        let description = match trimmed(&skill.description) {
-            "" => format!("Run the {name} skill"),
-            d => d.to_owned(),
-        };
+        let description = advertised(&skill.description, &name, "skill");
         let hint = match trimmed(&skill.argument_hint) {
             hint if !hint.is_empty() => hint.to_owned(),
             _ => "instructions".to_owned(),
@@ -112,10 +117,7 @@ pub fn available_commands(
         if name.is_empty() || by_name.contains_key(&name) {
             continue;
         }
-        let description = match trimmed(&prompt.description) {
-            "" => format!("Run the {name} MCP prompt"),
-            d => d.to_owned(),
-        };
+        let description = advertised(&prompt.description, &name, "MCP prompt");
         let input = (prompt.args_count > 0).then(|| AvailableCommandInput {
             hint: "arguments".to_owned(),
         });
@@ -134,10 +136,7 @@ pub fn available_commands(
         if name.is_empty() || by_name.contains_key(&name) {
             continue;
         }
-        let description = match trimmed(&action.label) {
-            "" => format!("Run the {name} extension action"),
-            d => d.to_owned(),
-        };
+        let description = advertised(&action.label, &name, "extension action");
         let input = action.has_args.then(|| AvailableCommandInput {
             hint: "arguments".to_owned(),
         });
@@ -374,6 +373,22 @@ mod tests {
         assert_eq!(
             resolve_slash_prompt("plain text", &empty),
             ("plain text".to_owned(), String::new())
+        );
+    }
+
+    #[test]
+    fn a_blank_label_falls_back_to_the_source_phrase() {
+        let actions = [ExtensionAction {
+            slash: "/beta:run".to_owned(),
+            label: "   ".to_owned(),
+            has_args: false,
+        }];
+        let cmds = available_commands(&[], &[], &[], &actions);
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].description, "Run the beta:run extension action");
+        assert!(
+            cmds[0].input.is_none(),
+            "an action that takes no arguments advertises no hint"
         );
     }
 }

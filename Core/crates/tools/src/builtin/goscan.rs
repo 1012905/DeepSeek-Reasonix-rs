@@ -46,150 +46,101 @@ fn tokenize(src: &str) -> Vec<Token> {
     let mut i = 0;
     while i < bytes.len() {
         let c = bytes[i];
-        match c {
+        let start = i;
+        let kind = match c {
             b' ' | b'\t' => {
-                let start = i;
-                while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
-                    i += 1;
-                }
-                tokens.push(Token {
-                    kind: TokKind::Space,
-                    text: src[start..i].to_owned(),
-                    start,
-                    end: i,
-                });
+                i = scan_run(bytes, i, is_space_byte);
+                TokKind::Space
             }
             b'\n' => {
-                tokens.push(Token {
-                    kind: TokKind::Newline,
-                    text: "\n".to_owned(),
-                    start: i,
-                    end: i + 1,
-                });
                 i += 1;
+                TokKind::Newline
             }
-            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
-                let start = i;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                tokens.push(Token {
-                    kind: TokKind::Comment,
-                    text: src[start..i].to_owned(),
-                    start,
-                    end: i,
-                });
+            b'/' if matches!(bytes.get(i + 1), Some(b'/')) => {
+                i = scan_run(bytes, i, |b| b != b'\n');
+                TokKind::Comment
             }
-            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                let start = i;
-                i += 2;
-                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(bytes.len());
-                tokens.push(Token {
-                    kind: TokKind::Comment,
-                    text: src[start..i].to_owned(),
-                    start,
-                    end: i,
-                });
+            b'/' if matches!(bytes.get(i + 1), Some(b'*')) => {
+                i = scan_block_comment(bytes, i);
+                TokKind::Comment
             }
-            b'"' => {
-                let start = i;
-                i += 1;
-                let mut escaped = false;
-                while i < bytes.len() {
-                    if escaped {
-                        escaped = false;
-                    } else if bytes[i] == b'\\' {
-                        escaped = true;
-                    } else if bytes[i] == b'"' {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
-                tokens.push(Token {
-                    kind: TokKind::Str,
-                    text: src[start..i].to_owned(),
-                    start,
-                    end: i,
-                });
+            b'"' | b'\'' => {
+                i = scan_quoted(bytes, i, c);
+                TokKind::Str
             }
             b'`' => {
-                let start = i;
-                i += 1;
-                while i < bytes.len() && bytes[i] != b'`' {
-                    i += 1;
-                }
-                i = (i + 1).min(bytes.len());
-                tokens.push(Token {
-                    kind: TokKind::Str,
-                    text: src[start..i].to_owned(),
-                    start,
-                    end: i,
-                });
-            }
-            b'\'' => {
-                let start = i;
-                i += 1;
-                let mut escaped = false;
-                while i < bytes.len() {
-                    if escaped {
-                        escaped = false;
-                    } else if bytes[i] == b'\\' {
-                        escaped = true;
-                    } else if bytes[i] == b'\'' {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
-                tokens.push(Token {
-                    kind: TokKind::Str,
-                    text: src[start..i].to_owned(),
-                    start,
-                    end: i,
-                });
+                i = (scan_run(bytes, i + 1, |b| b != b'`') + 1).min(bytes.len());
+                TokKind::Str
             }
             b'A'..=b'Z' | b'a'..=b'z' | b'_' => {
-                let start = i;
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                    i += 1;
-                }
-                tokens.push(Token {
-                    kind: TokKind::Ident,
-                    text: src[start..i].to_owned(),
-                    start,
-                    end: i,
-                });
+                i = scan_run(bytes, i, is_ident_byte);
+                TokKind::Ident
             }
             b'0'..=b'9' => {
-                let start = i;
-                while i < bytes.len()
-                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
-                {
-                    i += 1;
-                }
-                tokens.push(Token {
-                    kind: TokKind::Number,
-                    text: src[start..i].to_owned(),
-                    start,
-                    end: i,
-                });
+                i = scan_run(bytes, i, is_number_byte);
+                TokKind::Number
             }
             _ => {
-                tokens.push(Token {
-                    kind: TokKind::Punct,
-                    text: src[i..i + 1].to_owned(),
-                    start: i,
-                    end: i + 1,
-                });
                 i += 1;
+                TokKind::Punct
             }
-        }
+        };
+        tokens.push(Token {
+            kind,
+            text: src[start..i].to_owned(),
+            start,
+            end: i,
+        });
     }
     tokens
+}
+
+/// Past the run of bytes `keep` accepts, starting at `from`.
+fn scan_run(bytes: &[u8], mut from: usize, keep: impl Fn(u8) -> bool) -> usize {
+    while from < bytes.len() && keep(bytes[from]) {
+        from += 1;
+    }
+    from
+}
+
+/// Past a quoted run: the closing quote is consumed, an escaped one is not, and
+/// an unterminated run stops at the end of the source.
+fn scan_quoted(bytes: &[u8], start: usize, quote: u8) -> usize {
+    let mut i = start + 1;
+    let mut escaped = false;
+    while i < bytes.len() {
+        if escaped {
+            escaped = false;
+        } else if bytes[i] == b'\\' {
+            escaped = true;
+        } else if bytes[i] == quote {
+            i += 1;
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// Past a `/* … */` run, including the terminator when there is one.
+fn scan_block_comment(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 2;
+    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+        i += 1;
+    }
+    (i + 2).min(bytes.len())
+}
+
+fn is_space_byte(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t'
+}
+
+fn is_ident_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn is_number_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'_'
 }
 
 fn is_open(c: &str) -> bool {
@@ -675,5 +626,80 @@ const (
         let start = syms.iter().find(|s| s.name == "Start").expect("Start");
         assert_eq!(start.kind, "method");
         assert_eq!(start.parent, "Server");
+    }
+
+    fn shapes(src: &str) -> Vec<(TokKind, String)> {
+        tokenize(src)
+            .into_iter()
+            .map(|t| (t.kind, t.text))
+            .collect()
+    }
+
+    #[test]
+    fn a_token_spans_the_bytes_it_matched() {
+        let src = "func add(a, b int) int";
+        for t in tokenize(src) {
+            assert_eq!(t.text, &src[t.start..t.end], "offsets track the text");
+        }
+        assert_eq!(
+            shapes("func add"),
+            vec![
+                (TokKind::Ident, "func".to_owned()),
+                (TokKind::Space, " ".to_owned()),
+                (TokKind::Ident, "add".to_owned()),
+            ]
+        );
+        assert_eq!(
+            shapes("123 0x1f 1.5 _a9"),
+            vec![
+                (TokKind::Number, "123".to_owned()),
+                (TokKind::Space, " ".to_owned()),
+                (TokKind::Number, "0x1f".to_owned()),
+                (TokKind::Space, " ".to_owned()),
+                (TokKind::Number, "1.5".to_owned()),
+                (TokKind::Space, " ".to_owned()),
+                (TokKind::Ident, "_a9".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_string_or_comment_is_one_token_and_hides_its_brackets() {
+        assert_eq!(
+            shapes("\"a\\\"b\" `raw` '// c' /* x */ y"),
+            vec![
+                (TokKind::Str, "\"a\\\"b\"".to_owned()),
+                (TokKind::Space, " ".to_owned()),
+                (TokKind::Str, "`raw`".to_owned()),
+                (TokKind::Space, " ".to_owned()),
+                (TokKind::Str, "'// c'".to_owned()),
+                (TokKind::Space, " ".to_owned()),
+                (TokKind::Comment, "/* x */".to_owned()),
+                (TokKind::Space, " ".to_owned()),
+                (TokKind::Ident, "y".to_owned()),
+            ]
+        );
+        for unterminated in ["\"abc", "`raw", "/* rest", "// rest"] {
+            let toks = tokenize(unterminated);
+            assert_eq!(toks.len(), 1, "{unterminated} is one run");
+            assert_eq!(toks[0].end, unterminated.len());
+        }
+    }
+
+    #[test]
+    fn the_run_predicates_own_their_byte_classes() {
+        assert_eq!(scan_run(b"  \tx", 0, is_space_byte), 3);
+        assert_eq!(scan_run(b"\n", 0, is_space_byte), 0);
+        assert_eq!(scan_run(b"ab)c", 0, is_ident_byte), 2);
+        assert_eq!(scan_run(b"1.5_x)", 0, is_number_byte), 5);
+        assert_eq!(scan_run(b"", 0, is_ident_byte), 0);
+    }
+
+    #[test]
+    fn a_brace_inside_a_string_does_not_close_the_body() {
+        let src = "package example\n\nfunc f() {\n\ts := \"}\"\n\tc := /* { */ 1\n\treturn\n}\n";
+        let syms = collect_symbols(src).expect("parse");
+        assert_eq!(syms.len(), 1, "one function, trivia aside");
+        assert_eq!(syms[0].name, "f");
     }
 }

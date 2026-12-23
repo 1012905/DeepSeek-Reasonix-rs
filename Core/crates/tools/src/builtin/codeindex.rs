@@ -260,6 +260,19 @@ fn skip_dir(name: &str) -> bool {
     )
 }
 
+/// A symbol survives the filter when its kind matches and the query shows up in
+/// the name, the parent, or the signature; an empty filter matches everything.
+fn symbol_matches(s: &CodeSymbol, kind: &str, query: &str) -> bool {
+    if !kind.trim().is_empty() && !s.kind.eq_ignore_ascii_case(kind.trim()) {
+        return false;
+    }
+    if query.trim().is_empty() {
+        return true;
+    }
+    let hay = format!("{} {} {}", s.name, s.parent, s.signature).to_lowercase();
+    hay.contains(&query.trim().to_lowercase())
+}
+
 /// The code_index tool. Scopes mirror Go's `codeIndex` fields.
 pub struct CodeIndexTool {
     pub net_roots: Vec<String>,
@@ -322,31 +335,7 @@ impl CodeIndexTool {
 
         let mut files: Vec<String> = Vec::new();
         if info.is_dir() {
-            let confine = WalkConfine::new(&self.forbid_roots, &self.read_roots, &rp.path);
-            let root = rp.path.clone();
-            let _ = walk_dir(&root, &mut |e| {
-                if e.err.is_some() {
-                    return Ok(WalkFlow::Continue);
-                }
-                if e.is_dir {
-                    if confine.blocked(&e.path, Some((&e.name, e.is_dir, e.is_regular))) {
-                        return Ok(WalkFlow::SkipDir);
-                    }
-                    if e.path != root && skip_dir(&e.name) {
-                        return Ok(WalkFlow::SkipDir);
-                    }
-                    return Ok(WalkFlow::Continue);
-                }
-                if !confine.blocked(&e.path, Some((&e.name, e.is_dir, e.is_regular)))
-                    && supported_file(&e.path)
-                {
-                    files.push(e.path.clone());
-                    if files.len() >= CODE_INDEX_MAX_FILES {
-                        return Ok(WalkFlow::SkipAll);
-                    }
-                }
-                Ok(WalkFlow::Continue)
-            });
+            files = self.walk_indexable_files(&rp.path);
         } else if supported_file(&rp.path) {
             files.push(rp.path.clone());
         }
@@ -362,17 +351,7 @@ impl CodeIndexTool {
             }
         }
 
-        symbols.retain(|s| {
-            let kind_ok = kind.trim().is_empty() || s.kind.eq_ignore_ascii_case(kind.trim());
-            if !kind_ok {
-                return false;
-            }
-            if query.trim().is_empty() {
-                return true;
-            }
-            let hay = format!("{} {} {}", s.name, s.parent, s.signature).to_lowercase();
-            hay.contains(&query.trim().to_lowercase())
-        });
+        symbols.retain(|s| symbol_matches(s, kind, query));
 
         symbols.sort_by(|a, b| {
             a.file
@@ -385,6 +364,38 @@ impl CodeIndexTool {
             symbols.truncate(limit);
         }
         Ok(format_symbols(&symbols, truncated))
+    }
+
+    /// Every indexable file under `root`, in walk order and capped: a confined
+    /// or noise directory is pruned, an unreadable entry is passed over, and the
+    /// walk stops at the cap instead of enumerating the rest.
+    fn walk_indexable_files(&self, root: &str) -> Vec<String> {
+        let confine = WalkConfine::new(&self.forbid_roots, &self.read_roots, root);
+        let mut files: Vec<String> = Vec::new();
+        let _ = walk_dir(root, &mut |e| {
+            if e.err.is_some() {
+                return Ok(WalkFlow::Continue);
+            }
+            if e.is_dir {
+                if confine.blocked(&e.path, Some((&e.name, e.is_dir, e.is_regular))) {
+                    return Ok(WalkFlow::SkipDir);
+                }
+                if e.path != root && skip_dir(&e.name) {
+                    return Ok(WalkFlow::SkipDir);
+                }
+                return Ok(WalkFlow::Continue);
+            }
+            if !confine.blocked(&e.path, Some((&e.name, e.is_dir, e.is_regular)))
+                && supported_file(&e.path)
+            {
+                files.push(e.path.clone());
+                if files.len() >= CODE_INDEX_MAX_FILES {
+                    return Ok(WalkFlow::SkipAll);
+                }
+            }
+            Ok(WalkFlow::Continue)
+        });
+        files
     }
 
     fn parse_file(&self, path: &str) -> std::io::Result<Vec<CodeSymbol>> {

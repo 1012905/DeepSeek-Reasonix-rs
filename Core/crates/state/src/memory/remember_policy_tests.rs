@@ -435,3 +435,34 @@ fn remember_policy_reason_text_is_stable_and_typed() {
         assert_eq!(reason.to_string(), text);
     }
 }
+
+#[test]
+fn remember_policy_pair_scan_reads_padded_quoted_and_schemed_values() {
+    let tmp = tempdir();
+    let store = store_at(tmp.path());
+    for body in [
+        "api_key : 'abcdef123456789'",
+        "Authorization: Bearer abcdef",
+        "x, token = 9f8a7b",
+    ] {
+        let mut input = request();
+        input["body"] = json!(body);
+        let assessment = assess(&store, &input);
+        assert_eq!(
+            assessment.reason,
+            RememberReason::SensitiveContent,
+            "{body}: {assessment:?}"
+        );
+    }
+    for safe in [
+        "api_key = 'abc**def'",
+        "api_key =",
+        "monkey = banana",
+        "note : a plain sentence",
+    ] {
+        let mut input = request();
+        input["body"] = json!(safe);
+        let assessment = assess(&store, &input);
+        assert!(assessment.auto_allow, "{safe}: {assessment:?}");
+    }
+}

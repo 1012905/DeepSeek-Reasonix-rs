@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use reasonix_state::sessionstore::Session;
 use reasonix_state::sessionstore::compaction_state::{
-    COMPACTION_STATE_SCHEMA_CURRENT, CompactionState, ContextProjection, covered_prefix_hash,
-    load_compaction_state, save_compaction_state,
+    COMPACTION_STATE_SCHEMA_CURRENT, CompactionState, ContextMaintenanceReceipt, ContextProjection,
+    covered_prefix_hash, load_compaction_state, save_compaction_state,
 };
 use reasonix_state::store::naming::session_context;
 
@@ -596,4 +596,41 @@ fn fold_not_reused_notice_names_both_drops() {
     assert!(text.contains("another model or workspace"));
     assert!(fold_not_reused_notice(drop_reason::NONE).is_none());
     assert!(fold_not_reused_notice("").is_none());
+}
+
+// The kept-or-dropped read behind a restart: only these three signals survive.
+#[test]
+fn a_sidecar_survives_only_on_a_signal_it_carries() {
+    assert!(!super::maintenance_signal(&CompactionState::default()));
+    let covered = CompactionState {
+        projection: ContextProjection {
+            covered_prefix_hash: "prefix".to_owned(),
+            ..ContextProjection::default()
+        },
+        ..CompactionState::default()
+    };
+    assert!(super::maintenance_signal(&covered));
+    let legacy_blocked = CompactionState {
+        blocked_input_hash: "input".to_owned(),
+        ..CompactionState::default()
+    };
+    assert!(super::maintenance_signal(&legacy_blocked));
+    for status in ["blocked", "failed", "applied"] {
+        let receipt = CompactionState {
+            last_receipt: Some(ContextMaintenanceReceipt {
+                status: status.to_owned(),
+                ..ContextMaintenanceReceipt::default()
+            }),
+            ..CompactionState::default()
+        };
+        assert!(super::maintenance_signal(&receipt), "{status}");
+    }
+    let no_signal = CompactionState {
+        last_receipt: Some(ContextMaintenanceReceipt {
+            status: "skipped".to_owned(),
+            ..ContextMaintenanceReceipt::default()
+        }),
+        ..CompactionState::default()
+    };
+    assert!(!super::maintenance_signal(&no_signal));
 }

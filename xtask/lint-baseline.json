@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 233,
+    "complexity": 127,
     "css-important": 113,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -17,15 +17,6 @@
     "wire-parity": 0
   },
   "files": {
-    "Core/crates/acp/src/available_commands.rs": {
-      "complexity": 2
-    },
-    "Core/crates/agent/src/window/sidecar.rs": {
-      "complexity": 3
-    },
-    "Core/crates/cli/src/flags.rs": {
-      "complexity": 5
-    },
     "Core/crates/cli/src/route.rs": {
       "complexity": 11
     },
@@ -38,9 +29,6 @@
     "Core/crates/cli/src/run_cmd.rs": {
       "complexity": 12
     },
-    "Core/crates/cli/src/serve_cmd.rs": {
-      "complexity": 1
-    },
     "Core/crates/config/src/mutator.rs": {
       "complexity": 15
     },
@@ -49,15 +37,6 @@
     },
     "Core/crates/contract/src/event.rs": {
       "complexity": 17
-    },
-    "Core/crates/core/src/filepath.rs": {
-      "complexity": 1
-    },
-    "Core/crates/core/src/secrets/redact.rs": {
-      "complexity": 12
-    },
-    "Core/crates/core/src/shellparse.rs": {
-      "complexity": 14
     },
     "Core/crates/safety/src/shellsafe.rs": {
       "complexity": 1
@@ -71,35 +50,8 @@
     "Core/crates/serve/src/router.rs": {
       "function-size": 90
     },
-    "Core/crates/state/src/checkpoint/path_clean.rs": {
-      "complexity": 1
-    },
     "Core/crates/state/src/memory/error.rs": {
       "complexity": 13
-    },
-    "Core/crates/state/src/memory/remember_policy.rs": {
-      "complexity": 6
-    },
-    "Core/crates/state/src/memory/save.rs": {
-      "complexity": 7
-    },
-    "Core/crates/state/src/sessionstore/eventlog/probe.rs": {
-      "complexity": 2
-    },
-    "Core/crates/state/src/sessionstore/eventlog/replay.rs": {
-      "complexity": 5
-    },
-    "Core/crates/state/src/sessionstore/session/save.rs": {
-      "complexity": 21
-    },
-    "Core/crates/tools/src/builtin/codeindex.rs": {
-      "complexity": 2
-    },
-    "Core/crates/tools/src/builtin/globengine.rs": {
-      "complexity": 12
-    },
-    "Core/crates/tools/src/builtin/goscan.rs": {
-      "complexity": 12
     },
     "GUI/apps/reasonix-studio-host/src/args.rs": {
       "complexity": 4

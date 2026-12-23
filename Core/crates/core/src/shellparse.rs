@@ -260,42 +260,7 @@ impl<'a> P<'a> {
                         return Err("unexpected ';;'".to_string());
                     }
                 }
-                b'&' => match self.peek_at(1) {
-                    Some(b'&') => {
-                        self.pos += 2;
-                        cur.ends_at(self.pos - 2);
-                        cur.join = Join::And;
-                        parsed.stmts.push(std::mem::take(&mut cur));
-                    }
-                    Some(b'>') => {
-                        let op_start = self.pos;
-                        self.pos += 1;
-                        let op = if self.peek_at(1) == Some(b'>') {
-                            self.pos += 2;
-                            "&>>"
-                        } else {
-                            self.pos += 1;
-                            "&>"
-                        };
-                        let target = self.lex_redirect_target()?;
-                        cur.redirs.push(RawRedir {
-                            fd: None,
-                            op,
-                            target,
-                            span: (op_start, self.pos),
-                        });
-                    }
-                    _ => {
-                        if cur.is_empty() {
-                            return Err("unexpected '&'".to_string());
-                        }
-                        cur.ends_at(self.pos);
-                        cur.background = true;
-                        cur.join = Join::Sequence;
-                        parsed.stmts.push(std::mem::take(&mut cur));
-                        self.pos += 1;
-                    }
-                },
+                b'&' => self.parse_ampersand(&mut cur, &mut parsed)?,
                 b'|' => {
                     let (join, width) = if self.peek_at(1) == Some(b'|') {
                         (Join::Or, 2)
@@ -342,39 +307,87 @@ impl<'a> P<'a> {
                     }
                     cur.ends_at(self.pos);
                 }
-                _ => {
-                    if c.is_ascii_digit()
-                        && let Some(fd) = self.try_io_number()
-                    {
-                        if cur.is_empty() {
-                            cur.starts_at(self.pos);
-                        }
-                        let redir = self.lex_redirect_and_heredoc(Some(fd), &mut pending)?;
-                        cur.redirs.push(redir);
-                        cur.ends_at(self.pos);
-                        continue;
-                    }
-                    let word_start = self.pos;
-                    let word = self.lex_word()?;
-                    if cur.words.is_empty()
-                        && cur.redirs.is_empty()
-                        && !cur.ctrl
-                        && is_reserved(&word)
-                    {
-                        cur.ctrl = true;
-                        if matches!(&word[..], [WordPart::Lit(w)] if w == "!") {
-                            cur.negated = true;
-                        }
-                        continue;
-                    }
-                    if cur.is_empty() {
-                        cur.starts_at(word_start);
-                    }
-                    cur.words.push(word);
-                    cur.ends_at(self.pos);
-                }
+                _ => self.parse_word_or_io(c, &mut cur, &mut pending)?,
             }
         }
+    }
+
+    /// `&&` joins, `&>` and `&>>` redirect, a lone `&` backgrounds the statement
+    /// and closes it.
+    fn parse_ampersand(&mut self, cur: &mut RawStmt, parsed: &mut Parsed) -> Result<(), String> {
+        match self.peek_at(1) {
+            Some(b'&') => {
+                self.pos += 2;
+                cur.ends_at(self.pos - 2);
+                cur.join = Join::And;
+                parsed.stmts.push(std::mem::take(cur));
+            }
+            Some(b'>') => {
+                let op_start = self.pos;
+                self.pos += 1;
+                let op = if self.peek_at(1) == Some(b'>') {
+                    self.pos += 2;
+                    "&>>"
+                } else {
+                    self.pos += 1;
+                    "&>"
+                };
+                let target = self.lex_redirect_target()?;
+                cur.redirs.push(RawRedir {
+                    fd: None,
+                    op,
+                    target,
+                    span: (op_start, self.pos),
+                });
+            }
+            _ => {
+                if cur.is_empty() {
+                    return Err("unexpected '&'".to_string());
+                }
+                cur.ends_at(self.pos);
+                cur.background = true;
+                cur.join = Join::Sequence;
+                parsed.stmts.push(std::mem::take(cur));
+                self.pos += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// A digit-led file descriptor opens a redirect; anything else is a word,
+    /// and a leading reserved word makes the statement a control one.
+    fn parse_word_or_io(
+        &mut self,
+        c: u8,
+        cur: &mut RawStmt,
+        pending: &mut Vec<(String, bool)>,
+    ) -> Result<(), String> {
+        if c.is_ascii_digit()
+            && let Some(fd) = self.try_io_number()
+        {
+            if cur.is_empty() {
+                cur.starts_at(self.pos);
+            }
+            let redir = self.lex_redirect_and_heredoc(Some(fd), pending)?;
+            cur.redirs.push(redir);
+            cur.ends_at(self.pos);
+            return Ok(());
+        }
+        let word_start = self.pos;
+        let word = self.lex_word()?;
+        if cur.words.is_empty() && cur.redirs.is_empty() && !cur.ctrl && is_reserved(&word) {
+            cur.ctrl = true;
+            if matches!(&word[..], [WordPart::Lit(w)] if w == "!") {
+                cur.negated = true;
+            }
+            return Ok(());
+        }
+        if cur.is_empty() {
+            cur.starts_at(word_start);
+        }
+        cur.words.push(word);
+        cur.ends_at(self.pos);
+        Ok(())
     }
 
     fn try_io_number(&mut self) -> Option<String> {
@@ -690,101 +703,7 @@ impl<'a> P<'a> {
                     return Ok(out);
                 }
                 b'\\' => {
-                    let esc = match self.peek_at(1) {
-                        None => return Err("unterminated ANSI-C string".to_string()),
-                        Some(b'\n') => {
-                            self.pos += 2;
-                            continue;
-                        }
-                        Some(b'\\') => {
-                            self.pos += 2;
-                            '\\'.to_string()
-                        }
-                        Some(b'\'') => {
-                            self.pos += 2;
-                            "'".to_string()
-                        }
-                        Some(b'"') => {
-                            self.pos += 2;
-                            "\"".to_string()
-                        }
-                        Some(b'a') => {
-                            self.pos += 2;
-                            "\x07".to_string()
-                        }
-                        Some(b'b') => {
-                            self.pos += 2;
-                            "\x08".to_string()
-                        }
-                        Some(b'e') => {
-                            self.pos += 2;
-                            "\x1b".to_string()
-                        }
-                        Some(b'f') => {
-                            self.pos += 2;
-                            "\x0c".to_string()
-                        }
-                        Some(b'n') => {
-                            self.pos += 2;
-                            "\n".to_string()
-                        }
-                        Some(b'r') => {
-                            self.pos += 2;
-                            "\r".to_string()
-                        }
-                        Some(b't') => {
-                            self.pos += 2;
-                            "\t".to_string()
-                        }
-                        Some(b'v') => {
-                            self.pos += 2;
-                            "\x0b".to_string()
-                        }
-                        Some(b'c') => {
-                            let ctrl = self
-                                .peek_at(2)
-                                .ok_or_else(|| "unterminated ANSI-C string".to_string())?;
-                            self.pos += 3;
-                            ((ctrl & 0x1f) as char).to_string()
-                        }
-                        Some(b'x') => {
-                            self.pos += 2;
-                            let (val, _) = self.take_hex(2);
-                            char::from_u32(val & 0xff).unwrap_or('\u{fffd}').to_string()
-                        }
-                        Some(u @ (b'u' | b'U')) => {
-                            let want = if u == b'U' { 8 } else { 4 };
-                            self.pos += 2;
-                            let (val, n) = self.take_hex(want);
-                            if n == want {
-                                char::from_u32(val).unwrap_or('\u{fffd}').to_string()
-                            } else {
-                                '\u{fffd}'.to_string()
-                            }
-                        }
-                        Some(d) if d.is_ascii_digit() => {
-                            self.pos += 1;
-                            let mut val: u32 = 0;
-                            let mut n = 0;
-                            while n < 3 {
-                                match self.peek() {
-                                    Some(o) if (b'0'..=b'7').contains(&o) => {
-                                        val = val * 8 + (o - b'0') as u32;
-                                        self.pos += 1;
-                                        n += 1;
-                                    }
-                                    _ => break,
-                                }
-                            }
-                            char::from_u32(val & 0xff).unwrap_or('\u{fffd}').to_string()
-                        }
-                        Some(_) => {
-                            let n = self.char_at(self.pos + 1);
-                            self.pos += 1 + n.len_utf8();
-                            format!("\\{n}")
-                        }
-                    };
-                    out.push_str(&esc);
+                    out.push_str(&self.ansi_c_escape()?);
                 }
                 _ => {
                     let ch = self.char_at(self.pos);
@@ -793,6 +712,110 @@ impl<'a> P<'a> {
                 }
             }
         }
+    }
+
+    /// The text one ANSI-C escape stands for, advancing past its bytes.
+    fn ansi_c_escape(&mut self) -> Result<String, String> {
+        let esc = match self.peek_at(1) {
+            None => return Err("unterminated ANSI-C string".to_string()),
+            Some(b'\n') => {
+                self.pos += 2;
+                String::new()
+            }
+            Some(b'\\') => {
+                self.pos += 2;
+                '\\'.to_string()
+            }
+            Some(b'\'') => {
+                self.pos += 2;
+                "'".to_string()
+            }
+            Some(b'"') => {
+                self.pos += 2;
+                "\"".to_string()
+            }
+            Some(b'a') => {
+                self.pos += 2;
+                "\x07".to_string()
+            }
+            Some(b'b') => {
+                self.pos += 2;
+                "\x08".to_string()
+            }
+            Some(b'e') => {
+                self.pos += 2;
+                "\x1b".to_string()
+            }
+            Some(b'f') => {
+                self.pos += 2;
+                "\x0c".to_string()
+            }
+            Some(b'n') => {
+                self.pos += 2;
+                "\n".to_string()
+            }
+            Some(b'r') => {
+                self.pos += 2;
+                "\r".to_string()
+            }
+            Some(b't') => {
+                self.pos += 2;
+                "\t".to_string()
+            }
+            Some(b'v') => {
+                self.pos += 2;
+                "\x0b".to_string()
+            }
+            Some(b'c') => {
+                let ctrl = self
+                    .peek_at(2)
+                    .ok_or_else(|| "unterminated ANSI-C string".to_string())?;
+                self.pos += 3;
+                ((ctrl & 0x1f) as char).to_string()
+            }
+            Some(b'x') => {
+                self.pos += 2;
+                let (val, _) = self.take_hex(2);
+                char::from_u32(val & 0xff).unwrap_or('\u{fffd}').to_string()
+            }
+            Some(u @ (b'u' | b'U')) => {
+                let want = if u == b'U' { 8 } else { 4 };
+                self.pos += 2;
+                let (val, n) = self.take_hex(want);
+                if n == want {
+                    char::from_u32(val).unwrap_or('\u{fffd}').to_string()
+                } else {
+                    '\u{fffd}'.to_string()
+                }
+            }
+            Some(d) if d.is_ascii_digit() => {
+                self.pos += 1;
+                self.take_octal_escape()
+            }
+            Some(_) => {
+                let n = self.char_at(self.pos + 1);
+                self.pos += 1 + n.len_utf8();
+                format!("\\{n}")
+            }
+        };
+        Ok(esc)
+    }
+
+    /// Up to three octal digits, wrapped to the byte the shell would store.
+    fn take_octal_escape(&mut self) -> String {
+        let mut val: u32 = 0;
+        let mut n = 0;
+        while n < 3 {
+            match self.peek() {
+                Some(o) if (b'0'..=b'7').contains(&o) => {
+                    val = val * 8 + (o - b'0') as u32;
+                    self.pos += 1;
+                    n += 1;
+                }
+                _ => break,
+            }
+        }
+        char::from_u32(val & 0xff).unwrap_or('\u{fffd}').to_string()
     }
 
     fn take_hex(&mut self, want: usize) -> (u32, usize) {
@@ -1662,5 +1685,108 @@ mod tests {
         assert_eq!(StaticReason::Expansion.as_str(), "shell expansion");
         let err = StaticRejectError::new(StaticReason::Control);
         assert_eq!(err.to_string(), "shell control syntax");
+    }
+
+    #[test]
+    fn every_ampersand_shape_keeps_its_own_meaning() {
+        let parsed = parse("a && b").unwrap_or_else(|err| panic!("parse: {err}"));
+        assert_eq!(parsed.stmts.len(), 2);
+        assert_eq!(parsed.stmts[0].join, Join::And);
+        assert_eq!(parsed.stmts[1].join, Join::None);
+
+        let parsed = parse("a &> f").unwrap_or_else(|err| panic!("parse: {err}"));
+        assert_eq!(parsed.stmts.len(), 1);
+        assert_eq!(parsed.stmts[0].redirs.len(), 1);
+        assert_eq!(parsed.stmts[0].redirs[0].op, "&>");
+        assert_eq!(parsed.stmts[0].redirs[0].fd, None);
+
+        let parsed = parse("a &>> f").unwrap_or_else(|err| panic!("parse: {err}"));
+        assert_eq!(parsed.stmts[0].redirs[0].op, "&>>");
+
+        let parsed = parse("a &").unwrap_or_else(|err| panic!("parse: {err}"));
+        assert!(parsed.stmts[0].background);
+        assert_eq!(parsed.stmts[0].join, Join::Sequence);
+
+        assert_eq!(
+            parse("&").err().expect("a bare & opens no statement"),
+            "unexpected '&'"
+        );
+    }
+
+    #[test]
+    fn a_leading_fd_digit_opens_a_redirect_instead_of_a_word() {
+        let parsed = parse("2>err.log").unwrap_or_else(|err| panic!("parse: {err}"));
+        assert!(parsed.stmts[0].words.is_empty());
+        assert_eq!(parsed.stmts[0].redirs.len(), 1);
+        assert_eq!(parsed.stmts[0].redirs[0].fd.as_deref(), Some("2"));
+
+        let parsed = parse("2x").unwrap_or_else(|err| panic!("parse: {err}"));
+        assert_eq!(parsed.stmts[0].redirs.len(), 0);
+        assert_eq!(
+            static_word(&parsed.stmts[0].words[0]).as_deref(),
+            Some("2x")
+        );
+    }
+
+    #[test]
+    fn a_leading_reserved_word_marks_the_statement_control() {
+        let parsed = parse("! echo a").unwrap_or_else(|err| panic!("parse: {err}"));
+        assert!(parsed.stmts[0].ctrl);
+        assert!(parsed.stmts[0].negated);
+        assert_eq!(parsed.stmts[0].words.len(), 2);
+
+        let parsed = parse("if echo a").unwrap_or_else(|err| panic!("parse: {err}"));
+        assert!(parsed.stmts[0].ctrl);
+        assert!(!parsed.stmts[0].negated);
+
+        let parsed = parse("echo a b").unwrap_or_else(|err| panic!("parse: {err}"));
+        assert!(!parsed.stmts[0].ctrl);
+        assert_eq!(parsed.stmts[0].words.len(), 3);
+    }
+
+    #[test]
+    fn ansic_escapes_resolve_to_their_text() {
+        let table: &[(&str, &str)] = &[
+            (r"echo $'a\tb'", "a\tb"),
+            (r"echo $'a\\b'", "a\\b"),
+            (r"echo $'a\'b'", "a'b"),
+            (r#"echo $'a\"b'"#, "a\"b"),
+            (r"echo $'a\ab'", "a\u{7}b"),
+            (r"echo $'a\bb'", "a\u{8}b"),
+            (r"echo $'a\eb'", "a\u{1b}b"),
+            (r"echo $'a\fb'", "a\u{c}b"),
+            (r"echo $'a\nb'", "a\nb"),
+            (r"echo $'a\rb'", "a\rb"),
+            (r"echo $'a\vb'", "a\u{b}b"),
+            (r"echo $'a\cb'", "a\u{2}"),
+            (r"echo $'a\x41b'", "aAb"),
+            (r"echo $'a\u0041b'", "aAb"),
+            (r"echo $'a\U00000041b'", "aAb"),
+            (r"echo $'a\101b'", "aAb"),
+            (r"echo $'a\qb'", "a\\qb"),
+        ];
+        for (command, want) in table {
+            let (argv, malformed) = static_fields(command);
+            assert_eq!(malformed, "", "{command}");
+            assert_eq!(argv, ["echo", *want], "{command}");
+        }
+        // A backslash-newline is a splice: it contributes nothing at all.
+        let (argv, malformed) = static_fields("echo $'a\\\nb'");
+        assert_eq!(malformed, "");
+        assert_eq!(argv, ["echo", "ab"]);
+        // An escape that swallows the terminator is still unterminated.
+        let (argv, malformed) = static_fields(r"echo $'a\");
+        assert_ne!(malformed, "");
+        assert!(argv.is_empty() || argv.len() == 1);
+    }
+
+    #[test]
+    fn an_octal_escape_stops_after_three_digits() {
+        let (argv, malformed) = static_fields(r"echo $'\1011'");
+        assert_eq!(malformed, "");
+        assert_eq!(argv, ["echo", "A1"]);
+        let (argv, malformed) = static_fields(r"echo $'\778'");
+        assert_eq!(malformed, "");
+        assert_eq!(argv, ["echo", "?8"]);
     }
 }

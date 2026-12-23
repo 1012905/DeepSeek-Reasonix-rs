@@ -12,7 +12,7 @@ use super::model::{
     normalize_galaxy, normalize_importance, normalize_subject_key, one_line, one_line_bytes,
     present_memory_time, resolve_activation,
 };
-use super::paths::{parse_memory_reference, safe_join, same_dir, slug};
+use super::paths::{MemoryReference, parse_memory_reference, safe_join, same_dir, slug};
 use super::read::{fact_entries, find_active, find_active_in_dir, load_memory, snapshot_revision};
 use super::render::render;
 
@@ -51,30 +51,15 @@ pub(crate) fn save_with_options(
     if !input_id.is_empty() && !exists {
         return Err(Error::IdNotFound { id: input_id });
     }
-    if options.require_expected_revision {
-        let actual = if exists { existing.revision } else { 0 };
-        if actual != options.expected_revision {
-            return Err(Error::RevisionConflict {
-                expected: options.expected_revision,
-                found: actual,
-            });
-        }
+    if let Some(conflict) = revision_conflict(&options, exists, existing.revision) {
+        return Err(conflict);
     }
     if options.require_create && exists {
         return Err(Error::AlreadyExists {
             name: existing.name,
         });
     }
-    if input_ref.raw.is_empty() {
-        if !exists {
-            return Err(Error::NameMissing);
-        }
-        memory.name = existing.name.clone();
-    } else if exists && input_id.is_empty() {
-        memory.name = existing.name.clone();
-    } else {
-        memory.name = input_ref.name;
-    }
+    memory.name = chosen_name(&input_ref, &existing, exists, &input_id)?;
     memory.name = slug(&memory.name);
     if memory.name.is_empty() {
         return Err(Error::InvalidName);
@@ -116,23 +101,7 @@ pub(crate) fn save_with_options(
         });
     }
     if input_id.is_empty() && !input_ref.qualified {
-        for other_dir in store.dirs() {
-            if other_dir.as_os_str().is_empty() || same_dir(&other_dir, &dir) {
-                continue;
-            }
-            let (duplicate, _, duplicate_exists) =
-                find_active_in_dir(&other_dir, &memory.name, store.scope_for_dir(&other_dir))?;
-            if duplicate_exists && duplicate.id != memory.id {
-                return Err(Error::NameActiveInTwoScopes {
-                    name: memory.name.clone(),
-                    first_id: memory.id.clone(),
-                    first_scope: scope,
-                    second_scope: duplicate.resolved_scope(),
-                    second_id: duplicate.id,
-                    qualified: format!("{}/{}", scope.as_str(), memory.name),
-                });
-            }
-        }
+        reject_cross_scope_duplicate(store, &memory, &dir, scope)?;
     }
     let path = safe_join(&dir, &format!("{}.md", memory.name))?;
     if exists {
@@ -148,6 +117,67 @@ pub(crate) fn save_with_options(
         memory,
         previous: exists.then(|| Box::new(existing)),
     })
+}
+
+/// The name this save writes: an update keeps the stored name, and a reference
+/// that carries no name is only a save when the record already exists.
+fn chosen_name(
+    input_ref: &MemoryReference,
+    existing: &Memory,
+    exists: bool,
+    input_id: &str,
+) -> Result<String, Error> {
+    if input_ref.raw.is_empty() {
+        if !exists {
+            return Err(Error::NameMissing);
+        }
+        return Ok(existing.name.clone());
+    }
+    if exists && input_id.is_empty() {
+        return Ok(existing.name.clone());
+    }
+    Ok(input_ref.name.clone())
+}
+
+/// A save that promises a revision loses when the stored one differs; a record
+/// that does not exist yet is revision zero.
+fn revision_conflict(options: &SaveOptions, exists: bool, actual: i64) -> Option<Error> {
+    let found = if exists { actual } else { 0 };
+    if !options.require_expected_revision || options.expected_revision == found {
+        return None;
+    }
+    Some(Error::RevisionConflict {
+        expected: options.expected_revision,
+        found,
+    })
+}
+
+/// One name cannot live in two scopes: an unqualified write would otherwise be
+/// resolved by whichever store directory sorts first.
+fn reject_cross_scope_duplicate(
+    store: &Store,
+    memory: &Memory,
+    dir: &Path,
+    scope: FactScope,
+) -> Result<(), Error> {
+    for other_dir in store.dirs() {
+        if other_dir.as_os_str().is_empty() || same_dir(&other_dir, dir) {
+            continue;
+        }
+        let (duplicate, _, duplicate_exists) =
+            find_active_in_dir(&other_dir, &memory.name, store.scope_for_dir(&other_dir))?;
+        if duplicate_exists && duplicate.id != memory.id {
+            return Err(Error::NameActiveInTwoScopes {
+                name: memory.name.clone(),
+                first_id: memory.id.clone(),
+                first_scope: scope,
+                second_scope: duplicate.resolved_scope(),
+                second_id: duplicate.id,
+                qualified: format!("{}/{}", scope.as_str(), memory.name),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn inherit_on_update(mut memory: Memory, existing: &Memory, clear_expiry: bool) -> Memory {
