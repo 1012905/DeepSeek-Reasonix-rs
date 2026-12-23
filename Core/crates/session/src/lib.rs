@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adjudication;
+pub mod capability_scope;
 pub mod conflict_diagnostic;
 pub mod context_view;
 pub mod controller;
