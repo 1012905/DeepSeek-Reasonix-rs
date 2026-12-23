@@ -19,6 +19,9 @@ use reasonix_session::controller::Controller;
 use reasonix_session::turns::{SubmitRefusal, TurnController, TurnControllerParts};
 use reasonix_tools::Registry;
 
+mod support;
+use support::{HANG_GUARD, Wake};
+
 /// HTTP/1.1 chunked SSE response around the given data frames.
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -85,6 +88,7 @@ async fn serve_hanging_stream() -> String {
 struct Recorder {
     events: Mutex<Vec<Event>>,
     recalls: Mutex<Vec<MemoryRecallAudit>>,
+    wake: Wake,
 }
 
 impl Recorder {
@@ -102,15 +106,24 @@ impl Recorder {
             .filter(|e| e.kind == name)
             .collect()
     }
+
+    /// Blocks until one recorded read of `probe` succeeds. The guard bounds a
+    /// livelock only; one hung test costs the whole CI job, hiding every later
+    /// crate's result, so the recorded state has to be what decides.
+    async fn await_recorded<T>(&self, probe: impl FnMut() -> Option<T>) -> Option<T> {
+        self.wake.wait_for(HANG_GUARD, probe).await
+    }
 }
 
 impl Sink for Recorder {
     fn emit(&self, e: Event) {
         self.events.lock().expect("recorder lock").push(e);
+        self.wake.emitted();
     }
 
     fn record_memory_recall(&self, audit: MemoryRecallAudit) {
         self.recalls.lock().expect("recorder lock").push(audit);
+        self.wake.emitted();
     }
 }
 
@@ -259,13 +272,14 @@ async fn a_cancelled_provider_turn_keeps_its_projection_without_repeating_the_au
         let ctrl = ctrl.clone();
         async move { ctrl.submit("Explain the quartz cache").await }
     });
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while recorder.recalls.lock().expect("recalls").is_empty() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the memory recall never reached the sink");
+    if recorder
+        .await_recorded(|| (!recorder.recalls.lock().expect("recalls").is_empty()).then_some(()))
+        .await
+        .is_none()
+    {
+        ctrl.cancel();
+        panic!("no memory recall reached the sink within the guard");
+    }
     ctrl.cancel();
     assert!(first.await.expect("join").expect("turn").cancelled);
     assert_eq!(recorder.recalls.lock().expect("recalls").len(), 1);
@@ -456,16 +470,18 @@ async fn a_running_turn_refuses_a_second_submit_and_cancel_ends_the_first() {
         let ctrl = ctrl.clone();
         async move { ctrl.submit("in flight").await }
     });
-    // The turn is admitted once the agent machine reports it running. An
-    // unbounded poll here livelocks the test, and one hung test costs the whole
-    // CI job: every later crate's result goes unreported.
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !ctrl.running() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the turn never reported running");
+    // The turn announces itself only after the agent marks it running, so the
+    // recorded frame carries the admission a `running()` poll waits for. The
+    // guard bounds a livelock; one hung test costs the whole CI job.
+    if recorder
+        .await_recorded(|| (!recorder.events_of(kind::TURN_STARTED).is_empty()).then_some(()))
+        .await
+        .is_none()
+    {
+        ctrl.cancel();
+        panic!("the turn never announced itself within the guard");
+    }
+    assert!(ctrl.running(), "the announced turn owns the session");
     assert!(matches!(
         ctrl.submit("while busy").await,
         Err(SubmitRefusal::Busy)

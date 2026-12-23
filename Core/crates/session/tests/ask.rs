@@ -17,6 +17,9 @@ use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_session::turns::{TurnController, TurnControllerParts};
 use reasonix_tools::Registry;
 
+mod support;
+use support::{HANG_GUARD, PROMPT_DEADLINE, Wake};
+
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(
@@ -60,6 +63,7 @@ async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
 #[derive(Default)]
 struct Recorder {
     events: Mutex<Vec<Event>>,
+    wake: Wake,
 }
 
 impl Recorder {
@@ -76,11 +80,21 @@ impl Recorder {
             .cloned()
             .collect()
     }
+
+    /// The first recorded `ask_request`, once the gate emits it.
+    async fn await_ask_event(&self) -> Option<Event> {
+        self.wake
+            .wait_for(HANG_GUARD, || {
+                self.events_of("ask_request").into_iter().next()
+            })
+            .await
+    }
 }
 
 impl Sink for Recorder {
     fn emit(&self, e: Event) {
         self.events.lock().expect("recorder lock").push(e);
+        self.wake.emitted();
     }
 
     fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
@@ -148,27 +162,21 @@ async fn a_model_issued_ask_is_answered_and_its_selections_reach_the_model() {
         rec.clone(),
         Some(ApprovalConfig {
             mode: mode::ASK,
-            timeout: Duration::from_secs(5),
+            timeout: PROMPT_DEADLINE,
         }),
     );
     assert!(ctrl.interactive_approval());
 
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
-    // The deadline is load-bearing: an unbounded poll livelocks the test, and
-    // one hung test costs the whole CI job, hiding every later crate's result.
-    let poll_rec = rec.clone();
-    let (id, question) = tokio::time::timeout(Duration::from_secs(10), async move {
-        loop {
-            let asks = poll_rec.events_of("ask_request");
-            if let Some(a) = asks.first().and_then(|e| e.ask.as_ref()) {
-                break (a.id.clone(), a.questions[0].clone());
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("an ask_request reached the recorder");
+    // The guard bounds a livelock only: one hung test costs the whole CI job,
+    // hiding every later crate's result, while the recorded event decides.
+    let Some(ask) = rec.await_ask_event().await.and_then(|e| e.ask) else {
+        ctrl.cancel();
+        panic!("no ask_request reached the recorder within the guard");
+    };
+    let id = ask.id.clone();
+    let question = ask.questions[0].clone();
     assert_eq!(question.id, "q1", "the tool assigns stable question ids");
     assert_eq!(question.header, "Library");
 
@@ -225,7 +233,7 @@ async fn a_pending_ask_appears_in_the_snapshot_and_the_answer_lands() {
         rec.clone(),
         Some(ApprovalConfig {
             mode: mode::ASK,
-            timeout: Duration::from_secs(5),
+            timeout: PROMPT_DEADLINE,
         }),
     );
     assert!(
@@ -235,14 +243,10 @@ async fn a_pending_ask_appears_in_the_snapshot_and_the_answer_lands() {
 
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
-    let poll_rec = rec.clone();
-    tokio::time::timeout(Duration::from_secs(10), async move {
-        while poll_rec.events_of("ask_request").is_empty() {
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("an ask_request reached the recorder");
+    if rec.await_ask_event().await.is_none() {
+        ctrl.cancel();
+        panic!("no ask_request reached the recorder within the guard");
+    }
 
     // What a reconnecting frontend reads: the card it must re-render.
     let snapshot = ctrl.pending_prompts();
@@ -309,14 +313,10 @@ async fn an_unanswered_ask_stays_in_the_snapshot_until_the_host_skips_it() {
     );
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
-    let poll_rec = rec.clone();
-    tokio::time::timeout(Duration::from_secs(10), async move {
-        while poll_rec.events_of("ask_request").is_empty() {
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("an ask_request reached the recorder");
+    if rec.await_ask_event().await.is_none() {
+        ctrl.cancel();
+        panic!("no ask_request reached the recorder within the guard");
+    }
     assert_eq!(ctrl.pending_prompts().asks.len(), 1);
     let receipt = submission.await.expect("turn task").expect("admitted");
     assert!(receipt.error.is_none(), "the turn still completes");
