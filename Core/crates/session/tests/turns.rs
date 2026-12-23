@@ -47,33 +47,15 @@ fn usage_frame(prompt: i64, completion: i64, finish: &str) -> String {
     )
 }
 
-/// One-shot HTTP server answering each accepted connection with the next
-/// canned response, then closing.
+/// Canned relay answering each accepted connection with the next scripted
+/// response, then closing.
 async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
-    serve_responses_capturing(responses).await.0
+    reasonix_testkit::relay::scripted(responses).await.base
 }
 
 async fn serve_responses_capturing(responses: Vec<Vec<u8>>) -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let captured = requests.clone();
-    tokio::spawn(async move {
-        for response in responses {
-            let Ok((mut sock, _)) = listener.accept().await else {
-                break;
-            };
-            let mut buf = vec![0u8; 65536];
-            let read = sock.read(&mut buf).await.unwrap_or(0);
-            captured
-                .lock()
-                .expect("requests")
-                .push(buf[..read].to_vec());
-            sock.write_all(&response).await.ok();
-            sock.shutdown().await.ok();
-        }
-    });
-    (format!("http://{addr}"), requests)
+    let relay = reasonix_testkit::relay::scripted(responses).await;
+    (relay.base.clone(), relay.raws.clone())
 }
 
 /// A server whose response headers arrive so the stream starts, but whose

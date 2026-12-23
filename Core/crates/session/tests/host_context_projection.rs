@@ -12,9 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
 use reasonix_agent::approval::{ApprovalConfig, AskAnswer, mode};
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::seams::HostContext;
@@ -79,100 +76,13 @@ fn usage_frame(prompt: i64, completion: i64, finish: &str) -> String {
     )
 }
 
-fn find_head_end(buf: &[u8]) -> usize {
-    buf.windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|at| at + 4)
-        .unwrap_or(buf.len())
-}
-
-/// Whether the bytes so far complete an HTTP upload: a chunked body ends at
-/// its zero terminator, a sized body at its declared length.
-fn upload_complete(all: &[u8]) -> bool {
-    let head_end = find_head_end(all);
-    let head = String::from_utf8_lossy(&all[..head_end]).into_owned();
-    if head
-        .lines()
-        .any(|l| l.eq_ignore_ascii_case("transfer-encoding: chunked"))
-    {
-        return all.ends_with(b"0\r\n\r\n");
-    }
-    match head
-        .lines()
-        .find_map(|l| {
-            let (name, value) = l.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())?
-        })
-        .unwrap_or(0)
-    {
-        0 => true,
-        len => all.len() >= head_end + len,
-    }
-}
-
-fn decode_chunked(mut rest: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    while let Some(line_end) = rest.windows(2).position(|w| w == b"\r\n") {
-        let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..line_end]).trim(), 16)
-            .unwrap_or(0);
-        rest = &rest[line_end + 2..];
-        if size == 0 {
-            break;
-        }
-        let take = size.min(rest.len());
-        out.extend_from_slice(&rest[..take]);
-        rest = &rest[take..];
-        if rest.starts_with(b"\r\n") {
-            rest = &rest[2..];
-        }
-    }
-    out
-}
-
-/// One-shot server answering each connection with the next canned response,
+/// Canned relay answering each connection with the next canned response and
 /// recording each decoded request body. The block's bytes must be asserted on
 /// the transport, not on a struct in this process: that is where the model
 /// reads them.
 async fn serve_capturing(responses: Vec<Vec<u8>>) -> (String, Arc<Mutex<Vec<String>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    let bodies: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let sink = bodies.clone();
-    tokio::spawn(async move {
-        for response in responses {
-            let Ok((mut sock, _)) = listener.accept().await else {
-                break;
-            };
-            let mut buf = Vec::new();
-            let mut chunk = vec![0u8; 65536];
-            loop {
-                let n = sock.read(&mut chunk).await.unwrap_or(0);
-                if n > 0 {
-                    buf.extend_from_slice(&chunk[..n]);
-                }
-                if n == 0 || upload_complete(&buf) {
-                    break;
-                }
-            }
-            let head_end = find_head_end(&buf);
-            let head_text = String::from_utf8_lossy(&buf[..head_end]).into_owned();
-            let chunked = head_text
-                .lines()
-                .any(|l| l.eq_ignore_ascii_case("transfer-encoding: chunked"));
-            let raw = if chunked {
-                decode_chunked(&buf[head_end..])
-            } else {
-                buf[head_end..].to_vec()
-            };
-            sink.lock()
-                .expect("capture lock")
-                .push(String::from_utf8_lossy(&raw).into_owned());
-            sock.write_all(&response).await.ok();
-            sock.shutdown().await.ok();
-        }
-    });
-    (format!("http://{addr}"), bodies)
+    let relay = reasonix_testkit::relay::scripted(responses).await;
+    (relay.base.clone(), relay.texts.clone())
 }
 
 #[derive(Default)]

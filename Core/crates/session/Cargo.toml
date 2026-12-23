@@ -26,6 +26,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
+# The scripted relay seam the provider-boundary tests share.
+reasonix-testkit = { workspace = true }
 # Integration tests replay fixtures from disposable per-test directories.
 tempfile = { workspace = true }
 ruzstd = { workspace = true }

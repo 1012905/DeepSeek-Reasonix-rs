@@ -9,9 +9,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
 use reasonix_agent::approval::{ApprovalConfig, AskAnswer, mode};
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
@@ -73,21 +70,10 @@ fn usage_frame(prompt: i64, completion: i64, finish: &str) -> String {
     )
 }
 
+/// Canned relay answering each accepted connection with the next scripted
+/// response, then closing.
 async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        for response in responses {
-            let Ok((mut sock, _)) = listener.accept().await else {
-                break;
-            };
-            let mut buf = vec![0u8; 65536];
-            let _ = sock.read(&mut buf).await;
-            sock.write_all(&response).await.ok();
-            sock.shutdown().await.ok();
-        }
-    });
-    format!("http://{addr}")
+    reasonix_testkit::relay::scripted(responses).await.base
 }
 
 #[derive(Default)]
