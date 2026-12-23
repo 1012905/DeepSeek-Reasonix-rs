@@ -21,6 +21,7 @@ pub mod config_import;
 pub mod device;
 pub mod display_currency;
 pub mod eventstream;
+pub mod feedback;
 pub mod gate;
 pub mod guard;
 pub mod history;

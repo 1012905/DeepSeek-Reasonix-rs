@@ -268,6 +268,15 @@ mod tests {
         "/storage",
         "/storage/plan",
         "/storage/move",
+        // The feedback family (feedback.go:60-77): the env read, the reporter's own
+        // list, and the five writes the Studio pane drives.
+        "/feedback/env",
+        "/feedback/mine",
+        "/feedback",
+        "/feedback/{receipt}/reply",
+        "/feedback/{receipt}/seen",
+        "/feedback/promotion/ack",
+        "/feedback/{receipt}/withdraw",
         // The preset reads (agent_presets.go:19-49, :170-179): the catalog, one
         // identity's version, and its export. Writes stay unmounted (HOST-078).
         "/agent-presets",

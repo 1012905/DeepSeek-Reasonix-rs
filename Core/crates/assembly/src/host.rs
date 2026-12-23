@@ -761,6 +761,13 @@ fn build_launch_router(
             // None leaves the title machine to build_router, which builds it over
             // the host config; a fake model is injected only by serve's tests.
             title: None,
+            // This build ships no report client, so the mounted arms refuse
+            // feedback.disabled. The slot is launch-scoped while the active
+            // provider is per-runtime, so no boot snapshot is stated for it.
+            feedback: serve::feedback::FeedbackOptions {
+                service: None,
+                provider_kind: String::new(),
+            },
         },
         opts.token_mode,
     )

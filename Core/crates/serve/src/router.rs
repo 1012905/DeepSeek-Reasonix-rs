@@ -99,6 +99,10 @@ pub struct RouterConfig {
     /// resume. `None` builds one over `config_path` and `config_binding` —
     /// production needs no wiring for it, a test stands a fake model in.
     pub title: Option<Arc<crate::title_machine::TitleMachine>>,
+    /// The report client the feedback family answers through. `None` is Go's
+    /// retired channel (`boot/feedback.go:11`): the family stays mounted and
+    /// every service-backed arm refuses `feedback.disabled`.
+    pub feedback: crate::feedback::FeedbackOptions,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -165,6 +169,9 @@ pub(crate) struct RouterState {
     /// The one storage move this launch may run (Go `Server.moves`): the journal
     /// records a single operation, so a second move is refused, not queued.
     pub(crate) moves: Arc<crate::storage_routes::MoveTracker>,
+    /// The report client and the surface a report names, which the feedback
+    /// family answers through (Go `control.FeedbackOptions`).
+    pub(crate) feedback: crate::feedback::FeedbackOptions,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -318,6 +325,7 @@ pub(crate) fn build_router_with_auth(
         tree_changes,
         title,
         moves: Arc::new(crate::storage_routes::MoveTracker::default()),
+        feedback: cfg.feedback,
     };
 
     let routes = Router::new()
@@ -499,6 +507,9 @@ fn hub_families(routes: Router<RouterState>) -> Router<RouterState> {
         .merge(crate::studio_logs::studio_logs_routes())
         .merge(crate::usage::usage_routes())
         .merge(crate::storage_routes::storage_routes())
+        // Go registers the feedback family right after storage on the machine
+        // settings mux (`hub_settings.go:12-13`).
+        .merge(crate::feedback::feedback_routes())
         .merge(crate::remote::remote_routes())
         .merge(crate::agent_presets::agent_preset_routes())
 }

@@ -908,6 +908,39 @@ mod tests {
         }
     }
 
+    /// Go names only the three board arms host-only (`host_routes.go:20-22`); the
+    /// seven the shell drives sit on the machine-settings mux with no `hostReach`,
+    /// so this slice adds no row and neither table grows.
+    #[test]
+    fn the_feedback_family_stays_on_the_kernel_mux() {
+        for (method, path) in [
+            (Method::GET, "/feedback/env"),
+            (Method::GET, "/feedback/mine"),
+            (Method::POST, "/feedback"),
+            (Method::POST, "/feedback/r7/reply"),
+            (Method::POST, "/feedback/r7/seen"),
+            (Method::POST, "/feedback/promotion/ack"),
+            (Method::POST, "/feedback/r7/withdraw"),
+        ] {
+            assert!(
+                !host_only_route(&method, path) && !window_route(&method, path),
+                "{method} {path} belongs to the kernel mux, not a declared table"
+            );
+        }
+        // The board arms keep their classification while unmounted, so a later
+        // slice that mounts them starts from the row that is already here.
+        for (method, path) in [
+            (Method::GET, "/feedback/board/me"),
+            (Method::POST, "/feedback/board/join"),
+            (Method::POST, "/feedback/board/leave"),
+        ] {
+            assert!(
+                host_only_route(&method, path),
+                "{method} {path} sends the install's identity to a maintainer board"
+            );
+        }
+    }
+
     #[test]
     fn reach_marks_read_off_the_request() {
         let window = request(Method::GET, "/runtimes", None);
