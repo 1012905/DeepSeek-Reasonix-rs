@@ -22,6 +22,7 @@ pub mod fanout;
 pub mod git_reads;
 pub mod goal;
 pub mod hub;
+mod inbox_run;
 pub mod listing;
 pub mod maintenance;
 pub mod memory;

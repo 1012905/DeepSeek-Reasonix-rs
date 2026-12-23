@@ -416,6 +416,10 @@ impl Hub {
             policy: spec.policy.clone(),
             memory: Some(memory),
         });
+        // The runtime this open built drives its own durable queue (SESS-061):
+        // the driver names the controller it was built with, so a claimed
+        // follow-up runs as this runtime's next turn.
+        ctrl.bind_inbox_driver();
         if unconfigured {
             ctrl.mark_unconfigured_provider();
         }
