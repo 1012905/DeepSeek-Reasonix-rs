@@ -187,6 +187,13 @@ mod tests {
         "/workspace/prepare",
         "/workspace/prepare/{operation}",
         "/workspace/prepare/{operation}/cancel",
+        // The workspace git reads (commit.go:20-25).
+        "/changes",
+        "/changes/diff",
+        "/git/commit",
+        "/git/commit/diff",
+        "/workspace/git",
+        "/workspace/branches",
         "/submit",
         "/cancel",
         "/new",

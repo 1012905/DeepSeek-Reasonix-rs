@@ -168,6 +168,15 @@ pub const WORKSPACE_PREVIEW_NOT_TEXT: &str = "workspace.preview_not_text";
 pub const WORKSPACE_PREVIEW_UNSUPPORTED: &str = "workspace.preview_unsupported";
 pub const WORKSPACE_PREVIEW_CHANGED: &str = "workspace.preview_changed";
 pub const WORKSPACE_PREVIEW_FAILED: &str = "workspace.preview_failed";
+/// The workspace git reads' identities (serve/changes.go, git_commit_detail.go,
+/// branch.go), each already a shell i18n key (`i18n/kernel.ts:99-118`), so the
+/// dotted code is the contract.
+pub const GIT_REPO_UNKNOWN: &str = "git.repo_unknown";
+pub const GIT_COMMIT_BAD_ID: &str = "git.commit_bad_id";
+pub const GIT_COMMIT_UNKNOWN: &str = "git.commit_unknown";
+pub const GIT_COMMIT_READ_FAILED: &str = "git.commit_read_failed";
+pub const CHANGES_PATH_OUTSIDE_TREE: &str = "changes.path_outside_tree";
+pub const CHANGES_DIFF_FAILED: &str = "changes.diff_failed";
 pub const PROJECT_GRANTS_UNAVAILABLE: &str = "project_grants.unavailable";
 /// The legacy data folder a request named is absent, is not a directory, or
 /// cannot be listed; nothing was read from it.

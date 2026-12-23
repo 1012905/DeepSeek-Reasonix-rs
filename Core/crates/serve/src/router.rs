@@ -972,6 +972,12 @@ pub(crate) fn runtime_routes(
         workspaces: files_target.workspaces.clone(),
         worktrees,
     };
+    // The git reads ride the same controller as the file surface, so the `repo=`
+    // name resolves against the one discovery this runtime's session made.
+    let git_reads_target = crate::workspace_git::GitReadTarget {
+        root: runtime.root.clone(),
+        ctrl: ctrl.clone(),
+    };
     crate::eventstream::events_routes(bc.clone(), ctrl.clone())
         .merge(sessions_routes(
             hub.clone(),
@@ -1072,6 +1078,10 @@ pub(crate) fn runtime_routes(
         .merge(crate::workspace_source::sources_routes(sources_target))
         .merge(crate::workspace_switch::switch_routes(switch_target))
         .merge(crate::workspace_prepare::prepare_routes(prepare_target))
+        // The workspace git reads (commit.go:20-25): the working tree's
+        // difference, one path's diff, the branch list, the one-line identity,
+        // and the two commit-detail reads.
+        .merge(crate::workspace_git::git_read_routes(git_reads_target))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names

@@ -70,6 +70,7 @@ pub mod usage;
 pub mod window_panes;
 pub mod wirelog;
 pub(crate) mod workspace_files;
+pub(crate) mod workspace_git;
 pub(crate) mod workspace_image;
 pub mod workspace_list;
 pub(crate) mod workspace_listing;

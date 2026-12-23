@@ -602,6 +602,39 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/workspace/prepare/{operation}/cancel",
     },
+    // the workspace git reads (commit.go:20-25 `registerGitRoutes`): the tree's
+    // difference and one path's diff, the branch list and the identity, and the
+    // two reads of one commit. All six are GETs; the write arms are separate rows.
+    CensusEntry {
+        family: "git",
+        methods: &["GET"],
+        path: "/changes",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["GET"],
+        path: "/changes/diff",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["GET"],
+        path: "/git/commit",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["GET"],
+        path: "/git/commit/diff",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["GET"],
+        path: "/workspace/git",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["GET"],
+        path: "/workspace/branches",
+    },
     // the pending queue (inbox.go:13-24): the manifest, the two intents that
     // admit a line, and the verbs that edit, move, re-read or take one back.
     CensusEntry {
@@ -1250,9 +1283,9 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: thirty-four families, two hundred
-        // seven mounted templates, each number the sum of the vec below. New
-        // families land here as their runtime slices do.
+        // The matrix this wave freezes: thirty-five families, two hundred
+        // thirteen mounted templates, each number the sum of the vec below.
+        // New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
@@ -1260,6 +1293,7 @@ mod tests {
                 ("boundary", 7),
                 ("commands", 7),
                 ("events", 2),
+                ("git", 6),
                 ("history", 3),
                 ("hooks", 2),
                 ("hub", 18),
@@ -1476,6 +1510,24 @@ mod tests {
                 "/terminals/t1/restart",
             ),
             ("terminals", terminals, Method::POST, "/terminals/t1/stream"),
+            (
+                "git",
+                crate::workspace_git::git_read_routes(crate::workspace_git::GitReadTarget {
+                    root: String::new(),
+                    ctrl: None,
+                }),
+                Method::POST,
+                "/changes",
+            ),
+            (
+                "git",
+                crate::workspace_git::git_read_routes(crate::workspace_git::GitReadTarget {
+                    root: String::new(),
+                    ctrl: None,
+                }),
+                Method::POST,
+                "/workspace/branches",
+            ),
         ];
 
         for (family, router, method, path) in cases {
