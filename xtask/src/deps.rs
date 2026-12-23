@@ -175,6 +175,8 @@ pub fn policy(name: &str) -> Policy {
             "reasonix-agent",
             "reasonix-ext",
             "reasonix-platform",
+            // The SSH transport enters the graph only here (ADR-0001 key choice 8).
+            "reasonix-remote",
         ]),
         // Layer 9: binaries go through assembly; only the CLI binary names the
         // CLI frontend.

@@ -2049,6 +2049,7 @@ dependencies = [
  "reasonix-core",
  "reasonix-ext",
  "reasonix-platform",
+ "reasonix-remote",
  "reasonix-serve",
  "reasonix-session",
  "serde",
