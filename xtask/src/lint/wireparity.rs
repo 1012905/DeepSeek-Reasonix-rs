@@ -34,6 +34,14 @@ pub const RULE: &str = "wire-parity";
 const KIND_FILE: &str = "Core/crates/contract/src/event.rs";
 const KIND_MARKER: &str = "WIRE_NAMES";
 
+/// The modules that write frame kinds, each naming them in a `pub const` so the
+/// claim is a declaration rather than a search: a kind in the taxonomy that no
+/// producer names is a frame this tree can describe and never send.
+const KIND_WRITERS: [&str; 2] = [
+    "Core/crates/agent/src/sink.rs",
+    "Core/crates/ext/src/uihub.rs",
+];
+
 /// The surface a READY row claims carries its bytes to the shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Emitter {
@@ -73,6 +81,8 @@ pub enum SurfaceGap {
     Unmounted(&'static str),
     /// The kind is not one the kernel declares it emits.
     UnknownKind(&'static str),
+    /// The kind is in the taxonomy and no producer module names it.
+    Unproduced(&'static str),
     /// The named site never shapes the row's type.
     NoShapeAtSite {
         site: &'static str,
@@ -122,6 +132,30 @@ fn frame_kinds(root: &Path) -> Result<BTreeSet<String>, ()> {
     }
     locked(&CACHE).ok_or(())?.insert(key, kinds.clone());
     Ok(kinds)
+}
+
+/// The frame kinds a kernel module declares it writes: the value of every
+/// `pub const …: &str = "…"` in the producer modules.
+fn written_kinds(root: &Path) -> Result<BTreeSet<String>, ()> {
+    let mut out = BTreeSet::new();
+    for file in KIND_WRITERS {
+        let source = fs::read_to_string(root.join(file)).map_err(|_| ())?;
+        for line in source.lines() {
+            let Some(rest) = line.trim_start().strip_prefix("pub const") else {
+                continue;
+            };
+            let Some((_, value)) = rest.split_once("= \"") else {
+                continue;
+            };
+            if let Some(end) = value.find('"') {
+                out.insert(value[..end].to_string());
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err(());
+    }
+    Ok(out)
 }
 
 /// The `[ … ]` group a `const NAME … = [ … ]` declares, as the byte range of its
@@ -248,8 +282,12 @@ pub fn surface_gap(root: &Path, emitter: &Emitter, type_name: &str) -> Option<Su
 fn kind_gap(root: &Path, kind: &'static str) -> Option<SurfaceGap> {
     match frame_kinds(root) {
         Err(()) => Some(SurfaceGap::AuthorityUnavailable("frame-kind taxonomy")),
-        Ok(kinds) if kinds.contains(kind) => None,
-        Ok(_) => Some(SurfaceGap::UnknownKind(kind)),
+        Ok(kinds) if !kinds.contains(kind) => Some(SurfaceGap::UnknownKind(kind)),
+        Ok(_) => match written_kinds(root) {
+            Err(()) => Some(SurfaceGap::AuthorityUnavailable("frame-kind writers")),
+            Ok(written) if written.contains(kind) => None,
+            Ok(_) => Some(SurfaceGap::Unproduced(kind)),
+        },
     }
 }
 
@@ -269,6 +307,11 @@ fn surface_findings(root: &Path, pair: &PairView, emitter: &Emitter) -> Vec<Find
         SurfaceGap::UnknownKind(kind) => format!(
             "{} claims frame kind {kind:?}, which the kernel's declared taxonomy does not \
              list",
+            pair.rust_type
+        ),
+        SurfaceGap::Unproduced(kind) => format!(
+            "{} claims frame kind {kind:?}, which the taxonomy lists and no producer \
+             module names: a describable frame is not a sent one",
             pair.rust_type
         ),
         SurfaceGap::NoShapeAtSite { site, type_name } => format!(
@@ -1382,6 +1425,14 @@ export interface Outer extends Base {
             surface_gap(&root(), &Emitter::Frame("tool_result"), "Tool"),
             None
         );
+    }
+
+    /// A kind the taxonomy carries and no producer module names is describable but
+    /// unsent: the difference between a wire and a fixture.
+    #[test]
+    fn a_taxonomy_kind_no_producer_names_is_a_gap() {
+        let gap = surface_gap(&root(), &Emitter::Frame("graph_delta"), "Delta");
+        assert_eq!(gap, Some(SurfaceGap::Unproduced("graph_delta")));
     }
 
     #[test]

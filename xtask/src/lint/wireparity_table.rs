@@ -218,17 +218,6 @@ pub(crate) const READY: &[ReadyPair] = &[
     // event event payloads
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
-        go_type: "CompletionSummary",
-        ts_file: WIRE,
-        ts_type: "CompletionSummary",
-        rust_file: "Core/crates/contract/src/eventwire/event.rs",
-        rust_type: "CompletionSummary",
-        reason: "turn's own verdict",
-        fields: None,
-        emitter: frame("completion_summary"),
-    },
-    ReadyPair {
-        go_file: "internal/contract/eventwire/wire.go",
         go_type: "ContextMaintenance",
         ts_file: WIRE,
         ts_type: "ContextMaintenance",
@@ -248,28 +237,6 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "what sent one fold",
         fields: None,
         emitter: frame("compaction_done"),
-    },
-    ReadyPair {
-        go_file: "internal/contract/eventwire/wire.go",
-        go_type: "TodoProgress",
-        ts_file: WIRE,
-        ts_type: "TodoProgress",
-        rust_file: "Core/crates/contract/src/eventwire/event.rs",
-        rust_type: "TodoProgress",
-        reason: "plan rewriting counters",
-        fields: None,
-        emitter: frame("todo_progress"),
-    },
-    ReadyPair {
-        go_file: "internal/contract/eventwire/progress_watch.go",
-        go_type: "ProgressWatch",
-        ts_file: WIRE,
-        ts_type: "ProgressWatch",
-        rust_file: "Core/crates/contract/src/eventwire/event.rs",
-        rust_type: "ProgressWatch",
-        reason: "stall report",
-        fields: None,
-        emitter: frame("progress_watch"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -439,17 +406,6 @@ pub(crate) const READY: &[ReadyPair] = &[
     },
     // lease and attachment
     ReadyPair {
-        go_file: "internal/contract/eventwire/workspace_lease.go",
-        go_type: "WorkspaceLease",
-        ts_file: LEASE,
-        ts_type: "WorkspaceLease",
-        rust_file: "Core/crates/contract/src/eventwire/lease.rs",
-        rust_type: "WorkspaceLease",
-        reason: "write lease",
-        fields: None,
-        emitter: frame("workspace_lease"),
-    },
-    ReadyPair {
         go_file: "internal/contract/eventwire/attachment.go",
         go_type: "Attachment",
         ts_file: WIRE,
@@ -460,7 +416,8 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: frame("turn_started"),
     },
-    // agent graph
+    // agent graph: `GET /execution-graph` answers with the snapshot, whose
+    // `graph` half is this `Graph`, so the shapes cross on a mounted route.
     ReadyPair {
         go_file: "internal/contract/agentgraph/graph.go",
         go_type: "Node",
@@ -470,7 +427,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Node",
         reason: "graph node",
         fields: None,
-        emitter: frame("graph_delta"),
+        emitter: route("/execution-graph"),
     },
     ReadyPair {
         go_file: "internal/contract/agentgraph/graph.go",
@@ -481,18 +438,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Edge",
         reason: "graph edge",
         fields: None,
-        emitter: frame("graph_delta"),
-    },
-    ReadyPair {
-        go_file: "internal/contract/agentgraph/graph.go",
-        go_type: "Delta",
-        ts_file: WIRE,
-        ts_type: "GraphDelta",
-        rust_file: "Core/crates/contract/src/agentgraph.rs",
-        rust_type: "Delta",
-        reason: "graph delta",
-        fields: None,
-        emitter: frame("graph_delta"),
+        emitter: route("/execution-graph"),
     },
     ReadyPair {
         go_file: "internal/contract/agentgraph/graph.go",
@@ -503,7 +449,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Graph",
         reason: "snapshot graph, the execution model's authority",
         fields: None,
-        emitter: frame("graph_delta"),
+        emitter: route("/execution-graph"),
     },
     // delivery
     ReadyPair {
@@ -2479,6 +2425,41 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "RewindUndo",
         ts_file: SESSION,
         ts_type: "RewindUndo",
+    },
+    // These five frame kinds are in the taxonomy and in serve's wire log, and no
+    // kernel module builds the payload: `Payload::{CompletionSummary, TodoProgress,
+    // ProgressWatch, WorkspaceLeaseEvent, GraphDelta}` appear only in contract/tests.
+    PendingRow {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "CompletionSummary",
+        ts_file: WIRE,
+        ts_type: "CompletionSummary",
+    },
+    PendingRow {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "TodoProgress",
+        ts_file: WIRE,
+        ts_type: "TodoProgress",
+    },
+    PendingRow {
+        go_file: "internal/contract/eventwire/progress_watch.go",
+        go_type: "ProgressWatch",
+        ts_file: WIRE,
+        ts_type: "ProgressWatch",
+    },
+    PendingRow {
+        go_file: "internal/contract/eventwire/workspace_lease.go",
+        go_type: "WorkspaceLease",
+        ts_file: LEASE,
+        ts_type: "WorkspaceLease",
+    },
+    // `state/execution.ts:73` applies a `graph_delta` frame; the graph the shell
+    // rebuilds comes from the mounted `/execution-graph` answer instead.
+    PendingRow {
+        go_file: "internal/contract/agentgraph/graph.go",
+        go_type: "Delta",
+        ts_file: WIRE,
+        ts_type: "GraphDelta",
     },
     PendingRow {
         go_file: "internal/frontend/serve/side.go",
