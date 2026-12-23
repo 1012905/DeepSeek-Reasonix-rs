@@ -19,7 +19,7 @@ use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_serve::broadcaster::Broadcaster;
 use reasonix_serve::gate::TOKEN_COOKIE;
-use reasonix_serve::refuse::METHOD_NOT_ALLOWED;
+use reasonix_serve::refuse::{METHOD_NOT_ALLOWED, TOOL_CALL_NOT_RUNNING};
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::fanout::BroadcasterHandle;
 use reasonix_session::hub::{
@@ -228,14 +228,11 @@ async fn a_runtime_without_an_open_transcript_answers_the_viewed_mark_with_204()
     }
 }
 
-/// Go `cancelToolCall` answers 409 `tool_call.not_running` for an id with no
-/// running call. Today's Rust seam cannot produce that answer:
-/// `CallStops::cancel` returns true for an unregistered id (the one before the
-/// first frame and after eviction), so both faces ride it to 204. This test
-/// pins what the mount answers now and names the divergence — fixing the
-/// return is kernel work this lane must not carry (brief: mount-only).
+/// Go `cancelToolCall`: an id with no running call is refused, never
+/// acknowledged, so the stale stop card learns the truth; both faces answer 409
+/// `tool_call.not_running` while the turn carries on.
 #[tokio::test]
-async fn a_tool_call_stop_rides_the_registry_currently_always_accepting() {
+async fn a_tool_call_stop_on_an_idle_id_refuses_with_the_typed_code() {
     let fix = surface("mc-tool-call", true);
     assert!(fix.open);
     for path in [
@@ -243,7 +240,8 @@ async fn a_tool_call_stop_rides_the_registry_currently_always_accepting() {
         "/tool-calls/call%201/cancel",
     ] {
         let (status, json) = post(&fix.app, path).await;
-        assert_eq!(status, StatusCode::NO_CONTENT, "{path}: {json}");
+        assert_eq!(status, StatusCode::CONFLICT, "{path}: {json}");
+        assert_eq!(json["code"], TOOL_CALL_NOT_RUNNING, "{path}: {json}");
     }
 }
 
