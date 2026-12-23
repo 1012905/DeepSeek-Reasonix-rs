@@ -146,50 +146,56 @@ impl LayerDelta {
             config.bot = bot.clone();
         }
         if !project_scope {
-            if let Some(value) = &self.auto_submit {
-                config.auto_submit = *value;
-            }
-            if let Some(statusline) = &self.statusline {
-                statusline.apply(&mut config.statusline);
-            }
-            if let Some(cli) = &self.cli {
-                cli.apply(&mut config.cli);
-            }
-            if let Some(telemetry) = &self.telemetry {
-                telemetry.apply(&mut config.telemetry);
-            }
-            if let Some(billing) = &self.billing {
-                billing.apply(&mut config.billing);
-            }
-            if let Some(serve) = &self.serve {
-                serve.apply(&mut config.serve);
-            }
-            if let Some(secrets) = &self.secrets {
-                secrets.apply(&mut config.secrets);
-            }
-            if let Some(storage) = &self.storage {
-                config.storage = storage.clone();
-            }
-            if let Some(remote) = &self.remote {
-                remote.apply(&mut config.remote);
-            }
-            if let Some(peers) = &self.peers {
-                peers.apply(&mut config.peers);
-            }
-            if let Some(observability) = &self.observability {
-                observability.apply(&mut config.observability);
-            }
-            if let Some(mods) = &self.mods {
-                mods.apply(&mut config.mods);
-            }
-            if let Some(progress_watch) = &self.progress_watch {
-                progress_watch.apply(&mut config.progress_watch);
-            }
-            // `[auto_archive]` is the user's alone (load_project.go
-            // `userGlobals`): a repository cannot hide the user's conversations.
-            if !project_scope && let Some(auto_archive) = &self.auto_archive {
-                auto_archive.apply(&mut config.auto_archive);
-            }
+            self.apply_root_only(config);
+        }
+    }
+
+    /// The families a project layer may not carry: they are read from the user's
+    /// own configuration only.
+    fn apply_root_only(&self, config: &mut Config) {
+        if let Some(value) = &self.auto_submit {
+            config.auto_submit = *value;
+        }
+        if let Some(statusline) = &self.statusline {
+            statusline.apply(&mut config.statusline);
+        }
+        if let Some(cli) = &self.cli {
+            cli.apply(&mut config.cli);
+        }
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.apply(&mut config.telemetry);
+        }
+        if let Some(billing) = &self.billing {
+            billing.apply(&mut config.billing);
+        }
+        if let Some(serve) = &self.serve {
+            serve.apply(&mut config.serve);
+        }
+        if let Some(secrets) = &self.secrets {
+            secrets.apply(&mut config.secrets);
+        }
+        if let Some(storage) = &self.storage {
+            config.storage = storage.clone();
+        }
+        if let Some(remote) = &self.remote {
+            remote.apply(&mut config.remote);
+        }
+        if let Some(peers) = &self.peers {
+            peers.apply(&mut config.peers);
+        }
+        if let Some(observability) = &self.observability {
+            observability.apply(&mut config.observability);
+        }
+        if let Some(mods) = &self.mods {
+            mods.apply(&mut config.mods);
+        }
+        if let Some(progress_watch) = &self.progress_watch {
+            progress_watch.apply(&mut config.progress_watch);
+        }
+        // `[auto_archive]` is the user's alone (load_project.go
+        // `userGlobals`): a repository cannot hide the user's conversations.
+        if let Some(auto_archive) = &self.auto_archive {
+            auto_archive.apply(&mut config.auto_archive);
         }
     }
 }
