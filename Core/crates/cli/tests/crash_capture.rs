@@ -186,31 +186,23 @@ fn the_published_file_holds_neither_a_frame_path_nor_a_credential() {
     let tmp = tempdir("scrub");
     let home = home_in(&tmp);
     capped_run(&home, "9.9.9-scrub", &PanickingHost).expect_err("re-raised");
-    let pending = &crashreport::list(&home).expect("list")[0];
-    let raw = report_file(&home, &pending.id);
+    let id = crashreport::list(&home).expect("list")[0].id.clone();
+    let raw = report_file(&home, &id);
+    let home_path = home.display().to_string();
 
-    // The stack the boundary hands in is a real backtrace, and a real
-    // backtrace is full of absolute paths: the producer's scrub is what keeps
-    // them out of the file. Asserting the marker proves the scrub ran on
-    // content that needed it, rather than on nothing.
-    assert!(
-        pending
-            .report
-            .stack
-            .as_deref()
-            .is_some_and(|stack| stack.contains("<path>/")),
-        "the store scrubbed the frames: {:?}",
-        pending.report.stack
-    );
+    // A recorded backtrace owes no path: `[profile.test] debug = 0` leaves a
+    // linux run symbol names only. The scrub's path rule is witnessed upstream,
+    // by `capture_panic_..._scrubs_the_stack_it_is_handed` on a stack it builds.
     for leak in [
         "abcdefghijklmnop1",
         "bob@example.com",
         "rikka",
         "private prompt",
         "Users",
-        "wt-crashcap",
         "C:\\",
         "/rustc/",
+        env!("CARGO_MANIFEST_DIR"),
+        home_path.as_str(),
     ] {
         assert!(!raw.contains(leak), "{leak:?} survived into {raw}");
     }
