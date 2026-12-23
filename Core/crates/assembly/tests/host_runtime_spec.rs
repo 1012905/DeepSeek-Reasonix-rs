@@ -2,7 +2,7 @@
 //! with a source fills the fields the CLI boot fills, and a config with none
 //! opens on the unconfigured placeholder instead of refusing the open.
 
-use reasonix_assembly::host::runtime_spec;
+use reasonix_assembly::host::{runtime_spec, runtime_spec_for_roots};
 use reasonix_serve::boot::Config;
 use reasonix_serve::boot::reasonix_config::provider::ProviderEntry;
 use reasonix_session::hub::ProviderPosture;
@@ -51,4 +51,59 @@ fn a_config_with_no_source_opens_on_the_placeholder() {
     assert_eq!(spec.provider_ref, "unconfigured/none");
     assert!(spec.endpoint.is_empty());
     assert!(spec.api_key.is_empty());
+}
+
+/// HOST-091: the desktop site folds the same persisted grant the CLI boot folds,
+/// through the same config seam — the host's write roots come from the saved
+/// record vetted at load, not from a second copy of that machine.
+#[test]
+fn a_saved_grant_widens_the_host_write_roots() {
+    use reasonix_serve::boot::reasonix_config::RootEnv;
+    use reasonix_serve::boot::reasonix_config::project_grants::ProjectGrantStore;
+
+    let home = tempfile::tempdir().expect("home");
+    let ws = tempfile::tempdir().expect("workspace");
+    let side = tempfile::Builder::new()
+        .prefix("extra-")
+        .tempdir_in(".")
+        .expect("side folder");
+    let extra = side.path().join("shared");
+    std::fs::create_dir(&extra).expect("granted folder");
+    let granted = std::fs::canonicalize(&extra)
+        .expect("granted folder resolves")
+        .to_string_lossy()
+        .strip_prefix(r"\\?\")
+        .map(str::to_owned)
+        .unwrap_or_else(|| extra.to_string_lossy().into_owned());
+    let root = ws.path().to_string_lossy().into_owned();
+    let roots = RootEnv::for_home(&home.path().to_string_lossy());
+    let config = configured();
+
+    let before = runtime_spec_for_roots(&config, &root, "", &roots).allow_write_roots;
+    assert!(
+        !before.iter().any(|path| path == &granted),
+        "the folder starts outside the write roots: {before:?}"
+    );
+
+    ProjectGrantStore::new(&home.path().to_path_buf())
+        .update(&root, |mut grant| {
+            grant.allow_write.push(granted.clone());
+            grant
+        })
+        .expect("grant saved");
+
+    let after = runtime_spec_for_roots(&config, &root, "", &roots).allow_write_roots;
+    assert!(
+        after.iter().any(|path| path == &granted),
+        "the saved grant widens the host's session: {after:?}"
+    );
+    assert_eq!(
+        after
+            .iter()
+            .filter(|path| *path != &granted)
+            .cloned()
+            .collect::<Vec<_>>(),
+        before,
+        "only the granted root is added"
+    );
 }

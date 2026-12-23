@@ -450,3 +450,161 @@ fn accepted_but_unwired_inputs_warn() {
         "{stderr}"
     );
 }
+
+/// A folder beside the scratch tree, so the vet sees a root that is neither
+/// inside the workspace nor under the state root.
+fn side_folder() -> (TempDir, String) {
+    let dir = tempfile::Builder::new()
+        .prefix("extra-")
+        .tempdir_in(".")
+        .expect("side folder");
+    let real = std::fs::canonicalize(dir.path())
+        .unwrap_or_else(|_| dir.path().to_path_buf())
+        .to_string_lossy()
+        .strip_prefix(r"\\?\")
+        .map(str::to_owned)
+        .unwrap_or_else(|| dir.path().to_string_lossy().into_owned());
+    (dir, real)
+}
+
+/// CONFIG-027: the overlay the composition root applies to its load is the same
+/// one a one-shot boots from — a package's skill root and MCP server reach the
+/// config the turn is composed under, and an unreadable package warns rather
+/// than stopping the run.
+#[test]
+fn the_installed_package_overlay_reaches_a_one_shot_boot() {
+    let scratch = Scratch::new();
+    let package = scratch.home.join("packages/alpha");
+    std::fs::create_dir_all(&package).expect("package root");
+    std::fs::write(
+        package.join("reasonix-plugin.json"),
+        "{\"apiVersion\":\"reasonix.io/plugin/v2\",\"name\":\"alpha\",\"version\":\"0.1.0\",\
+         \"contributes\":{\"mcpServers\":{\"line_counter\":{\"type\":\"stdio\",\"command\":\"line-counter-mcp\"}},\"skills\":\"skills\"}}",
+    )
+    .expect("manifest");
+    std::fs::create_dir_all(scratch.home.join("packages/broken")).expect("broken root");
+    std::fs::write(
+        scratch.home.join("plugin-packages.json"),
+        format!(
+            "{{\"version\":1,\"plugins\":[{},{{\"name\":\"broken\",\"root\":{},\"version\":\"1.0.0\",\"enabled\":true}}]}}",
+            serde_json::json!({
+                "name": "alpha",
+                "root": package.to_string_lossy(),
+                "version": "0.1.0",
+                "enabled": true
+            }),
+            serde_json::json!(scratch.home.join("packages/broken").to_string_lossy()),
+        ),
+    )
+    .expect("install state");
+
+    let paths = scratch.paths();
+    let root = scratch.ws.to_string_lossy().into_owned();
+    let mut stderr = Vec::new();
+    let config = run_cmd::boot_config(&options(&["x"]), &paths.root_env, &root, &mut stderr);
+    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+
+    assert!(
+        config
+            .skills
+            .paths
+            .iter()
+            .any(|path| path == &package.join("skills").to_string_lossy()),
+        "the package skill root is in the booted config: {:?} / {stderr:?}",
+        config.skills.paths
+    );
+    assert!(
+        config
+            .plugins
+            .iter()
+            .any(|plugin| plugin.name == "line_counter"),
+        "the package MCP server is in the booted config: {:?}",
+        config.plugins
+    );
+    assert!(
+        stderr.contains("warning: ") && stderr.contains("broken"),
+        "the unreadable package warns on the way through: {stderr}"
+    );
+}
+
+/// HOST-091: the workspace grant a person saved through the desktop's roots
+/// panel widens the write roots a CLI one-shot session actually runs under.
+#[test]
+fn a_saved_grant_widens_the_one_shot_write_roots() {
+    let scratch = Scratch::new();
+    let (_aside, parent) = side_folder();
+    let extra = std::path::Path::new(&parent).join("shared");
+    std::fs::create_dir(&extra).expect("granted folder");
+    let granted = std::fs::canonicalize(&extra)
+        .expect("granted folder resolves")
+        .to_string_lossy()
+        .strip_prefix(r"\\?\")
+        .map(str::to_owned)
+        .unwrap_or_else(|| extra.to_string_lossy().into_owned());
+    let paths = scratch.paths();
+    let root = scratch.ws.to_string_lossy().into_owned();
+
+    let mut stderr = Vec::new();
+    let before =
+        run_cmd::boot_spec(&options(&["x"]), &paths.root_env, &root, &mut stderr).allow_write_roots;
+    assert!(
+        !before.iter().any(|path| path == &granted),
+        "the folder starts outside the write roots: {before:?}"
+    );
+
+    reasonix_config::project_grants::ProjectGrantStore::new(&scratch.home)
+        .update(&root, |mut grant| {
+            grant.allow_write.push(granted.clone());
+            grant
+        })
+        .expect("grant saved");
+
+    let mut stderr = Vec::new();
+    let after =
+        run_cmd::boot_spec(&options(&["x"]), &paths.root_env, &root, &mut stderr).allow_write_roots;
+    assert!(
+        after.iter().any(|path| path == &granted),
+        "the saved grant widens the spec the runtime opens from: {after:?}"
+    );
+    assert_eq!(
+        after
+            .iter()
+            .filter(|path| *path != &granted)
+            .cloned()
+            .collect::<Vec<_>>(),
+        before,
+        "the fold adds the granted root to the configured roots and changes no other"
+    );
+}
+
+/// A grant whose stored root no longer resolves to itself widens nothing: the
+/// fold runs the load-time vet, not a blind merge.
+#[test]
+fn a_grant_whose_root_moved_widens_nothing() {
+    let scratch = Scratch::new();
+    let (aside, parent) = side_folder();
+    let extra = std::path::Path::new(&parent).join("gone");
+    std::fs::create_dir(&extra).expect("granted folder");
+    let granted = extra.to_string_lossy().into_owned();
+    let paths = scratch.paths();
+    let root = scratch.ws.to_string_lossy().into_owned();
+    reasonix_config::project_grants::ProjectGrantStore::new(&scratch.home)
+        .update(&root, |mut grant| {
+            grant.allow_write.push(granted.clone());
+            grant
+        })
+        .expect("grant saved");
+    std::fs::remove_dir(&extra).expect("folder removed");
+
+    let mut stderr = Vec::new();
+    let spec = run_cmd::boot_spec(&options(&["x"]), &paths.root_env, &root, &mut stderr);
+    assert!(
+        !spec
+            .allow_write_roots
+            .iter()
+            .any(|path| path == &granted || path.starts_with(&parent)),
+        "a moved root is not a write root: {:?}",
+        spec.allow_write_roots
+    );
+    drop(aside);
+}
