@@ -25,6 +25,9 @@ use reasonix_session::turns::{TurnController, TurnControllerParts};
 use reasonix_state::execjournal::{self, Opening};
 use reasonix_tools::Registry;
 
+mod support;
+use support::{HANG_GUARD, PROMPT_DEADLINE, Wake};
+
 const ADJUDICATION_OPEN: &str = "<interrupted-adjudication>";
 const ADJUDICATION_CLOSE: &str = "</interrupted-adjudication>";
 const EXECUTION_OPEN: &str = "<interrupted-execution>";
@@ -88,6 +91,7 @@ async fn serve_capturing(responses: Vec<Vec<u8>>) -> (String, Arc<Mutex<Vec<Stri
 #[derive(Default)]
 struct Recorder {
     events: Mutex<Vec<Event>>,
+    wake: Wake,
 }
 
 impl Recorder {
@@ -109,6 +113,7 @@ impl Recorder {
 impl Sink for Recorder {
     fn emit(&self, e: Event) {
         self.events.lock().expect("recorder lock").push(e);
+        self.wake.emitted();
     }
 
     fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
@@ -395,26 +400,26 @@ async fn a_barrier_with_a_live_owner_is_not_an_interruption() {
         &base,
         rec.clone(),
         &dir.path().to_string_lossy(),
-        Duration::from_secs(5),
+        PROMPT_DEADLINE,
     );
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
 
-    let poll = rec.clone();
-    let live_id = tokio::time::timeout(Duration::from_secs(10), async move {
-        loop {
-            if let Some(a) = poll
-                .events_of("ask_request")
+    // The guard bounds a livelock only: one hung test costs the whole CI job,
+    // hiding every later crate's result, while the recorded event decides.
+    let Some(live_id) = rec
+        .wake
+        .wait_for(HANG_GUARD, || {
+            rec.events_of("ask_request")
                 .first()
                 .and_then(|e| e.ask.as_ref())
-            {
-                break a.id.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("an ask_request reached the recorder");
+                .map(|a| a.id.clone())
+        })
+        .await
+    else {
+        ctrl.cancel();
+        panic!("no ask_request reached the recorder within the guard");
+    };
 
     // A second barrier the journal left open with nobody behind it is the
     // only one the projection names. The journal cannot tell the two apart —

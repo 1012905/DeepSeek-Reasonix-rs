@@ -24,6 +24,9 @@ use reasonix_session::turns::{TurnController, TurnControllerParts};
 use reasonix_state::sessionstore::branch::load_branch_meta;
 use reasonix_tools::Registry;
 
+mod support;
+use support::{HANG_GUARD, PROMPT_DEADLINE, Wake};
+
 fn tempdir() -> tempfile::TempDir {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
@@ -79,6 +82,7 @@ async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
 #[derive(Default)]
 struct Recorder {
     events: Mutex<Vec<Event>>,
+    wake: Wake,
 }
 
 impl Recorder {
@@ -100,6 +104,7 @@ impl Recorder {
 impl Sink for Recorder {
     fn emit(&self, e: Event) {
         self.events.lock().expect("recorder lock").push(e);
+        self.wake.emitted();
     }
 
     fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
@@ -162,19 +167,18 @@ fn ask_turn_responses() -> Vec<Vec<u8>> {
     ]
 }
 
-async fn wait_for_ask_id(rec: &Arc<Recorder>) -> String {
-    let poll_rec = rec.clone();
-    tokio::time::timeout(Duration::from_secs(10), async move {
-        loop {
-            let asks = poll_rec.events_of("ask_request");
-            if let Some(a) = asks.first().and_then(|e| e.ask.as_ref()) {
-                break a.id.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("an ask_request reached the recorder")
+/// The first recorded ask id, or `None` at the guard. The guard bounds a
+/// livelock only: one hung test costs the whole CI job, hiding every later
+/// crate's result, while the recorded event decides the verdict.
+async fn wait_for_ask_id(rec: &Arc<Recorder>) -> Option<String> {
+    rec.wake
+        .wait_for(HANG_GUARD, || {
+            rec.events_of("ask_request")
+                .first()
+                .and_then(|e| e.ask.as_ref())
+                .map(|a| a.id.clone())
+        })
+        .await
 }
 
 fn journal_of(ctrl: &TurnController) -> Vec<reasonix_session::adjudication::AdjudicationEntry> {
@@ -192,11 +196,14 @@ async fn an_answered_ask_journals_open_then_resolved_with_one_frame_per_move() {
         &base,
         rec.clone(),
         &dir.path().to_string_lossy(),
-        Duration::from_secs(5),
+        PROMPT_DEADLINE,
     );
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
-    let id = wait_for_ask_id(&rec).await;
+    let Some(id) = wait_for_ask_id(&rec).await else {
+        ctrl.cancel();
+        panic!("no ask_request reached the recorder within the guard");
+    };
 
     // The card was observable only after the journal already owed the answer.
     let opened = journal_of(&ctrl);
@@ -272,11 +279,14 @@ async fn a_cancelled_ask_journals_cancelled() {
         &base,
         rec.clone(),
         &dir.path().to_string_lossy(),
-        Duration::from_secs(30),
+        PROMPT_DEADLINE,
     );
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
-    let id = wait_for_ask_id(&rec).await;
+    let Some(id) = wait_for_ask_id(&rec).await else {
+        ctrl.cancel();
+        panic!("no ask_request reached the recorder within the guard");
+    };
     ctrl.cancel();
     submission.await.expect("turn task").expect("admitted");
 
@@ -363,11 +373,14 @@ async fn a_barrier_with_a_live_owner_is_never_superseded() {
         &base,
         rec.clone(),
         &dir.path().to_string_lossy(),
-        Duration::from_secs(5),
+        PROMPT_DEADLINE,
     );
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("ask me").await });
-    let id = wait_for_ask_id(&rec).await;
+    let Some(id) = wait_for_ask_id(&rec).await else {
+        ctrl.cancel();
+        panic!("no ask_request reached the recorder within the guard");
+    };
 
     // Mid-ask, the pending card is a live owner, not an interruption.
     assert_eq!(

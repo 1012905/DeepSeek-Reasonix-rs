@@ -18,6 +18,9 @@ use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
+mod support;
+use support::{HANG_GUARD, Wake};
+
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(
@@ -83,6 +86,7 @@ async fn hanging_stream() -> String {
 #[derive(Default)]
 struct Recorder {
     events: std::sync::Mutex<Vec<Event>>,
+    wake: Wake,
 }
 
 impl Recorder {
@@ -99,11 +103,27 @@ impl Recorder {
             .cloned()
             .collect()
     }
+
+    /// The first recorded event of `want`, once it lands. The guard bounds a
+    /// livelock only; the recorded event decides the verdict.
+    async fn await_kind(&self, want: &str) -> Option<Event> {
+        self.wake
+            .wait_for(HANG_GUARD, || {
+                self.events
+                    .lock()
+                    .expect("events")
+                    .iter()
+                    .find(|event| event.kind == want)
+                    .cloned()
+            })
+            .await
+    }
 }
 
 impl Sink for Recorder {
     fn emit(&self, event: Event) {
         self.events.lock().expect("events").push(event);
+        self.wake.emitted();
     }
 
     fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
@@ -231,16 +251,14 @@ async fn cancellation_clears_one_shot_auto_memory_claims() {
     let dir = tempfile::tempdir().expect("tmp");
     let (adapter, _) = adapter(dir.path());
     let base = hanging_stream().await;
-    let ctrl = controller(&base, Recorder::shared(), adapter.clone(), None).await;
+    let rec = Recorder::shared();
+    let ctrl = controller(&base, rec.clone(), adapter.clone(), None).await;
     let running = ctrl.clone();
     let turn = tokio::spawn(async move { running.submit("hello").await });
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !ctrl.running() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("turn starts");
+    if rec.await_kind(kind::TURN_STARTED).await.is_none() {
+        ctrl.cancel();
+        panic!("the turn never announced itself within the guard");
+    }
 
     let args = json!({"name":"project/cancelled.md"});
     adapter.authorize_auto_memory_write(&args);

@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use reasonix_agent::approval::Policy;
 use reasonix_agent::config::AgentConfig;
-use reasonix_agent::sink::Discard;
+use reasonix_agent::sink::{Discard, Sink, kind};
+use reasonix_contract::eventwire::event::Event;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_session::rewind::RewindPrepareRefusal;
 use reasonix_session::turns::{TurnController, TurnControllerParts};
@@ -17,7 +18,46 @@ use reasonix_tools::Registry;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
+mod support;
+use support::{HANG_GUARD, Wake};
+
+/// `Discard` cannot be waited on: it drops the very event a test needs to see.
+/// This sink keeps the kinds it was handed and announces each arrival.
+#[derive(Default)]
+struct Announce {
+    kinds: std::sync::Mutex<Vec<String>>,
+    wake: Wake,
+}
+
+impl Announce {
+    async fn await_kind(&self, want: &str) -> Option<()> {
+        self.wake
+            .wait_for(HANG_GUARD, || {
+                self.kinds
+                    .lock()
+                    .expect("kinds")
+                    .iter()
+                    .any(|k| k == want)
+                    .then_some(())
+            })
+            .await
+    }
+}
+
+impl Sink for Announce {
+    fn emit(&self, event: Event) {
+        self.kinds.lock().expect("kinds").push(event.kind);
+        self.wake.emitted();
+    }
+
+    fn record_memory_recall(&self, _a: reasonix_contract::memory_recall::MemoryRecallAudit) {}
+}
+
 fn controller(base: &str) -> Arc<TurnController> {
+    controller_with_sink(base, Arc::new(Discard))
+}
+
+fn controller_with_sink(base: &str, sink: Arc<dyn Sink>) -> Arc<TurnController> {
     let mut cfg = ClientConfig::new("relay", base, "m");
     cfg.api_key = "k".to_owned();
     let provider: Arc<dyn reasonix_provider::Provider> =
@@ -31,7 +71,7 @@ fn controller(base: &str) -> Arc<TurnController> {
         },
         provider,
         registry: Arc::new(Registry::new()),
-        sink: Arc::new(Discard),
+        sink,
         workspace_root: "C:\\work\\proj".to_owned(),
         session_dir: String::new(),
         label: "m".to_owned(),
@@ -64,19 +104,20 @@ async fn serve_hanging_stream() -> String {
 
 #[tokio::test]
 async fn a_turn_owns_the_session_and_the_preview_refuses() {
-    let ctrl = controller(&serve_hanging_stream().await);
+    let seen = Arc::new(Announce::default());
+    let ctrl = controller_with_sink(&serve_hanging_stream().await, seen.clone());
     let running = tokio::spawn({
         let ctrl = ctrl.clone();
         async move { ctrl.submit("in flight").await }
     });
-    // An unbounded poll livelocks the suite if admission never lands.
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !ctrl.running() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the turn never reported running");
+    // The guard is load-bearing: a hung test costs the whole CI job, hiding
+    // every later crate's result. It bounds a livelock only; the announced turn
+    // decides the verdict.
+    if seen.await_kind(kind::TURN_STARTED).await.is_none() {
+        ctrl.cancel();
+        panic!("the turn never announced itself within the guard");
+    }
+    assert!(ctrl.running(), "the announced turn owns the session");
 
     assert_eq!(
         ctrl.rewind_prepare(0, RewindScope::Both).unwrap_err(),

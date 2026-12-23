@@ -20,6 +20,9 @@ use reasonix_tools::abi::CallContext;
 use reasonix_tools::builtin::WriteFileTool;
 use serde_json::json;
 
+mod support;
+use support::{HANG_GUARD, PROMPT_DEADLINE, Wake};
+
 /// HTTP/1.1 chunked SSE response around the given data frames.
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -65,6 +68,7 @@ async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
 #[derive(Default)]
 struct Recorder {
     events: Mutex<Vec<Event>>,
+    wake: Wake,
 }
 
 impl Recorder {
@@ -85,11 +89,24 @@ impl Recorder {
     fn snapshot(&self) -> Vec<Event> {
         self.events.lock().expect("recorder lock").clone()
     }
+
+    /// The id of the nth `approval_request`, once it is recorded.
+    async fn await_approval_id(&self, nth: usize) -> Option<String> {
+        self.wake
+            .wait_for(HANG_GUARD, || {
+                self.events_of("approval_request")
+                    .get(nth)
+                    .and_then(|e| e.approval.as_ref())
+                    .map(|a| a.id.clone())
+            })
+            .await
+    }
 }
 
 impl Sink for Recorder {
     fn emit(&self, e: Event) {
         self.events.lock().expect("recorder lock").push(e);
+        self.wake.emitted();
     }
 
     fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
@@ -1050,7 +1067,9 @@ async fn an_open_with_approval_runs_the_write_only_after_the_answer() {
     std::fs::create_dir_all(&workspace).unwrap();
     let pane = PaneKit::answerable(reasonix_agent::approval::ApprovalConfig {
         mode: reasonix_agent::approval::mode::ASK,
-        timeout: std::time::Duration::from_secs(5),
+        // The test answers, so this is the walked-away guard; a loaded runner
+        // can reach the prompt after a short expiry and lose the write.
+        timeout: PROMPT_DEADLINE,
     });
     let target = workspace.join("gated.txt");
     let write_args = format!(
@@ -1091,20 +1110,15 @@ async fn an_open_with_approval_runs_the_write_only_after_the_answer() {
 
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("write it").await });
-    // The deadline is load-bearing: an unbounded poll livelocks the test, and
-    // one hung test costs the whole CI job, hiding every later crate's result.
-    let poll_sink = pane.sink.clone();
-    let id = tokio::time::timeout(std::time::Duration::from_secs(10), async move {
-        loop {
-            let reqs = poll_sink.events_of("approval_request");
-            if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
-                break a.id.clone();
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("an approval_request reached the recorder");
+    // The guard is load-bearing: a condition awaited unbounded hangs the test,
+    // and one hung test costs the whole CI job, hiding every later crate's
+    // result. It bounds a livelock only; the recorded event decides the verdict.
+    let Some(id) = pane.sink.await_approval_id(0).await else {
+        // Cancelling releases the parked gate, so a failed run reports at the
+        // guard instead of waiting out the posture's walked-away expiry.
+        ctrl.cancel();
+        panic!("no approval_request reached the recorder within the guard");
+    };
     assert!(!target.exists(), "nothing ran before the human answered");
     assert!(ctrl.approve(
         &id,

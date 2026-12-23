@@ -23,6 +23,9 @@ use reasonix_state::memory::Store;
 use reasonix_tools::Registry;
 use reasonix_tools::wiring::{WireEnv, assemble_registry_with_env};
 
+mod support;
+use support::{HANG_GUARD, PROMPT_DEADLINE, Wake};
+
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(
@@ -74,6 +77,7 @@ async fn serve_counted_responses(responses: Vec<Vec<u8>>) -> (String, Arc<Atomic
 #[derive(Default)]
 struct Recorder {
     events: Mutex<Vec<Event>>,
+    wake: Wake,
 }
 
 impl Recorder {
@@ -90,11 +94,24 @@ impl Recorder {
             .cloned()
             .collect()
     }
+
+    /// The id of the nth recorded `approval_request`, once it lands.
+    async fn await_approval_id(&self, nth: usize) -> Option<String> {
+        self.wake
+            .wait_for(HANG_GUARD, || {
+                self.events_of("approval_request")
+                    .get(nth)
+                    .and_then(|e| e.approval.as_ref())
+                    .map(|a| a.id.clone())
+            })
+            .await
+    }
 }
 
 impl Sink for Recorder {
     fn emit(&self, e: Event) {
         self.events.lock().expect("recorder lock").push(e);
+        self.wake.emitted();
     }
 
     fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
@@ -189,7 +206,7 @@ async fn gated_tool_call_is_asked_answered_then_executed() {
         rec.clone(),
         Some(ApprovalConfig {
             mode: mode::ASK,
-            timeout: Duration::from_secs(5),
+            timeout: PROMPT_DEADLINE,
         }),
         dir.path(),
     );
@@ -198,20 +215,12 @@ async fn gated_tool_call_is_asked_answered_then_executed() {
     let submit_ctrl = ctrl.clone();
     let submission = tokio::spawn(async move { submit_ctrl.submit("write it").await });
     // Wait for the gate's approval_request, then answer with the id it issued.
-    // The deadline is load-bearing: an unbounded poll livelocks the test, and
-    // one hung test costs the whole CI job, hiding every later crate's result.
-    let poll_rec = rec.clone();
-    let id = tokio::time::timeout(Duration::from_secs(10), async move {
-        loop {
-            let reqs = poll_rec.events_of("approval_request");
-            if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
-                break a.id.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("an approval_request reached the recorder");
+    // The guard bounds a livelock only: one hung test costs the whole CI job,
+    // hiding every later crate's result, while the recorded event decides.
+    let Some(id) = rec.await_approval_id(0).await else {
+        ctrl.cancel();
+        panic!("no approval_request reached the recorder within the guard");
+    };
     assert!(!target.exists(), "nothing ran before the human answered");
     assert!(ctrl.approve(
         &id,
@@ -277,7 +286,13 @@ async fn unanswered_gate_expires_into_a_typed_refusal() {
     let start = std::time::Instant::now();
     let receipt = ctrl.submit("write it").await.expect("admitted");
     assert!(receipt.error.is_none(), "the turn still completes");
-    assert!(start.elapsed() < Duration::from_secs(2), "near the timeout");
+    // The expiry is what ended the wait, and the typed refusal below says so;
+    // this bound only catches a gate that never expired, so it stays clear of
+    // the transport legs the turn also walks.
+    assert!(
+        start.elapsed() < HANG_GUARD,
+        "the gate expired, it did not hang"
+    );
     assert!(!target.exists(), "no approval means no write");
 
     let msgs = ctrl.session().snapshot();
@@ -338,26 +353,18 @@ async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
         rec.clone(),
         Some(ApprovalConfig {
             mode: mode::ASK,
-            // A loaded runner can stall the test past a short expiry between
-            // the prompt and its cancel; this test resolves both prompts.
-            timeout: Duration::from_secs(30),
+            // The prompt is resolved by the test's own cancel below, so this is
+            // the walked-away guard rather than a deadline the test studies.
+            timeout: PROMPT_DEADLINE,
         }),
         dir.path(),
     );
     let submit_ctrl = ctrl.clone();
     let first = tokio::spawn(async move { submit_ctrl.submit("write it").await });
-    let poll_rec = rec.clone();
-    let id = tokio::time::timeout(Duration::from_secs(10), async move {
-        loop {
-            let reqs = poll_rec.events_of("approval_request");
-            if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
-                break a.id.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("an approval_request reached the recorder");
+    let Some(id) = rec.await_approval_id(0).await else {
+        ctrl.cancel();
+        panic!("no approval_request reached the recorder within the guard");
+    };
 
     ctrl.cancel();
     assert!(
@@ -390,18 +397,10 @@ async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
 
     let submit_ctrl = ctrl.clone();
     let second = tokio::spawn(async move { submit_ctrl.submit("try again").await });
-    let second_poll_rec = rec.clone();
-    let second_id = tokio::time::timeout(Duration::from_secs(10), async move {
-        loop {
-            let reqs = second_poll_rec.events_of("approval_request");
-            if let Some(ask) = reqs.get(1).and_then(|event| event.approval.as_ref()) {
-                break ask.id.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("the second approval_request reached the recorder");
+    let Some(second_id) = rec.await_approval_id(1).await else {
+        ctrl.cancel();
+        panic!("no second approval_request reached the recorder within the guard");
+    };
     assert!(
         !target.exists(),
         "the second call waits for its own live prompt"
@@ -456,24 +455,16 @@ async fn cancel_arms_the_turn_token_before_tearing_down_pending_approval() {
         rec.clone(),
         Some(ApprovalConfig {
             mode: mode::ASK,
-            timeout: Duration::from_secs(30),
+            timeout: PROMPT_DEADLINE,
         }),
         dir.path(),
     );
     let submit_ctrl = ctrl.clone();
     let first = tokio::spawn(async move { submit_ctrl.submit("write it").await });
-    let poll_rec = rec.clone();
-    let id = tokio::time::timeout(Duration::from_secs(10), async move {
-        loop {
-            let reqs = poll_rec.events_of("approval_request");
-            if let Some(a) = reqs.first().and_then(|e| e.approval.as_ref()) {
-                break a.id.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .expect("an approval_request reached the recorder");
+    let Some(id) = rec.await_approval_id(0).await else {
+        ctrl.cancel();
+        panic!("no approval_request reached the recorder within the guard");
+    };
 
     ctrl.cancel();
     let receipt = first.await.expect("turn task").expect("admitted");
