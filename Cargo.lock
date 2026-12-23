@@ -2031,6 +2031,7 @@ dependencies = [
  "reasonix-provider",
  "reasonix-safety",
  "reasonix-state",
+ "reasonix-testkit",
  "reasonix-tools",
  "serde",
  "serde_json",

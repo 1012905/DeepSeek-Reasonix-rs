@@ -23,5 +23,7 @@ sha2 = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+# The scripted relay seam the turn-level tests share.
+reasonix-testkit = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
