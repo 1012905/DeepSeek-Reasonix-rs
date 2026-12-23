@@ -17,7 +17,7 @@ interface Props {
 
 const { title, description, lang = 'zh', path = '', noindex = false } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-const origin = Astro.site ?? new URL('https://1012905.github.io');
+const origin = Astro.site ?? new URL('https://reasonix.qd.je');
 const clean = path.replace(/^\//, '');
 const prefix = lang === 'en' ? 'en/' : '';
 const canonical = new URL(`${base}/${prefix}${clean}`, origin).href;

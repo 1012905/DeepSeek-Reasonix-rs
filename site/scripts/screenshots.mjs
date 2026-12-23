@@ -16,11 +16,12 @@ const repoRoot = path.resolve(siteRoot, '..');
 const outDir = path.join(siteRoot, '.shots');
 const PORT = Number(process.env.SHOT_PORT || 4399);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const BASE_PATH = '/DeepSeek-Reasonix-rs/';
+const BASE_PATH = '/';
 const WIDTHS = [360, 375, 390, 1440];
 
 const candidates = [
   process.env.PLAYWRIGHT_ROOT && path.join(process.env.PLAYWRIGHT_ROOT, 'package.json'),
+  path.join(repoRoot, 'GUI', 'desktop-tauri', 'package.json'),
   path.join(repoRoot, 'desktop-tauri', 'package.json'),
   // A git worktree has no node_modules; fall back to the main checkout beside it.
   path.join(repoRoot, '..', '..', 'desktop-tauri', 'package.json'),

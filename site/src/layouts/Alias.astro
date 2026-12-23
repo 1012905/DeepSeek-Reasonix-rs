@@ -14,7 +14,7 @@ interface Props {
 const { to, title = '页面已迁移 — Reasonix' } = Astro.props as Props;
 const oldPath = Astro.url.pathname;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-const origin = Astro.site ?? new URL('https://1012905.github.io');
+const origin = Astro.site ?? new URL('https://reasonix.qd.je');
 const target = /^https?:/i.test(to)
   ? to
   : to.startsWith(`${base}/`) || to === base
