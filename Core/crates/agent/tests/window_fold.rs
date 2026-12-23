@@ -212,7 +212,7 @@ async fn a_tiny_window_folds_every_round_and_stays_bounded() {
     // still opens it, and the turn appended every round to it.
     let canonical = session.snapshot();
     assert_eq!(
-        canonical[0].content,
+        canonical[0].raw_content,
         "turn 0: keep going, continue the work"
     );
     assert!(session.len() > 12, "the transcript did not grow");

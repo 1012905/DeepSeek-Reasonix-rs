@@ -296,7 +296,7 @@ async fn submit_runs_a_turn_and_lands_the_answer_on_the_sink() {
     assert_eq!(msgs[0].role.as_str(), "system");
     assert!(
         msgs.iter()
-            .any(|m| m.role.as_str() == "user" && m.content == "hello")
+            .any(|m| m.role.as_str() == "user" && m.raw_content == "hello")
     );
     assert!(
         msgs.iter()

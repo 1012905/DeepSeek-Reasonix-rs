@@ -130,6 +130,12 @@ pub struct RuntimeSpec {
     /// catalog still reaches the model and only the call refuses
     /// (Go's lazy tool before its host bound the runtime).
     pub mcp_dispatch: crate::seams::McpDispatchPort,
+    /// The provider entry's reasoning posture (Go `NewProviderWithProxy`'s
+    /// entry): the built depth, protocol, and declared vocabulary the open
+    /// wires onto the client so a per-request override has a ladder.
+    pub effort: String,
+    pub reasoning_protocol: String,
+    pub supported_efforts: Vec<String>,
 }
 
 impl Default for RuntimeSpec {
@@ -154,6 +160,9 @@ impl Default for RuntimeSpec {
             external_tools: Vec::new(),
             mcp_bindings: Vec::new(),
             mcp_dispatch: crate::seams::McpDispatchPort::default(),
+            effort: String::new(),
+            reasoning_protocol: String::new(),
+            supported_efforts: Vec::new(),
         }
     }
 }
@@ -317,6 +326,9 @@ impl Hub {
             }
             let mut client_cfg = ClientConfig::new("", endpoint, &model);
             client_cfg.api_key = spec.api_key.clone();
+            client_cfg.effort = spec.effort.clone();
+            client_cfg.reasoning_protocol = spec.reasoning_protocol.clone();
+            client_cfg.supported_efforts = spec.supported_efforts.clone();
             Arc::new(
                 build_client(&client_cfg).map_err(|err| HubRefusal::ProviderConfig {
                     message: err.to_string(),

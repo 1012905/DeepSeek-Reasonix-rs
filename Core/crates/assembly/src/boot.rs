@@ -175,6 +175,11 @@ pub(crate) fn apply_selected_model(
         spec.model = selected.clone();
     }
     spec.provider_ref = format!("{}/{}", entry.name, selected);
+    // The reasoning posture crosses the config→hub boundary with the
+    // endpoint, or the opened client holds no ladder for a per-request depth.
+    spec.effort = entry.effort.clone();
+    spec.reasoning_protocol = entry.reasoning_protocol.clone();
+    spec.supported_efforts = entry.supported_efforts.clone();
     let descriptor = reasonix_serve::provider_meta::descriptor_for(&entry, &selected);
     spec.answers = reasonix_serve::provider_meta::answers_for_kind(&entry.kind);
     spec.pricing = reasonix_serve::provider_meta::rate_card_for(&descriptor);
