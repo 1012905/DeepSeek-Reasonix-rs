@@ -5,8 +5,8 @@
 //! it off the Go type with reflection; here the same information is the field
 //! list of the typed sections `LayerDelta` decodes. The registry is deliberately
 //! explicit: `layer_delta` derives its names from these structs, and
-//! `known_keys::tests` fails when a table the registry names stops decoding a
-//! field it lists.
+//! `known_keys::tests` fails when the render writes a key a table named here
+//! does not declare. The render is the oracle because it authors that file.
 //!
 //! A table not named here answers `None`, and the patch falls back to the
 //! rendered tree for that path, so an unported section never turns a known
@@ -682,5 +682,52 @@ mod tests {
             })
             .expect("fixture entry validates");
         config
+    }
+
+    #[test]
+    fn every_key_the_renderer_writes_is_declared_by_the_registry() {
+        let offenders = render_keys_outside_registry(&remote_fixture());
+        assert!(
+            offenders.is_empty(),
+            "renderer keys the registry omits: {}",
+            offenders.join(", ")
+        );
+    }
+
+    #[test]
+    fn the_documented_example_renders_only_declared_keys() {
+        // The example is the crate's widest documented surface, so its render
+        // checks the other named tables the way the fixture checks `[remote]`.
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../reasonix.example.toml");
+        let config = crate::Config::load(&[path]).expect("example document loads");
+        let offenders = render_keys_outside_registry(&config);
+        assert!(
+            offenders.is_empty(),
+            "renderer keys the registry omits: {}",
+            offenders.join(", ")
+        );
+    }
+
+    /// Keys the render writes under a table the registry names that the registry
+    /// does not declare — the drift direction a copied field list loses.
+    fn render_keys_outside_registry(config: &crate::Config) -> Vec<String> {
+        let text = render_toml_for_scope(config, RenderScope::User, "");
+        let doc = crate::toml_doc::parse_toml_doc(&text).expect("render parses as a document");
+        let mut offenders = Vec::new();
+        for block in &doc.blocks {
+            let elem = block.path.last_elem();
+            let table = if elem.is_empty() {
+                block.path.header()
+            } else {
+                format!("{}[{elem}]", block.path.header())
+            };
+            for key in &block.keys {
+                if key_is_known(&block.path, &key.key) == Some(false) {
+                    offenders.push(format!("{table} = {}", key.key));
+                }
+            }
+        }
+        offenders
     }
 }
