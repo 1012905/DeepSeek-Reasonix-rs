@@ -22,7 +22,5 @@ pub mod host;
 pub mod knownhosts;
 pub mod knownhosts_managed;
 pub mod sshconfig;
-#[cfg(test)]
-pub mod sshtest;
 pub mod target;
 pub mod volume;

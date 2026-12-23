@@ -2218,6 +2218,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hmac 0.12.1",
  "reasonix-config",
+ "reasonix-testkit",
  "ring",
  "russh",
  "sha1 0.10.7",
@@ -2383,6 +2384,7 @@ dependencies = [
 name = "reasonix-testkit"
 version = "1.0.0-alpha.8"
 dependencies = [
+ "russh",
  "tokio",
 ]
 
