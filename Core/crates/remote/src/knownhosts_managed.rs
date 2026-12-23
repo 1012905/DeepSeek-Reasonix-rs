@@ -195,9 +195,11 @@ mod tests {
             recordable_host("example.test").as_deref(),
             Some("example.test")
         );
+        // x/crypto's Normalize brackets every port but 22, plain hostname
+        // included, which is the record shape OpenSSH and `ssh-keyscan -p` write.
         assert_eq!(
             recordable_host("example.test:2222").as_deref(),
-            Some("example.test:2222")
+            Some("[example.test]:2222")
         );
     }
 

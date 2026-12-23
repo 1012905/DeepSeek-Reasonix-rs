@@ -388,7 +388,7 @@ async fn a_failed_dial_keeps_the_references_refusal_code() {
             host: "root@10.0.0.7".to_owned(),
             source: AuthError::AllRejected {
                 host: "10.0.0.7".to_owned(),
-                remaining: "publickey".to_owned(),
+                remaining: vec!["publickey".to_owned()],
             },
         },
     )));

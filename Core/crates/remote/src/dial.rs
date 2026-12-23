@@ -11,7 +11,8 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::auth::AuthOptions;
-use crate::error::DialError;
+use crate::connector::SessionHandle;
+use crate::error::{DialError, SubsystemError};
 use crate::host::ResolvedHost;
 use crate::knownhosts::HostKeyPolicy;
 
@@ -22,6 +23,8 @@ pub type OpenStreamFuture<'a> =
 pub type CloseFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 pub type ConnectFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Arc<dyn EstablishedSession>, DialError>> + Send + 'a>>;
+pub type SubsystemFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Box<dyn ByteStream>, SubsystemError>> + Send + 'a>>;
 
 /// The byte stream a handshake runs over: a direct TCP connection or a
 /// channel forwarded through the previous hop.
@@ -37,12 +40,32 @@ pub enum HopTransport<'a> {
     Through(&'a dyn EstablishedSession, &'a str),
 }
 
-/// One authenticated SSH session. The dial walk only needs to hand it forward
-/// and close it; exec, sftp and forwards belong to later slices.
+/// One authenticated SSH session. The dial walk only hands it forward and closes
+/// it; the two arms below are what a file layer dials a session for, and they
+/// belong to the seam so no caller has to name a transport to use one.
 pub trait EstablishedSession: Send + Sync {
     fn open_stream<'a>(&'a self, address: &'a str) -> OpenStreamFuture<'a>;
 
     fn close<'a>(&'a self) -> CloseFuture<'a>;
+
+    /// The session's own handle, for a caller that must open channels the seam
+    /// does not name — above all `exec::SshRunner`. Go's `Client.SSH`. This
+    /// crate's volume and bootstrap layers may call it; a frontend may not. The
+    /// borrow is the session's, so a channel opened through it ends when `close`
+    /// runs, and `None` says there is no SSH transport behind this session.
+    fn ssh(&self) -> Option<&SessionHandle> {
+        None
+    }
+
+    /// One session channel with `name` claimed as a subsystem, as the same byte
+    /// pipe `open_stream` yields, which keeps the SFTP codec behind the volume
+    /// seam. Go's `sftpfs.New` asks by hand so a refusal keeps its identity: the
+    /// volume arm selects SFTP or scripts on `SubsystemError::Refused` alone, and
+    /// the pipe lives no longer than the session that answered.
+    fn subsystem<'a>(&'a self, name: &'a str) -> SubsystemFuture<'a> {
+        let name = name.to_string();
+        Box::pin(async move { Err(SubsystemError::Unsupported { name }) })
+    }
 }
 
 /// Establishes one authenticated session over a transport. Production
@@ -470,5 +493,24 @@ mod tests {
         assert!(!records[0].through);
         chain.close().await;
         assert_eq!(closed.load(Ordering::SeqCst), 1);
+    }
+
+    /// A session with no SSH transport behind it answers the subsystem arms with
+    /// the identity that says so, rather than with a refusal a caller would read
+    /// as the server's answer and act on by falling back to scripts.
+    #[tokio::test]
+    async fn a_session_without_a_transport_lends_nothing() {
+        let session = FakeSession {
+            closed: Arc::new(AtomicUsize::new(0)),
+        };
+        assert!(session.ssh().is_none());
+        // A boxed stream carries no `Debug`, so the answer is read apart.
+        match session.subsystem("sftp").await {
+            Err(error) => assert!(
+                matches!(error, SubsystemError::Unsupported { ref name } if name == "sftp"),
+                "{error:?}"
+            ),
+            Ok(_) => panic!("a fake session claims nothing"),
+        }
     }
 }

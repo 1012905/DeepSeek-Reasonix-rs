@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agent;
+pub mod attach;
 pub mod auth;
 pub mod bootstrap;
 pub mod connector;
@@ -21,5 +22,7 @@ pub mod host;
 pub mod knownhosts;
 pub mod knownhosts_managed;
 pub mod sshconfig;
+#[cfg(test)]
+pub mod sshtest;
 pub mod target;
 pub mod volume;
