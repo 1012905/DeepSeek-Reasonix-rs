@@ -162,6 +162,9 @@ pub(crate) struct RouterState {
     /// provider): the auto-name route generates through it and a cleared
     /// rename resumes through it.
     pub(crate) title: Arc<crate::title_machine::TitleMachine>,
+    /// The one storage move this launch may run (Go `Server.moves`): the journal
+    /// records a single operation, so a second move is refused, not queued.
+    pub(crate) moves: Arc<crate::storage_routes::MoveTracker>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -314,9 +317,10 @@ pub(crate) fn build_router_with_auth(
         worktrees: Arc::new(crate::workspace_prepare::Worktrees::default()),
         tree_changes,
         title,
+        moves: Arc::new(crate::storage_routes::MoveTracker::default()),
     };
 
-    let mut routes = Router::new()
+    let routes = Router::new()
         .route(
             "/runtimes",
             get(list_runtimes)
@@ -414,26 +418,7 @@ pub(crate) fn build_router_with_auth(
         .route("/rt/{id}/{*rest}", any(route_runtime))
         .fallback(route_default);
 
-    routes = routes.merge(crate::appearance::appearance_routes());
-    routes = routes.merge(crate::eventstream::tree_events_routes());
-    routes = routes.merge(crate::themes::themes_routes());
-    routes = routes.merge(crate::plugin_routes::plugin_routes());
-    routes = routes.merge(crate::provider_setup::provider_setup_routes());
-    routes = routes.merge(crate::providers::providers_routes());
-    routes = routes.merge(crate::machine_settings::machine_settings_routes());
-    routes = routes.merge(crate::network::network_routes());
-    routes = routes.merge(crate::boundary::boundary_routes());
-    routes = routes.merge(crate::auto_archive::auto_archive_routes());
-    routes = routes.merge(crate::settings_panes::settings_pane_routes());
-    routes = routes.merge(crate::config_import::config_import_routes());
-    // Go mounts tray + notifications on the hub's host mux (hub.go:573-574):
-    // the window's own switches, which a paired device never reaches.
-    routes = routes.merge(crate::window_panes::host_window_routes());
-    routes = routes.merge(crate::machine::machine_routes());
-    routes = routes.merge(crate::studio_logs::studio_logs_routes());
-    routes = routes.merge(crate::usage::usage_routes());
-    routes = routes.merge(crate::remote::remote_routes());
-    routes = routes.merge(crate::agent_presets::agent_preset_routes());
+    let mut routes = hub_families(routes);
 
     if state.updater.is_some() {
         routes = routes.merge(crate::updater::routes::updater_routes());
@@ -488,6 +473,34 @@ pub(crate) fn build_router_with_auth(
         ))
     };
     app.layer(CatchPanicLayer).with_state(state)
+}
+
+/// The families the hub's bare mux mounts, in the order the mux registers them.
+/// None names a session or a runtime, so each is a whole `Router<RouterState>`;
+/// the same list also answers behind `/host/settings` (`machine::machine_mux`).
+fn hub_families(routes: Router<RouterState>) -> Router<RouterState> {
+    routes
+        .merge(crate::appearance::appearance_routes())
+        .merge(crate::eventstream::tree_events_routes())
+        .merge(crate::themes::themes_routes())
+        .merge(crate::plugin_routes::plugin_routes())
+        .merge(crate::provider_setup::provider_setup_routes())
+        .merge(crate::providers::providers_routes())
+        .merge(crate::machine_settings::machine_settings_routes())
+        .merge(crate::network::network_routes())
+        .merge(crate::boundary::boundary_routes())
+        .merge(crate::auto_archive::auto_archive_routes())
+        .merge(crate::settings_panes::settings_pane_routes())
+        .merge(crate::config_import::config_import_routes())
+        // Go mounts tray + notifications on the hub's host mux (hub.go:573-574):
+        // the window's own switches, which a paired device never reaches.
+        .merge(crate::window_panes::host_window_routes())
+        .merge(crate::machine::machine_routes())
+        .merge(crate::studio_logs::studio_logs_routes())
+        .merge(crate::usage::usage_routes())
+        .merge(crate::storage_routes::storage_routes())
+        .merge(crate::remote::remote_routes())
+        .merge(crate::agent_presets::agent_preset_routes())
 }
 
 /// The loopback gate as a layer (Go `NewLoopbackGate`): checks outermost

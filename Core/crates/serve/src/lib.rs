@@ -56,6 +56,7 @@ pub mod settings_panes;
 pub mod sink;
 pub(crate) mod skill_routes;
 pub mod status;
+pub(crate) mod storage_routes;
 pub mod studio_logs;
 pub(crate) mod terminals;
 pub mod themes;

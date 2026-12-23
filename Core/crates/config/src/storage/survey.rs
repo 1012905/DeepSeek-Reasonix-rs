@@ -161,7 +161,8 @@ impl Tally {
 /// Resolves every declared root without walking it: where each lives,
 /// whether it may move, and what volume it sits on. Sizes stay at zero with
 /// `pending` set, so a caller can draw the rows now and fill them in as each
-/// root is measured.
+/// root is measured. A root that resolves no directory carries no marker: there
+/// is no measurement to wait for, and the panel's poll is driven by the marker.
 pub fn layout(binding: &RootEnv) -> Vec<Root> {
     let ids = roots::root_ids();
     let mut cache: BTreeMap<String, Option<Volume>> = BTreeMap::new();

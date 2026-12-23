@@ -254,6 +254,11 @@ mod tests {
         // Machine-level usage reads (usage.go).
         "/usage",
         "/usage/upload",
+        // The storage pane (storage.go:115-117): the survey read, the dry-run
+        // plan, and the one move at a time.
+        "/storage",
+        "/storage/plan",
+        "/storage/move",
         // The preset reads (agent_presets.go:19-49, :170-179): the catalog, one
         // identity's version, and its export. Writes stay unmounted (HOST-078).
         "/agent-presets",

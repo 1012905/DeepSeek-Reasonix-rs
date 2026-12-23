@@ -2090,6 +2090,48 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "one worktree attempt's status, polled by the setup flow",
         fields: None,
     },
+    // HOST-098: the storage pane's rows, mounted by `GET /storage`,
+    // `POST /storage/plan` and `POST /storage/move`.
+    ReadyPair {
+        go_file: "internal/frontend/serve/storage.go",
+        go_type: "storageRoot",
+        ts_file: STORAGE,
+        ts_type: "StorageRoot",
+        rust_file: "Core/crates/serve/src/storage_routes.rs",
+        rust_type: "StorageRoot",
+        reason: "one surveyed root: measured bytes, whether it can move, and why not",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/storage.go",
+        go_type: "storageMove",
+        ts_file: STORAGE,
+        ts_type: "StorageMove",
+        rust_file: "Core/crates/serve/src/storage_routes.rs",
+        rust_type: "StorageMove",
+        reason: "the move in flight, as the polled read reports it",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/storage.go",
+        go_type: "storageRefusal",
+        ts_file: STORAGE,
+        ts_type: "StorageRefusal",
+        rust_file: "Core/crates/serve/src/storage_routes.rs",
+        rust_type: "StorageRefusal",
+        reason: "one objection to a move: the code a client branches on, the sentence it shows",
+        fields: None,
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/storage.go",
+        go_type: "storagePlan",
+        ts_file: STORAGE,
+        ts_type: "StoragePlan",
+        rust_file: "Core/crates/serve/src/storage_routes.rs",
+        rust_type: "StoragePlan",
+        reason: "what a move would cost, answered before any of it is done",
+        fields: None,
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2941,30 +2983,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
     // moved with the updater's own mount (HOST-080), which sends both bodies and
     // the shell reads every name.
     // tail: storage
-    PendingRow {
-        go_file: "internal/frontend/serve/storage.go",
-        go_type: "storageRoot",
-        ts_file: STORAGE,
-        ts_type: "StorageRoot",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/storage.go",
-        go_type: "storageMove",
-        ts_file: STORAGE,
-        ts_type: "StorageMove",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/storage.go",
-        go_type: "storageRefusal",
-        ts_file: STORAGE,
-        ts_type: "StorageRefusal",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/storage.go",
-        go_type: "storagePlan",
-        ts_file: STORAGE,
-        ts_type: "StoragePlan",
-    },
     // tail: workspace
 ];
 
