@@ -13,6 +13,7 @@
 #![deny(unsafe_code)]
 
 pub mod isolation;
+pub mod relay;
 pub mod testscope;
 
 pub use isolation::{Isolation, install_isolated_user_state, isolate_user_state};

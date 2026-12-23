@@ -2377,6 +2377,9 @@ dependencies = [
 [[package]]
 name = "reasonix-testkit"
 version = "1.0.0-alpha.8"
+dependencies = [
+ "tokio",
+]
 
 [[package]]
 name = "reasonix-tools"
