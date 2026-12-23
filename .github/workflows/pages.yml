@@ -44,8 +44,9 @@ jobs:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: site/package-lock.json
-      # The site branch carries no Markdown; the content pipeline renders docs/
-      # and release-notes/ from the kernel, so stage them before building.
+      # The site branch carries no Markdown. Both checkouts below are object
+      # stores for `site/scripts/stage-content.mjs`, which writes the inputs the
+      # content manifest declares and fails on any one of them that is missing.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
@@ -55,8 +56,8 @@ jobs:
             release-notes
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      # The migration pair is the only published doc no live ref carries, so the
-      # seed supplies those two files and nothing else; the rest comes from main.
+      # The migration pair is the only published doc no live ref carries, so this
+      # store supplies those two paths; every other input comes from main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: 64ac95efed9922d30342d47e9502e2e7f131fe46
@@ -66,14 +67,12 @@ jobs:
             docs/MIGRATE.zh-CN.md
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Stage doc sources
-        run: |
-          cp -r .content-main/docs .content-main/release-notes .
-          cp .content-seed/docs/MIGRATE.md .content-seed/docs/MIGRATE.zh-CN.md docs/
       - name: Build and verify
         working-directory: site
         env:
           STUDIO_RELEASE_VERSION: ${{ inputs.studio_version }}
+          SITE_CONTENT_LIVE: HEAD@${{ github.workspace }}/.content-main
+          SITE_CONTENT_SEED: HEAD@${{ github.workspace }}/.content-seed
         run: |
           npm ci
           npm test

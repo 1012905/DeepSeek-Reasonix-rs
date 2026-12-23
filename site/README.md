@@ -24,19 +24,30 @@ site and its docs/changelog rendering.
 
 | Input | Output | Script |
 | --- | --- | --- |
-| `../docs/*.md` (seven guides) | `.generated/docs.json`, rendered at `/docs/…` and `/zh/docs/…` | `scripts/build-content.mjs` |
+| `../docs/*.md` (the seven documents `scripts/content-manifest.mjs` declares) | `.generated/docs.json`, rendered at `/docs/…` and `/zh/docs/…` | `scripts/build-content.mjs` |
 | `../release-notes/studio/*.md` (the versions `release-line.json` lists) | `.generated/releases.json`, rendered at `/changelog/…` and `/zh/changelog/…` | `scripts/build-content.mjs` |
 | `src/pages/**` | `dist/` (58 pages, sitemap, robots, 404) | `astro build` |
 
-No upstream worker, account service or release API is called at build time. The build is
-self-contained: `npm ci` plus the repository checkout.
+`docs/` and `release-notes/` are not on this branch: they belong to `main`, except the migration
+pair, which only the seed commit carries. `scripts/stage-content.mjs` writes exactly those inputs
+from the refs, so `prebuild`, `test`, `dev` and CI read the same bytes.
+
+No upstream worker, account service or release API is called at build time. The build needs `npm ci`,
+a checkout whose object store holds `origin/main` and the seed commit, and nothing else. A fresh
+clone reaches the seed commit by SHA only:
+
+```sh
+git fetch --depth=1 origin 64ac95efed9922d30342d47e9502e2e7f131fe46
+```
 
 ## Local commands
 
 ```sh
 cd site
 npm ci
-npm test              # unit tests + content build + astro build + verify-site
+npm run stage         # write the Markdown inputs from their refs
+npm run stage:check   # report drift against the refs, write nothing
+npm test              # unit tests + stage + content build + astro build + verify-site
 npm run dev           # http://localhost:4321/
 npm run verify        # dist quality gate only (needs a prior build)
 npm run shots         # 390/768/1440 × dark/light screenshots into site/.shots
@@ -49,9 +60,11 @@ local QA tools and are not part of CI.
 
 ## Deployment
 
-- `.github/workflows/pages.yml` — on pushes to `website` (or manual dispatch), stages `docs/` and
-  `release-notes/` from `main` plus the seed commit, builds `site/dist`, uploads it as a Pages artifact
-  and deploys through the `github-pages` environment.
+- `.github/workflows/pages.yml` — on pushes to `website` (or manual dispatch), checks out `main` and
+  the seed commit as object stores, then runs `npm test`, whose `stage` step writes the declared
+  Markdown inputs through `scripts/stage-content.mjs`; `SITE_CONTENT_LIVE` and `SITE_CONTENT_SEED`
+  name the stores. The build output `site/dist` is uploaded as a Pages artifact and deployed through
+  the `github-pages` environment.
 - Pages must be enabled once for the repository with **Source: GitHub Actions**. The workflow needs
   `pages: write` and `id-token: write`, which are declared in the file.
 
