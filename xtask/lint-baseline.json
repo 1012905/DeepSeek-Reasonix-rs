@@ -9,7 +9,7 @@
     "doc-language": 0,
     "doc-owner": 0,
     "doc-prose": 21,
-    "file-size": 486,
+    "file-size": 0,
     "function-size": 90,
     "instruction-budget": 0,
     "release-note": 0,
@@ -81,9 +81,6 @@
     },
     "docs/parity/LEDGER.md": {
       "doc-prose": 7
-    },
-    "workers/crash-report/src/index.ts": {
-      "file-size": 486
     }
   }
 }
