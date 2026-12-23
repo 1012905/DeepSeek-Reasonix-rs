@@ -830,7 +830,10 @@ mod tests {
         )
         .await;
         assert!(chain.hops().is_empty());
-        assert_eq!(server.auth_log(), vec![(AuthAttempt::Password, true)]);
+        assert_eq!(
+            server.auth_log(),
+            vec![(AuthAttempt::None, false), (AuthAttempt::Password, true)]
+        );
         assert_eq!(prompt.asked.lock().expect("prompt log").len(), 1);
         let stored = std::fs::read_to_string(dir.path().join("managed-known_hosts"))
             .expect("the accepted key was appended");
@@ -922,7 +925,10 @@ mod tests {
             ),
             "{error:?}"
         );
-        assert_eq!(server.auth_log()[0], (AuthAttempt::Password, false));
+        assert_eq!(
+            server.auth_log(),
+            vec![(AuthAttempt::None, false), (AuthAttempt::Password, false)]
+        );
         server.close().await;
     }
 
@@ -945,7 +951,10 @@ mod tests {
         )
         .await
         .expect("publickey dial");
-        assert_eq!(server.auth_log(), vec![(AuthAttempt::PublicKey, true)]);
+        assert_eq!(
+            server.auth_log(),
+            vec![(AuthAttempt::None, false), (AuthAttempt::PublicKey, true)]
+        );
         chain.close().await;
         server.close().await;
     }
@@ -972,18 +981,52 @@ mod tests {
         .expect("two-hop dial");
         assert_eq!(chain.hops().len(), 1);
         // The hop authenticated by key; the target's secret never crossed it.
-        assert_eq!(jump.auth_log(), vec![(AuthAttempt::PublicKey, true)]);
-        assert_eq!(end.auth_log(), vec![(AuthAttempt::Password, true)]);
+        assert_eq!(
+            jump.auth_log(),
+            vec![(AuthAttempt::None, false), (AuthAttempt::PublicKey, true)]
+        );
+        assert_eq!(
+            end.auth_log(),
+            vec![(AuthAttempt::None, false), (AuthAttempt::Password, true)]
+        );
         chain.close().await;
         end.close().await;
         jump.close().await;
     }
 
     #[tokio::test]
-    async fn a_credential_free_dial_has_no_method_to_offer() {
-        // Go's sshtest accepts any client once no credential is configured, which
-        // is `none` auth; this crate's plan carries no `none` method at all.
+    async fn a_credential_free_dial_authenticates_through_the_none_probe() {
+        // Go's client sends `none` first on every dial (client_auth.go:72-79,
+        // :170-183) and a server with no credential accepts it, which is Go's
+        // `sshtest.go:95` NoClientAuth host: reachable through the connector,
+        // not only through a raw harness client.
         let server = Server::start(Options::open()).await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chain = dial_ssh(
+            &RusshConnector,
+            &host(&server),
+            &[],
+            &AuthOptions::default().with_disable_agent(true),
+            &policy(dir.path(), decider(true)),
+            DIAL_TIMEOUT,
+        )
+        .await
+        .expect("a server that accepts none is a working configuration");
+        assert_eq!(server.auth_log(), vec![(AuthAttempt::None, true)]);
+        chain.close().await;
+        server.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_refused_none_probe_reports_the_servers_own_methods() {
+        // An empty plan against a server that refuses none still ends on the
+        // typed refusal, and the identity carries the list the server sent
+        // rather than a placeholder sentence.
+        let server = Server::start(Options {
+            authorized_key: Some(test_key(CLIENT_KEY_SEED).public_key().clone()),
+            ..Options::open()
+        })
+        .await;
         let dir = tempfile::tempdir().expect("temp dir");
         let error = dial_ssh(
             &RusshConnector,
@@ -994,17 +1037,19 @@ mod tests {
             DIAL_TIMEOUT,
         )
         .await
-        .expect_err("an empty plan must not dial");
+        .expect_err("a refused probe and no credential must not dial");
+        let DialError::Auth {
+            source: AuthError::AllRejected { remaining, .. },
+            ..
+        } = error
+        else {
+            panic!("expected AllRejected, got {error:?}");
+        };
         assert!(
-            matches!(
-                error,
-                DialError::Auth {
-                    source: AuthError::AllRejected { .. },
-                    ..
-                }
-            ),
-            "{error:?}"
+            remaining.iter().any(|method| method == "publickey"),
+            "the server's method list must travel in the identity: {remaining:?}"
         );
+        assert_eq!(server.auth_log(), vec![(AuthAttempt::None, false)]);
         server.close().await;
     }
 
