@@ -5,7 +5,7 @@
 //!
 //! Go builds the merged catalog in `internal/assembly/boot/resolver.go`
 //! (`mergeSidecarProviders`) and consults it wherever a model ref is selected;
-//! `core/crates/ext/tests/provider_port.rs` pins the port itself.
+//! `Core/crates/ext/tests/provider_port.rs` pins the port itself.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
