@@ -85,7 +85,7 @@ fn a_saved_grant_widens_the_host_write_roots() {
         "the folder starts outside the write roots: {before:?}"
     );
 
-    ProjectGrantStore::new(&home.path().to_path_buf())
+    ProjectGrantStore::new(home.path())
         .update(&root, |mut grant| {
             grant.allow_write.push(granted.clone());
             grant
