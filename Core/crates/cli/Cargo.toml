@@ -37,4 +37,6 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+# The scripted relay seam the run-execution tests share.
+reasonix-testkit = { workspace = true }
 tempfile = { workspace = true }

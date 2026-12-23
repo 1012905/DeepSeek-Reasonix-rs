@@ -192,8 +192,9 @@ pub fn framed_body(request: &[u8]) -> Vec<u8> {
     request[end..end + len.min(request.len() - end)].to_vec()
 }
 
-/// Bytes of one complete request, or `None` while more are needed.
-fn request_len(buf: &[u8]) -> Option<usize> {
+/// Bytes of one complete request, or `None` while more are needed. Public
+/// because a caller that frames writes itself asserts the same boundary.
+pub fn request_len(buf: &[u8]) -> Option<usize> {
     let end = head_end(buf)?;
     if is_chunked(&buf[..end]) {
         return chunked_total(end, buf).map(|coded| end + coded);
