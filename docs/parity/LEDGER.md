@@ -731,7 +731,9 @@ release in Evidence as "target <version>".
 
 ## Status summary
 
-Counts: done 565, wip 77, todo 0 (642 rows), as reported by cargo xtask parity.
+Counts, as reported by cargo xtask parity --check: 718 rows -- done 688,
+deferred 23, wip 7, todo 0. The deferred count is the release-line debt: each
+such row names its target release in Evidence.
 
 The CLI contract is frozen in docs/contracts/cli.md (rows CLI-001..CLI-050).
 The config contract is frozen in docs/contracts/config.md (rows
