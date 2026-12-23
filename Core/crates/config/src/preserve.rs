@@ -1157,6 +1157,32 @@ mod tests {
     }
 
     #[test]
+    fn a_forward_kind_line_is_not_unknown_state_in_the_book() {
+        let text = [
+            "[remote]\n",
+            "[[remote.hosts]]\n",
+            "name = \"prod\"\n",
+            "host = \"example.com\"\n",
+            "\n[[remote.hosts.forwards]]\n",
+            "type = \"local\"\n",
+            "bind = \"127.0.0.1:1080\"\n",
+            "target = \"localhost:80\"\n",
+        ]
+        .join("");
+        let base = load_user_config_text(&text).expect("base loads");
+        let mut next = base.clone();
+        next.remote.hosts[0].forwards[0].bind = "127.0.0.1:1081".to_owned();
+        let (patched, ok, lossy) = patch_user_config(&text, &base, &next);
+        assert!(ok, "the forwards edit must patch in place");
+        assert!(
+            !lossy,
+            "every forwards key is schema-declared, so the rewrite carries the block: {patched}"
+        );
+        assert!(patched.contains("bind = \"127.0.0.1:1081\""));
+        assert!(patched.contains("type = \"local\""));
+    }
+
+    #[test]
     fn a_failing_write_leaves_the_original_file_untouched() {
         let dir = temp_dir("preserve-write-fail");
         let resolved = dir.path().join("config.toml");

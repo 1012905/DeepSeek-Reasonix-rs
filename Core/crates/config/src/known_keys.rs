@@ -310,7 +310,7 @@ const REMOTE_HOST_KEYS: &[&str] = &[
     "disabled",
 ];
 
-const REMOTE_FORWARD_KEYS: &[&str] = &["bind", "target"];
+const REMOTE_FORWARD_KEYS: &[&str] = &["type", "bind", "target"];
 
 const PEERS_KEYS: &[&str] = &[
     "enabled",
@@ -572,6 +572,8 @@ pub fn key_is_known(path: &TomlPath, key: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RenderScope;
+    use crate::render_scope::render_toml_for_scope;
 
     #[test]
     fn the_top_level_registry_is_the_frozen_inventory() {
@@ -609,5 +611,76 @@ mod tests {
         assert_eq!(key_is_known(&root.child("bot"), "enabled"), Some(true));
         assert_eq!(key_is_known(&root.child("ui"), "future"), Some(false));
         assert_eq!(key_is_known(&root.child("unported"), "x"), None);
+    }
+
+    #[test]
+    fn the_forwards_table_declares_the_kind_line_the_renderer_writes() {
+        let element = TomlPath::default()
+            .child("remote")
+            .child("hosts")
+            .child("forwards")
+            .element("#0");
+        for key in ["type", "bind", "target"] {
+            assert_eq!(key_is_known(&element, key), Some(true), "{key}");
+        }
+        assert_eq!(key_is_known(&element, "future_key"), Some(false));
+    }
+
+    #[test]
+    fn a_forward_kind_line_is_schema_known_at_the_scope_that_renders_none() {
+        // A project file never renders `[remote]`, so the render tree cannot
+        // vouch for a key there; only the registry can, and it answers for
+        // every scope because the patch consults it before the render.
+        let config = remote_fixture();
+        let element = TomlPath::default()
+            .child("remote")
+            .child("hosts")
+            .child("forwards")
+            .element("#0");
+        assert_eq!(key_is_known(&element, "type"), Some(true));
+        let user = render_toml_for_scope(&config, RenderScope::User, "");
+        let project = render_toml_for_scope(&config, RenderScope::Project, "");
+        assert!(user.contains("[[remote.hosts.forwards]]"));
+        assert!(!project.contains("[[remote.hosts.forwards]]"));
+    }
+
+    /// A book entry carrying every field the `[remote]` renderer writes, so the
+    /// render under it is the field list the registry has to match.
+    fn remote_fixture() -> crate::Config {
+        let mut config = crate::Config::default();
+        config
+            .remote
+            .upsert(crate::remote::RemoteHostEntry {
+                name: "prod".to_owned(),
+                kind: crate::remote::REMOTE_KIND_SSH.to_owned(),
+                host: "example.com".to_owned(),
+                port: 2222,
+                user: "deploy".to_owned(),
+                identity_file: "/home/me/.ssh/id_ed25519".to_owned(),
+                passphrase_env: "PROD_PASSPHRASE".to_owned(),
+                password_env: "PROD_PASSWORD".to_owned(),
+                proxy_jump: "bastion".to_owned(),
+                workspace: "/srv/api".to_owned(),
+                workspaces: vec!["/srv/worker".to_owned()],
+                serve_install: "npm".to_owned(),
+                provider: crate::remote::REMOTE_PROVIDER_REMOTE.to_owned(),
+                use_ssh_config: true,
+                forwards: vec![
+                    crate::remote::RemoteForwardEntry {
+                        r#type: "local".to_owned(),
+                        bind: "127.0.0.1:1080".to_owned(),
+                        target: "localhost:80".to_owned(),
+                    },
+                    crate::remote::RemoteForwardEntry {
+                        r#type: "remote".to_owned(),
+                        bind: "1081".to_owned(),
+                        target: "localhost:81".to_owned(),
+                    },
+                ],
+                disabled: true,
+                ..crate::remote::RemoteHostEntry::default()
+            })
+            .expect("fixture entry validates");
+        config
     }
 }
