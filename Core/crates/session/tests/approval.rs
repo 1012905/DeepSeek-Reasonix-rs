@@ -8,14 +8,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
+use reasonix_agent::TurnError;
 use reasonix_agent::approval::{ApprovalConfig, DecisionInput, Policy, mode};
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
+use reasonix_provider::ProviderError;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_session::memory::FilesystemMemoryStore;
 use reasonix_session::target_access::PolicyTargetAccess;
@@ -58,83 +57,18 @@ fn usage_frame(prompt: i64, completion: i64, finish: &str) -> String {
     )
 }
 
+/// Canned relay answering each accepted connection with the next scripted
+/// response, then closing.
 async fn serve_responses(responses: Vec<Vec<u8>>) -> String {
-    serve_counted_responses(responses, Arc::new(AtomicUsize::new(0))).await
+    reasonix_testkit::relay::scripted(responses).await.base
 }
 
-/// Read one whole HTTP/1.1 request off `sock`: the header block up to the
-/// terminating blank line, then exactly `Content-Length` body bytes.
-///
-/// The mock used to answer after a single `read`, which on a split write hands
-/// back only part of the request. Writing the response and shutting the socket
-/// down at that point closed it while the client's body was still in flight,
-/// and the kernel answered the client's pending send with a reset — the
-/// intermittent `connection_reset` that surfaced as the turn error at
-/// `approval.rs:547`. Draining the request first makes the exchange ordered
-/// rather than lucky.
-async fn read_request(sock: &mut tokio::net::TcpStream) {
-    let mut buf: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let mut want_total: Option<usize> = None;
-    loop {
-        if let Some(total) = want_total
-            && buf.len() >= total
-        {
-            return;
-        }
-        match sock.read(&mut chunk).await {
-            Ok(0) => return,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            Err(_) => return,
-        }
-        if want_total.is_none() {
-            match buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                Some(end) => {
-                    let head = String::from_utf8_lossy(&buf[..end + 4]).to_lowercase();
-                    let length = head
-                        .lines()
-                        .find_map(|line| line.strip_prefix("content-length:"))
-                        .and_then(|value| value.trim().parse::<usize>().ok())
-                        .unwrap_or(0);
-                    want_total = Some(end + 4 + length);
-                }
-                None if buf.len() > 1 << 20 => return,
-                None => {}
-            }
-        }
-    }
-}
-
-async fn serve_counted_responses(responses: Vec<Vec<u8>>, requests: Arc<AtomicUsize>) -> String {
-    // Bind once and hand the bound address out: `TcpListener::bind` has already
-    // put the socket in the listening state, so the caller's first connect is
-    // queued by the kernel instead of being refused, and the test does not have
-    // to guess when the accept loop is "ready".
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let mut pending = responses.into_iter();
-        loop {
-            let Ok((mut sock, _)) = listener.accept().await else {
-                break;
-            };
-            // Counted before anything is answered: this counter is the test's
-            // leak detector, so an over-dial must be recorded even when the
-            // script has run out.
-            requests.fetch_add(1, Ordering::SeqCst);
-            read_request(&mut sock).await;
-            if let Some(response) = pending.next() {
-                sock.write_all(&response).await.ok();
-            }
-            // The request is fully consumed, so this is an orderly close with
-            // no unread data and cannot reset the client.
-            sock.shutdown().await.ok();
-            // The listener is deliberately never dropped while the test runs:
-            // releasing it returned the port to the ephemeral pool where a
-            // sibling test's `bind(127.0.0.1:0)` could be handed it.
-        }
-    });
-    format!("http://{addr}")
+/// [serve_responses] that also reports accepted connections. The count is the
+/// leak detector, and the seam takes it before an answer is chosen, so an
+/// over-dial is recorded too.
+async fn serve_counted_responses(responses: Vec<Vec<u8>>) -> (String, Arc<AtomicUsize>) {
+    let relay = reasonix_testkit::relay::scripted(responses).await;
+    (relay.base.clone(), relay.count.clone())
 }
 
 #[derive(Default)]
@@ -510,15 +444,11 @@ async fn cancellation_invalidates_the_prompt_and_its_late_session_answer() {
 async fn cancel_arms_the_turn_token_before_tearing_down_pending_approval() {
     let dir = tempfile::tempdir().expect("tmp");
     let target = dir.path().join("cancelled-no-leak.txt");
-    let requests = Arc::new(AtomicUsize::new(0));
-    let base = serve_counted_responses(
-        vec![chunked_sse(&[
-            &tool_call_frame(0, "call_1", "write_file", &write_args(&target)),
-            &usage_frame(10, 8, "tool_calls"),
-            "[DONE]",
-        ])],
-        requests.clone(),
-    )
+    let (base, requests) = serve_counted_responses(vec![chunked_sse(&[
+        &tool_call_frame(0, "call_1", "write_file", &write_args(&target)),
+        &usage_frame(10, 8, "tool_calls"),
+        "[DONE]",
+    ])])
     .await;
     let rec = Recorder::shared();
     let ctrl = controller(
@@ -671,4 +601,82 @@ async fn headless_memory_writes_are_refused_without_blocking_ordinary_writers() 
         reasonix_safety::permission::REFUSAL_UNATTENDED
     );
     assert!(rec.events_of("approval_request").is_empty());
+}
+
+/// The relay decides its own connection lifetime, so every answer must declare
+/// it: a close the answer never promised parks a dead socket in the client's
+/// idle pool, and the next POST of the same turn comes back as
+/// `connection_reset` on `SendRequest` instead of as a scripted response.
+#[test]
+fn every_relay_answer_declares_its_close() {
+    for answer in [
+        reasonix_testkit::relay::declare_close(chunked_sse(&["data: [DONE]\n\n"])),
+        reasonix_testkit::relay::declare_close(reasonix_testkit::relay::exhausted_answer()),
+    ] {
+        let end = answer
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("header terminator");
+        let head = String::from_utf8_lossy(&answer[..end]).to_lowercase();
+        assert!(
+            head.lines().any(|line| line.trim() == "connection: close"),
+            "the relay may not close a connection its answer kept: {head}"
+        );
+    }
+}
+
+/// A turn that outdials its script has to fail as the harness, not as the
+/// transport: a silent close reads exactly like a provider cutting a stream,
+/// so the same race lands as a kernel finding instead of a fixture bug.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_overdial_ends_the_turn_with_the_relay_own_identity() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let target = dir.path().join("denied.txt");
+    let (base, requests) = serve_counted_responses(vec![chunked_sse(&[
+        &tool_call_frame(0, "call_1", "write_file", &write_args(&target)),
+        &usage_frame(10, 8, "tool_calls"),
+        "[DONE]",
+    ])])
+    .await;
+    let rec = Recorder::shared();
+    let ctrl = controller_with_policy(
+        &base,
+        rec.clone(),
+        None,
+        write_registry(),
+        Policy::new("allow", &[], &[], &["write_file"]),
+        dir.path(),
+    );
+
+    let receipt = ctrl.submit("write it").await.expect("admitted");
+    assert!(
+        requests.load(Ordering::SeqCst) >= 2,
+        "the refused call costs a second round"
+    );
+    assert!(!target.exists(), "configured deny prevented the write");
+    let failure = receipt.error.expect("the exhausted relay ends the turn");
+    let TurnError::Provider(error) = failure else {
+        panic!("an exhausted relay is a provider failure: {failure:?}");
+    };
+    // The seam answers an over-dial with 500, and a retryable status is a busy
+    // server to `error_code()`, so the identity is read off the envelope.
+    let ProviderError::Api { status, body, .. } = &error else {
+        panic!("an exhausted relay is a status failure: {error:?}");
+    };
+    assert_eq!(
+        *status, 500,
+        "the seam's own status for an exhausted script: {error:?}"
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body)
+            .expect("the over-dial carries a JSON envelope")
+            .pointer("/error/code")
+            .and_then(serde_json::Value::as_str),
+        Some(reasonix_testkit::relay::RELAY_SCRIPT_EXHAUSTED),
+        "the over-dial carries the relay identity: {body}"
+    );
+    assert!(
+        !error.is_stream_interrupted(),
+        "an exhausted script is never a stream interruption: {error:?}"
+    );
 }
