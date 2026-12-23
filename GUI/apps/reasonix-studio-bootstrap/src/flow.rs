@@ -4,12 +4,12 @@
 //! The order is fixed. Every failure stops before the next destructive step,
 //! and the backup is retained unless the deletion gate passes outright.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 
 use crate::args::Args;
-use crate::backup::{create_backup, planned_backup_root, verify_against_manifest};
+use crate::backup::{BackupOutcome, create_backup, planned_backup_root, verify_against_manifest};
 use crate::cleanup::{
     HealthState, RetainReason, delete_backup, deletion_decision, remove_legacy_residuals,
 };
@@ -188,6 +188,68 @@ pub fn run_with_runner(
 
     // Step 4: install the Rust target.
     let mut warnings = Vec::new();
+    let target_dir = match install_target(args, env, runner, &entries, &backup.root, &mut warnings)
+    {
+        Ok(dir) => dir,
+        Err(failure) => return FlowOutcome::Failed(failure),
+    };
+
+    // Step 5: import sessions and config before first launch.
+    let (import, import_gate) = import_sources(
+        args,
+        &target_dir,
+        &backup,
+        &child_env,
+        runner,
+        &mut warnings,
+    );
+
+    // Step 6: launch the target and run the health check.
+    let health = check_health(args, &target_dir, probe, &mut warnings);
+
+    let cleanup = cleanup_backup(args, &backup, health, import_gate, &mut warnings);
+
+    let old_versions: Vec<String> = legacy
+        .iter()
+        .map(|e| format!("{} {}", e.row.display_name, e.row.display_version))
+        .collect();
+    let record = UpgradeRecord {
+        timestamp: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        old_versions,
+        new_version: TARGET_VERSION.to_string(),
+        imported: import.as_ref().map(|s| s.imported).unwrap_or(0),
+        backup_path: backup.root.display().to_string(),
+        freed_bytes: cleanup.freed_bytes,
+        backup_deleted: cleanup.backup_deleted,
+        keep_reason: cleanup.keep_reason.clone(),
+    };
+    if let Err(err) = append_record(&env.data_root.join("upgrade.log"), &record) {
+        warnings.push(format!("upgrade log write failed: {err}"));
+    }
+
+    FlowOutcome::Success(FlowReport {
+        detected,
+        backup_root: Some(backup.root),
+        removed: legacy.iter().map(|e| e.row.display_name.clone()).collect(),
+        import,
+        health,
+        backup_deleted: cleanup.backup_deleted,
+        freed_bytes: cleanup.freed_bytes,
+        keep_reason: cleanup.keep_reason,
+        warnings,
+    })
+}
+
+/// Step 4: refuse a newer or unsafe target, install, then verify the bundle the
+/// installer left. Every guard carries the backup root so a failure stays revertible.
+fn install_target(
+    args: &Args,
+    env: &BootEnv,
+    runner: &dyn CommandRunner,
+    entries: &[InstallEntry],
+    backup_root: &Path,
+    warnings: &mut Vec<String>,
+) -> Result<PathBuf, FlowFailure> {
     let target_dir = target_install_dir(env);
 
     // Downgrade guard (B-05): an existing newer target must not be overwritten
@@ -199,24 +261,24 @@ pub fn run_with_runner(
         .map(|e| &e.row)
         && crate::detect::version_is_newer(&row.display_version, TARGET_VERSION)
     {
-        return FlowOutcome::Failed(FlowFailure {
+        return Err(FlowFailure {
             stage: Stage::Install,
             message: format!(
                 "refusing downgrade: installed {} ({}) is newer than this installer ({}); \
                  uninstall the newer version manually before installing an older one",
                 row.display_name, row.display_version, TARGET_VERSION
             ),
-            backup_root: Some(backup.root.clone()),
+            backup_root: Some(backup_root.to_path_buf()),
         });
     }
 
     // The installer must not land on a drive root or an empty location; those
     // accept the silent install and leave an empty tree (C-02).
     if let Err(err) = install::validate_target_dir(&target_dir) {
-        return FlowOutcome::Failed(FlowFailure {
+        return Err(FlowFailure {
             stage: Stage::Install,
             message: err.to_string(),
-            backup_root: Some(backup.root.clone()),
+            backup_root: Some(backup_root.to_path_buf()),
         });
     }
 
@@ -225,10 +287,10 @@ pub fn run_with_runner(
     // otherwise it leaves an orphaned registry entry over an empty tree
     // (R3-B-06).
     if let Err(err) = install::probe_writable(&target_dir) {
-        return FlowOutcome::Failed(FlowFailure {
+        return Err(FlowFailure {
             stage: Stage::Install,
             message: err.to_string(),
-            backup_root: Some(backup.root.clone()),
+            backup_root: Some(backup_root.to_path_buf()),
         });
     }
 
@@ -257,18 +319,18 @@ pub fn run_with_runner(
     let installer = match locate_installer(args.installer.as_deref(), &bootstrap_dir) {
         Ok(path) => path,
         Err(err) => {
-            return FlowOutcome::Failed(FlowFailure {
+            return Err(FlowFailure {
                 stage: Stage::Install,
                 message: err.to_string(),
-                backup_root: Some(backup.root.clone()),
+                backup_root: Some(backup_root.to_path_buf()),
             });
         }
     };
     if let Err(err) = run_installer(&installer, env, runner) {
-        return FlowOutcome::Failed(FlowFailure {
+        return Err(FlowFailure {
             stage: Stage::Install,
             message: err.to_string(),
-            backup_root: Some(backup.root.clone()),
+            backup_root: Some(backup_root.to_path_buf()),
         });
     }
 
@@ -287,13 +349,13 @@ pub fn run_with_runner(
     // missing files instead of exiting 0 over a partial tree (C-01).
     let missing = install::missing_critical_files(&target_dir);
     if !missing.is_empty() {
-        return FlowOutcome::Failed(FlowFailure {
+        return Err(FlowFailure {
             stage: Stage::Install,
             message: format!(
                 "critical packaged files missing after install: {}",
                 missing.join("; ")
             ),
-            backup_root: Some(backup.root.clone()),
+            backup_root: Some(backup_root.to_path_buf()),
         });
     }
     for long in install::audit_long_paths(&target_dir) {
@@ -302,15 +364,26 @@ pub fn run_with_runner(
             long.display()
         ));
     }
+    Ok(target_dir)
+}
 
-    // Step 5: import sessions and config before first launch.
+/// Step 5: run the importer over every backed-up source label and return both
+/// the summary and the gate verdict the cleanup step is held to.
+fn import_sources(
+    args: &Args,
+    target_dir: &Path,
+    backup: &BackupOutcome,
+    child_env: &[(String, String)],
+    runner: &dyn CommandRunner,
+    warnings: &mut Vec<String>,
+) -> (Option<ImportSummary>, ImportGate) {
     let import: Option<ImportSummary>;
     let import_gate: ImportGate;
     if args.no_import {
         import = None;
         import_gate = ImportGate::CountMismatch;
     } else {
-        match resolve_cli(&target_dir) {
+        match resolve_cli(target_dir) {
             Some(cli) => {
                 let labels: Vec<String> = backup
                     .manifest
@@ -323,7 +396,7 @@ pub fn run_with_runner(
                     &backup.root,
                     &labels,
                     args.dry_run,
-                    &child_env,
+                    child_env,
                     runner,
                 ) {
                     Ok(summary) => {
@@ -344,23 +417,48 @@ pub fn run_with_runner(
             }
         }
     }
+    (import, import_gate)
+}
 
-    // Step 6: launch the target and run the health check.
-    let health = if args.no_launch {
+/// Step 6: a target that was never launched has no health to report, so the
+/// probe's own error is read as a failure rather than skipped.
+fn check_health(
+    args: &Args,
+    target_dir: &Path,
+    probe: &dyn HealthProbe,
+    warnings: &mut Vec<String>,
+) -> HealthState {
+    if args.no_launch {
         warnings.push("launch skipped by --no-launch; health check not performed".to_string());
-        HealthState::Failed
-    } else {
-        let app_exe = target_dir.join(crate::target::TARGET_APP_EXE_NAME);
-        match probe.check(&app_exe) {
-            Ok(state) => state,
-            Err(err) => {
-                warnings.push(format!("health check error: {err}"));
-                HealthState::Failed
-            }
+        return HealthState::Failed;
+    }
+    let app_exe = target_dir.join(crate::target::TARGET_APP_EXE_NAME);
+    match probe.check(&app_exe) {
+        Ok(state) => state,
+        Err(err) => {
+            warnings.push(format!("health check error: {err}"));
+            HealthState::Failed
         }
-    };
+    }
+}
 
-    // Cleanup gate: integrity, health, and import must all hold.
+/// What the cleanup step settled, as one state: the tree is either reclaimed or
+/// retained for a named reason.
+struct Cleanup {
+    backup_deleted: bool,
+    freed_bytes: u64,
+    keep_reason: Option<String>,
+}
+
+/// Cleanup gate: integrity, health, and import must all hold; a removal that
+/// fails partway keeps the tree and reports it as incomplete.
+fn cleanup_backup(
+    args: &Args,
+    backup: &BackupOutcome,
+    health: HealthState,
+    import_gate: ImportGate,
+    warnings: &mut Vec<String>,
+) -> Cleanup {
     let integrity_ok = verify_against_manifest(&backup.root).is_ok();
     let retain_override = if args.no_import {
         Some(RetainReason::ImportSkipped)
@@ -375,7 +473,7 @@ pub fn run_with_runner(
     let mut backup_deleted = false;
     let mut freed_bytes = 0u64;
     let keep_reason: Option<String> = match decision {
-        Ok(()) => match delete_backup(&backup) {
+        Ok(()) => match delete_backup(backup) {
             Ok(freed) => {
                 freed_bytes = freed;
                 backup_deleted = true;
@@ -388,36 +486,11 @@ pub fn run_with_runner(
         },
         Err(reason) => Some(reason.as_str().to_string()),
     };
-
-    let old_versions: Vec<String> = legacy
-        .iter()
-        .map(|e| format!("{} {}", e.row.display_name, e.row.display_version))
-        .collect();
-    let record = UpgradeRecord {
-        timestamp: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-        old_versions,
-        new_version: TARGET_VERSION.to_string(),
-        imported: import.as_ref().map(|s| s.imported).unwrap_or(0),
-        backup_path: backup.root.display().to_string(),
-        freed_bytes,
-        backup_deleted,
-        keep_reason: keep_reason.clone(),
-    };
-    if let Err(err) = append_record(&env.data_root.join("upgrade.log"), &record) {
-        warnings.push(format!("upgrade log write failed: {err}"));
-    }
-
-    FlowOutcome::Success(FlowReport {
-        detected,
-        backup_root: Some(backup.root),
-        removed: legacy.iter().map(|e| e.row.display_name.clone()).collect(),
-        import,
-        health,
+    Cleanup {
         backup_deleted,
         freed_bytes,
         keep_reason,
-        warnings,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -521,6 +594,14 @@ mod tests {
     impl HealthProbe for StaticProbe {
         fn check(&self, _exe: &std::path::Path) -> Result<HealthState, HealthError> {
             Ok(self.0)
+        }
+    }
+
+    struct FailingProbe;
+
+    impl HealthProbe for FailingProbe {
+        fn check(&self, _exe: &std::path::Path) -> Result<HealthState, HealthError> {
+            Err(HealthError { detail: "probe unreachable".to_string() })
         }
     }
 
@@ -833,5 +914,65 @@ mod tests {
             "prompt must not be consulted with --yes"
         );
         assert!(report.backup_deleted);
+    }
+
+    #[test]
+    fn a_skipped_launch_is_refused_before_the_probe_is_asked() {
+        let args = Args { no_launch: true, ..Default::default() };
+        let mut warnings = Vec::new();
+        let health = check_health(&args, Path::new("target"), &FailingProbe, &mut warnings);
+        assert_eq!(health, HealthState::Failed);
+        assert_eq!(
+            warnings,
+            vec!["launch skipped by --no-launch; health check not performed".to_string()]
+        );
+    }
+
+    #[test]
+    fn an_unreachable_probe_warns_and_reads_as_failed_health() {
+        let args = Args::default();
+        let mut warnings = Vec::new();
+        let health = check_health(&args, Path::new("target"), &FailingProbe, &mut warnings);
+        assert_eq!(health, HealthState::Failed);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].starts_with("health check error: "));
+    }
+
+    #[test]
+    fn an_already_newer_target_refuses_the_install_and_carries_the_backup() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let env = env_for(&tmp.path().join("home"));
+        let runner = ScriptedRunner {
+            import_stdout: String::new(),
+            import_code: 0,
+            cleanup_dir: None,
+        };
+        let newer = InstallEntry {
+            kind: ProductKind::OursTarget,
+            row: RegRow {
+                display_name: "Reasonix Studio".to_string(),
+                display_version: "99.0.0".to_string(),
+                publisher: String::new(),
+                install_location: None,
+                uninstall_string: None,
+            },
+        };
+        let args = Args { installer: Some(tmp.path().join("setup.exe")), ..Default::default() };
+        let mut warnings = Vec::new();
+        let failure = match install_target(
+            &args,
+            &env,
+            &runner,
+            std::slice::from_ref(&newer),
+            Path::new("backup"),
+            &mut warnings,
+        ) {
+            Err(failure) => failure,
+            Ok(dir) => panic!("expected a refused downgrade, got {dir:?}"),
+        };
+        assert_eq!(failure.stage, Stage::Install);
+        assert!(failure.message.starts_with("refusing downgrade: "));
+        assert_eq!(failure.backup_root.as_deref(), Some(Path::new("backup")));
+        assert!(warnings.is_empty(), "the guard runs before any cleanup warning");
     }
 }
