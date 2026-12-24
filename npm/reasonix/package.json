@@ -13,7 +13,7 @@
     "node": ">=18"
   },
   "license": "GPL-3.0-only",
-  "homepage": "https://1012905.github.io/DeepSeek-Reasonix-rs/",
+  "homepage": "https://reasonix.qd.je/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/1012905/DeepSeek-Reasonix-rs.git",
