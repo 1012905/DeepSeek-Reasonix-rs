@@ -671,6 +671,40 @@ mod tests {
     }
 
     #[test]
+    fn substitutions_reach_a_human_while_static_reads_do_not() {
+        for (cmd, want_ro, prompts) in [
+            (r#"ls "$(date)""#, true, 1),
+            (r#"basename "$(pwd)""#, true, 1),
+            (r#"cat "$(cat //evil/x)""#, !cfg!(windows), 1),
+            ("ls $(date)", false, 1),
+            ("ls", true, 0),
+            ("cat README.md", true, 0),
+            ("git status", true, 0),
+        ] {
+            let args = cmd_args(cmd);
+            let ro = bash_command_is_read_only(&args);
+            let class = crate::permission::bash_analysis().approval_class(cmd);
+            let approver = StubApprover::allow_remember(false, false);
+            let gate = Gate::new(Policy::new("ask", &[], &[], &[]), Some(approver.clone()));
+            let (allow, _) = gate.check("bash", &args, false).unwrap();
+            let calls = approver.calls.load(Ordering::SeqCst);
+            println!("MATRIX {cmd:?} read_only={ro} class={class:?} allow={allow} prompts={calls}");
+            assert_eq!(ro, want_ro, "{cmd:?}");
+            assert_eq!(calls, prompts, "{cmd:?}");
+            assert_eq!(allow, prompts == 0, "{cmd:?}");
+            assert_eq!(
+                class,
+                if prompts == 0 {
+                    crate::permission::bash::BashApprovalClass::Reusable
+                } else {
+                    crate::permission::bash::BashApprovalClass::RequireHuman
+                },
+                "{cmd:?}"
+            );
+        }
+    }
+
+    #[test]
     fn headless_gate_resolves_ask_but_not_deny() {
         // No approver → Ask resolves to allow (autonomy preserved), deny
         // still blocks.

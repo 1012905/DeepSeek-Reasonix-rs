@@ -30,11 +30,15 @@ fn operands_name_network_path_on(command: &str, windows: bool) -> bool {
         Ok(l) => l,
         Err(_) => return true,
     };
-    for leaf in &lifted.leaves {
-        for word in &leaf.parts {
-            if word_may_be_network_path(word) {
-                return true;
-            }
+    // `leaf.words` rather than `leaf.parts`: the lifted `parts` drops the words
+    // after a dynamic command name, and the reference's walk sees them.
+    let words = match reasonix_core::shellparse_analysis::all_words(&lifted) {
+        Some(w) => w,
+        None => return true,
+    };
+    for word in &words {
+        if word_may_be_network_path(word) {
+            return true;
         }
     }
     false
@@ -336,6 +340,44 @@ mod tests {
         assert!(!on("cat C:\\x\\y"));
         assert!(!on("echo a,b"));
         assert!(!on("cat a.txt"));
+    }
+
+    /// The reference walks every `*syntax.Word` of the parse, nested statements
+    /// included (`shellsafe/network_operands.go:34-42`), so a network operand
+    /// held inside a command substitution is still seen. The live Go pins are
+    /// `permission/network_operands_test.go:37` and `:53`.
+    #[test]
+    fn a_network_operand_inside_a_substitution_is_still_a_network_operand() {
+        let on = |command: &str| operands_name_network_path_on(command, true);
+        for cmd in [
+            r#"cat "$(cat //evil/x)""#,
+            r#"cat "$(echo /)/h/s/x""#,
+            r#"head -n 3 "$(cat //evil/x/y)""#,
+            r#"grep -r x "$(echo //evil/x)""#,
+            "cat $(cat //evil/x)",
+            r#"cat "$(echo "$(cat //evil/x)")""#,
+        ] {
+            assert!(on(cmd), "{cmd:?} names a network path in a substitution");
+        }
+    }
+
+    /// A substitution whose words are readable must not make every operand look
+    /// remote: the local spellings stay local. Note the reference's rule is
+    /// "a dynamic part followed by any separator may be remote"
+    /// (`network_operands.go:158-160`), so `"$(pwd)/x"` asks in both trees and
+    /// has no place in this list.
+    #[test]
+    fn a_substitution_holding_only_local_operands_stays_local() {
+        let on = |command: &str| operands_name_network_path_on(command, true);
+        for cmd in [
+            r#"basename "$(pwd)""#,
+            r#"ls "$(date)""#,
+            "cat a.txt",
+            r#"git log --format="%h,%s""#,
+            r#"cat "$(pwd)""#,
+        ] {
+            assert!(!on(cmd), "{cmd:?} is local");
+        }
     }
 
     // The public answer is compile-time fixed: on a non-Windows host `//x`
