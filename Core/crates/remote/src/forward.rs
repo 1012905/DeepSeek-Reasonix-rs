@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, copy};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::dial::{ByteStream, CloseFuture, EstablishedSession};
@@ -89,7 +90,7 @@ pub enum ForwardError {
     #[error("remote: forward: the far side will not listen on {addr}: {message}")]
     RemoteBind { addr: String, message: String },
     #[error(
-        "remote: forward: remote bind {addr} needs the connection's inbound channel inbox, which the connector does not expose"
+        "remote: forward: remote bind {addr} needs the connection's inbound channel inbox, which this session does not have"
     )]
     RemoteUnsupported { addr: String },
 }
@@ -332,9 +333,9 @@ pub trait ForwardConnection: Send + Sync {
     /// Go's `ssh.Client.Dial`, which is russh's `channel_open_direct_tcpip`.
     fn dial_target(&self, target: &str) -> TargetFuture<'_>;
 
-    /// Go's `ssh.Client.Listen`. russh hands the far side's connections to the
-    /// handshake handler rather than to a listener, so a connection that cannot
-    /// route them refuses rather than pretending a listener exists.
+    /// Go's `ssh.Client.Listen`. A `-R` listener exists only where the
+    /// connection routes inbound forwarded-tcpip channels; a session that
+    /// cannot refuses typed via `RemoteUnsupported`.
     fn listen_remote(&self, bind: &str) -> ListenFuture<'_>;
 }
 
@@ -351,9 +352,77 @@ pub trait RemoteListener: Send + Sync {
     fn close(&self) -> CloseFuture<'_>;
 }
 
+/// Where a live session parks inbound forwarded-tcpip channels until the `-R`
+/// listener that claimed the bind takes them. russh hands the client handler
+/// every server-opened channel at once, so one shared table does the dispatch
+/// Go gets from a per-listener channel on `ssh.Client`.
+#[derive(Default)]
+pub struct ChannelInbox {
+    entries: std::sync::Mutex<BTreeMap<String, mpsc::UnboundedSender<Box<dyn ByteStream>>>>,
+}
+
+impl ChannelInbox {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Claim `key` for a listener. `None` if a listener already holds it, so a
+    /// double bind never silently re-routes the first one's channels.
+    pub fn register(&self, key: &str) -> Option<InboundQueue> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        if entries.contains_key(key) {
+            return None;
+        }
+        entries.insert(key.to_string(), sender);
+        Some(InboundQueue {
+            receiver: tokio::sync::Mutex::new(receiver),
+        })
+    }
+
+    /// Release `key`; queued streams stay acceptable, then the queue ends.
+    pub fn forget(&self, key: &str) {
+        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        entries.remove(key);
+    }
+
+    /// Park one channel on its listener. `false` when nothing waits on `key`,
+    /// which is the fail-closed answer: an unrouted channel is rejected, never
+    /// absorbed.
+    pub fn route(&self, key: &str, stream: Box<dyn ByteStream>) -> bool {
+        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(sender) = entries.get(key) else {
+            return false;
+        };
+        if sender.send(stream).is_err() {
+            entries.remove(key);
+            return false;
+        }
+        true
+    }
+
+    /// Drop every queue, which ends each listener's `accept` after its backlog.
+    pub fn close_all(&self) {
+        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        entries.clear();
+    }
+}
+
+/// One listener's half of a `ChannelInbox`: the receiving end of its bind's
+/// queue, kept out of the routing table so a `forget` or session close ends it.
+pub struct InboundQueue {
+    receiver: tokio::sync::Mutex<mpsc::UnboundedReceiver<Box<dyn ByteStream>>>,
+}
+
+impl InboundQueue {
+    pub async fn next(&self) -> Option<Box<dyn ByteStream>> {
+        self.receiver.lock().await.recv().await
+    }
+}
+
 /// One authenticated session seen as a forward carrier. The `-L` half rides the
-/// session's existing direct-tcpip seam; the `-R` half fails closed, because no
-/// connector in this crate hands inbound channels to a registry yet.
+/// session's existing direct-tcpip seam; the `-R` half reaches the session's own
+/// channel inbox, and a session without one refuses typed.
 pub struct SessionConnection {
     session: Arc<dyn EstablishedSession>,
 }
@@ -379,8 +448,9 @@ impl ForwardConnection for SessionConnection {
     }
 
     fn listen_remote(&self, bind: &str) -> ListenFuture<'_> {
+        let session = Arc::clone(&self.session);
         let bind = bind.to_string();
-        Box::pin(async move { Err(ForwardError::RemoteUnsupported { addr: bind }) })
+        Box::pin(async move { session.listen_remote(&bind).await })
     }
 }
 
@@ -1407,6 +1477,203 @@ mod tests {
         .expect("the echo returns");
         assert!(read.is_ok());
         assert_eq!(got, b"rrrr");
+        set.close().await;
+    }
+
+    /// A session whose `-R` half is backed by a shared inbox — the shape of the
+    /// russh connector: claim the bind, drain the queue, forget on close.
+    struct InboxSession {
+        inbox: Arc<ChannelInbox>,
+        cancelled: Arc<Mutex<Vec<String>>>,
+    }
+
+    struct InboxListener {
+        key: String,
+        queue: InboundQueue,
+        inbox: Arc<ChannelInbox>,
+        cancelled: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl EstablishedSession for InboxSession {
+        fn open_stream<'a>(&'a self, address: &'a str) -> OpenStreamFuture<'a> {
+            Box::pin(async move {
+                Err(DialError::Connect {
+                    host: address.to_string(),
+                    message: "unused by the remote leg".to_string(),
+                })
+            })
+        }
+
+        fn close(&self) -> CloseFuture<'_> {
+            let inbox = Arc::clone(&self.inbox);
+            Box::pin(async move { inbox.close_all() })
+        }
+
+        fn listen_remote<'a>(&'a self, bind: &'a str) -> ListenFuture<'a> {
+            let inbox = Arc::clone(&self.inbox);
+            let cancelled = Arc::clone(&self.cancelled);
+            let bind = bind.to_string();
+            Box::pin(async move {
+                let queue = inbox
+                    .register(&bind)
+                    .ok_or_else(|| ForwardError::RemoteBind {
+                        addr: bind.clone(),
+                        message: "the far side already has a listener on this bind".to_string(),
+                    })?;
+                Ok(Arc::new(InboxListener {
+                    key: bind,
+                    queue,
+                    inbox,
+                    cancelled,
+                }) as Arc<dyn RemoteListener>)
+            })
+        }
+    }
+
+    impl RemoteListener for InboxListener {
+        fn addr(&self) -> String {
+            self.key.clone()
+        }
+
+        fn accept(&self) -> AcceptFuture<'_> {
+            Box::pin(self.queue.next())
+        }
+
+        fn close(&self) -> CloseFuture<'_> {
+            let key = self.key.clone();
+            let inbox = Arc::clone(&self.inbox);
+            let cancelled = Arc::clone(&self.cancelled);
+            Box::pin(async move {
+                inbox.forget(&key);
+                cancelled.lock().unwrap().push(key);
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_inbox_routes_only_a_claimed_bind_and_in_order() {
+        let inbox = ChannelInbox::new();
+        let queue = inbox
+            .register("127.0.0.1:8080")
+            .expect("the first claim wins the bind");
+        assert!(
+            inbox.register("127.0.0.1:8080").is_none(),
+            "a second claim never steals the live queue"
+        );
+        let (first, mut peer) = tokio::io::duplex(16);
+        assert!(inbox.route("127.0.0.1:8080", Box::new(first)));
+        let (second, _) = tokio::io::duplex(16);
+        assert!(inbox.route("127.0.0.1:8080", Box::new(second)));
+        let (stray, _) = tokio::io::duplex(16);
+        assert!(
+            !inbox.route("127.0.0.1:9090", Box::new(stray)),
+            "an unclaimed bind refuses the channel instead of absorbing it"
+        );
+        peer.write_all(b"first").await.unwrap();
+        let mut head = queue.next().await.expect("streams arrive in order");
+        let mut got = [0u8; 5];
+        let read = head.read(&mut got).await.unwrap();
+        assert_eq!(&got[..read], b"first");
+        assert!(queue.next().await.is_some(), "the second stream follows");
+        let (live, _) = tokio::io::duplex(16);
+        assert!(
+            inbox.route("127.0.0.1:8080", Box::new(live)),
+            "a drained queue is still open for the next connection"
+        );
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_bind_ends_only_that_listener() {
+        let inbox = ChannelInbox::new();
+        let kept = inbox.register("127.0.0.1:8080").unwrap();
+        let dropped = inbox.register("127.0.0.1:8081").unwrap();
+        let (stream, _) = tokio::io::duplex(16);
+        assert!(inbox.route("127.0.0.1:8081", Box::new(stream)));
+        inbox.forget("127.0.0.1:8081");
+        assert!(
+            dropped.next().await.is_some(),
+            "a backlog stays acceptable after the un-listen"
+        );
+        assert!(dropped.next().await.is_none(), "then the queue ends");
+        let (late, _) = tokio::io::duplex(16);
+        assert!(
+            !inbox.route("127.0.0.1:8081", Box::new(late)),
+            "routing to a released bind fails closed"
+        );
+        assert!(
+            inbox.register("127.0.0.1:8081").is_some(),
+            "the bind is claimable again"
+        );
+        let (other, _) = tokio::io::duplex(16);
+        assert!(inbox.route("127.0.0.1:8080", Box::new(other)));
+        assert!(
+            kept.next().await.is_some(),
+            "the sibling queue is untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn closing_the_session_ends_every_inbound_queue() {
+        let inbox = ChannelInbox::new();
+        let queue = inbox.register("127.0.0.1:8080").unwrap();
+        let (stream, _) = tokio::io::duplex(16);
+        assert!(inbox.route("127.0.0.1:8080", Box::new(stream)));
+        inbox.close_all();
+        assert!(
+            queue.next().await.is_some(),
+            "the backlog drains before the end"
+        );
+        assert!(queue.next().await.is_none());
+        let (late, _) = tokio::io::duplex(16);
+        assert!(!inbox.route("127.0.0.1:8080", Box::new(late)));
+    }
+
+    #[tokio::test]
+    async fn a_session_inbox_hands_the_remote_forward_its_connections() {
+        let echo = echo_server().await;
+        let session = Arc::new(InboxSession {
+            inbox: Arc::new(ChannelInbox::new()),
+            cancelled: Arc::new(Mutex::new(Vec::new())),
+        });
+        let inbox = Arc::clone(&session.inbox);
+        let cancelled = Arc::clone(&session.cancelled);
+        let connection: Arc<dyn ForwardConnection> = Arc::new(SessionConnection::new(
+            session as Arc<dyn EstablishedSession>,
+        ));
+        let set = Set::default();
+        set.attach(connection).await;
+        let bound = set
+            .add(rule(Direction::Remote, "127.0.0.1:8080", &echo))
+            .await
+            .unwrap();
+        assert_eq!(bound, "127.0.0.1:8080");
+        assert!(set.list().await[0].up);
+        let (near, mut pushed) = tokio::io::duplex(64);
+        assert!(inbox.route("127.0.0.1:8080", Box::new(near)));
+        pushed.write_all(b"inbox").await.unwrap();
+        let _ = pushed.shutdown().await;
+        let mut got = Vec::new();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            pushed.read_to_end(&mut got),
+        )
+        .await
+        .expect("the echo returns")
+        .unwrap();
+        assert_eq!(got, b"inbox");
+        set.detach().await;
+        assert_eq!(
+            *cancelled.lock().unwrap(),
+            vec!["127.0.0.1:8080".to_string()],
+            "detach closes the far-side listener, which releases its queue"
+        );
+        assert!(
+            !inbox.route("127.0.0.1:8080", {
+                let (dangling, _) = tokio::io::duplex(16);
+                Box::new(dangling)
+            }),
+            "a detached inbox accepts nothing more"
+        );
         set.close().await;
     }
 

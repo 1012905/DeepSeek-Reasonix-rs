@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
+use russh::keys::{Algorithm, HashAlg};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -470,6 +471,60 @@ impl KnownHostStore {
             locations: matching.iter().map(|record| location(record)).collect(),
         }
     }
+
+    /// Go's `HostKeyPolicy.HostKeyAlgorithms`: the negotiation key order with the
+    /// algorithms recorded for `address` promoted ahead of the defaults, or an
+    /// empty list when nothing recorded changes the order. Marker records never
+    /// promote, and the strict callback stays the authority for whatever key is
+    /// finally negotiated.
+    pub fn negotiation_order(&self, address: &str) -> Vec<Algorithm> {
+        let target = HostAddr::target(address);
+        let mut preferred: Vec<Algorithm> = Vec::new();
+        for record in &self.records {
+            if record.marker.is_some() || !record.patterns.matches(&target) {
+                continue;
+            }
+            // A name that is not one russh can negotiate (a certificate spelling,
+            // say) promotes nothing, exactly as one absent from Go's candidate
+            // list does.
+            let Ok(algorithm) = record.key.algorithm.parse::<Algorithm>() else {
+                continue;
+            };
+            if !preferred.contains(&algorithm) {
+                preferred.push(algorithm.clone());
+            }
+            // An ssh-rsa public key can sign with SHA-2; the legacy spelling is
+            // promoted under its recorded name only, never invented for a key
+            // that was not recorded.
+            if matches!(algorithm, Algorithm::Rsa { hash: None }) {
+                for hash in [Some(HashAlg::Sha512), Some(HashAlg::Sha256)] {
+                    let promoted = Algorithm::Rsa { hash };
+                    if !preferred.contains(&promoted) {
+                        preferred.push(promoted);
+                    }
+                }
+            }
+        }
+        if preferred.is_empty() {
+            return Vec::new();
+        }
+        let defaults = russh::Preferred::DEFAULT.key;
+        let mut ordered: Vec<Algorithm> = defaults
+            .iter()
+            .filter(|algorithm| preferred.contains(algorithm))
+            .cloned()
+            .collect();
+        if ordered.is_empty() {
+            return Vec::new();
+        }
+        ordered.extend(
+            defaults
+                .iter()
+                .filter(|algorithm| !preferred.contains(algorithm))
+                .cloned(),
+        );
+        ordered
+    }
 }
 
 fn location(record: &KnownHostRecord) -> KnownHostLocation {
@@ -653,6 +708,14 @@ impl fmt::Debug for HostKeyCallback {
 }
 
 impl HostKeyCallback {
+    /// The key algorithms to advertise, with this host's recorded algorithms
+    /// first; empty keeps the transport's own order. Go's
+    /// `HostKeyPolicy::HostKeyAlgorithms`, fed into the handshake the way Go
+    /// feeds `ssh.ClientConfig.HostKeyAlgorithms`.
+    pub fn host_key_algorithms(&self, address: &str) -> Vec<Algorithm> {
+        self.store.negotiation_order(address)
+    }
+
     /// Verifies the key a connection presented. `hostname` is the dial address
     /// the record must be written and looked up under, `remote_addr` the
     /// peer address (may be empty).
@@ -852,6 +915,46 @@ mod tests {
         fn verified(&self, question: &HostKeyQuestion) {
             self.questions.lock().unwrap().push(question.clone());
         }
+    }
+
+    #[test]
+    fn recorded_algorithms_precede_defaults_without_widening_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let mut seq = Seq(31);
+        let known = key(&mut seq, "ssh-ed25519");
+        let rsa = key(&mut seq, "ssh-rsa");
+        write_file(
+            &file,
+            &format!(
+                "good.example {} {}\nrsa.example {} {}\n@cert-authority ca.example {} {}\n@revoked revoked.example {} {}\n",
+                known.algorithm,
+                known.encoded(),
+                rsa.algorithm,
+                rsa.encoded(),
+                known.algorithm,
+                known.encoded(),
+                known.algorithm,
+                known.encoded()
+            ),
+        );
+        let callback = policy_with(vec![file], None)
+            .callback("good.example")
+            .unwrap();
+        let order = callback.host_key_algorithms("good.example:22");
+        assert_eq!(order[0], Algorithm::Ed25519);
+        assert_eq!(order.len(), russh::Preferred::DEFAULT.key.len());
+        let rsa_order = callback.host_key_algorithms("rsa.example:22");
+        assert!(matches!(rsa_order[0], Algorithm::Rsa { hash: Some(_) }));
+        for address in [
+            "unknown.example:22",
+            "ca.example:22",
+            "revoked.example:22",
+            "good.example:2222",
+        ] {
+            assert!(callback.host_key_algorithms(address).is_empty());
+        }
+        assert!(callback.verify("good.example", "", &rsa).is_err());
     }
 
     #[test]
