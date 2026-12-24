@@ -514,12 +514,8 @@ async fn a_cancelled_script_names_the_cancellation() {
     server.close().await;
 }
 
-/// Go's `sftpfs.New` asks for the subsystem by hand so a refusal is the typed
-/// `ErrSubsystemRefused` rather than the library's unnamed error string, and
-/// `Client.Volume` selects the exec arm on that answer. The codec itself is not
-/// ported (ADR 0007), so the claim is proven by a byte round-trip.
 #[tokio::test]
-async fn a_claimed_subsystem_carries_bytes_over_the_session_seam() {
+async fn a_remote_incoming_sftp_open_reaches_the_local_handler() {
     let root = tempfile::tempdir().expect("sftp root");
     let server = Server::start(Options {
         sftp_root: Some(root.path().to_path_buf()),
@@ -528,16 +524,19 @@ async fn a_claimed_subsystem_carries_bytes_over_the_session_seam() {
     .await;
     let dir = tempfile::tempdir().expect("temp dir");
     let chain = dial(&server, &password("pw"), &policy(dir.path(), decider(true))).await;
-    let mut pipe = chain
-        .target
-        .subsystem(SFTP_SUBSYSTEM)
+    use reasonix_remote::volume::{FileMode, Files, Volume};
+    let fs = reasonix_remote::sftpfs::SftpFs::new(chain.target.as_ref())
         .await
-        .expect("the server claims sftp");
-    pipe.write_all(b"sftp-init").await.expect("write claim");
-    let mut back = [0u8; 9];
-    pipe.read_exact(&mut back).await.expect("read answer");
-    assert_eq!(&back, b"sftp-init");
-    drop(pipe);
+        .unwrap();
+    let cancel = Cancel::new();
+    fs.write_file_atomic("/file", b"sftp-init", FileMode::from_bits(0o600), &cancel)
+        .await
+        .unwrap();
+    let (back, truncated, _) = fs.read_file("/file", 0, &cancel).await.unwrap();
+    assert_eq!(back, b"sftp-init");
+    assert!(!truncated);
+    assert!(server.exec_log().is_empty());
+    fs.close(&cancel).await.unwrap();
     chain.close().await;
     server.close().await;
 }

@@ -17,6 +17,8 @@ pub mod relay;
 // Gated because russh is otherwise in no other consumer's graph: the fake is
 // built only by the crates that dev-depend on it with this feature on.
 #[cfg(feature = "sshtest")]
+pub mod sftptest;
+#[cfg(feature = "sshtest")]
 pub mod sshtest;
 pub mod testscope;
 

@@ -19,7 +19,7 @@ use russh::keys::ssh_key::private::{Ed25519Keypair, KeypairData};
 use russh::keys::{PrivateKey, PublicKey};
 use russh::server::{Auth, ChannelOpenHandle, Config, Handle, Msg, Session};
 use russh::{Channel, ChannelId, ChannelOpenFailure};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::{AbortHandle, JoinHandle};
@@ -418,14 +418,13 @@ impl russh::server::Handler for ServerHandler {
     ) -> impl std::future::Future<Output = Result<(), russh::Error>> + Send {
         let served = self.shared.serves(name);
         let claimed = self.channels.remove(&channel);
+        let root = self.shared.options.sftp_root.clone();
         async move {
             if served {
-                // A claimed subsystem answers the claim and carries whatever bytes
-                // arrive back to the client; no SFTP codec is ported (ADR 0007).
-                if let Some(channel) = claimed {
-                    tokio::spawn(echo_channel(channel));
-                }
                 session.channel_success(channel)?;
+                if let (Some(channel), Some(root)) = (claimed, root) {
+                    let _done = crate::sftptest::serve_stream(channel.into_stream(), root).await;
+                }
             } else {
                 // A refusal is the server's answer to that one request, so the
                 // session channel stays open for the next one.
@@ -615,21 +614,4 @@ where
 {
     let _ = tokio::io::copy_bidirectional(&mut channel, &mut socket).await;
     let _ = channel.shutdown().await;
-}
-
-/// Carries a claimed subsystem's bytes back to the client until either side ends,
-/// so an accepted subsystem neither stalls on an undrained window nor pretends to
-/// speak a protocol: no SFTP codec is ported (ADR 0007).
-async fn echo_channel(channel: Channel<Msg>) {
-    let mut stream = channel.into_stream();
-    let mut buf = [0u8; 512];
-    loop {
-        let Ok(want) = stream.read(&mut buf).await else {
-            return;
-        };
-        if want == 0 || stream.write_all(&buf[..want]).await.is_err() {
-            return;
-        }
-        let _ = stream.flush().await;
-    }
 }

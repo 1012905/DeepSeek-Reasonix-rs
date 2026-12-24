@@ -14,11 +14,10 @@ reviewed: 2026-12-22
 
 ## Context
 
-`Core/crates/remote/src/volume.rs:1-3` states the split in one line: the
-exec arm is live, the sftp arm awaits a client-crate admission. HOST-073
-names `sftpfs` among the still-blocked terms of the remote family and
-attaches no reason to that term (`docs/parity/LEDGER.md:484`), so the row
-reads as undecided.
+At admission, `Core/crates/remote/src/volume.rs` exposed the protocol-free
+contract with only the exec arm implemented. HOST-073 in
+`docs/parity/LEDGER.md` names the remaining remote-family work. This arm
+implements SFTP without claiming the still-unmounted production caller.
 
 The reference reaches a machine's files through
 `internal/platform/remote/sftpfs`, which speaks SFTP rather than driving an
@@ -62,8 +61,9 @@ and four boundaries say so.
 
 What follows is measured on two crates.io registry sources, neither vendored in
 this tree: russh-sftp 4.0.0, read from the unpacked published package, and russh
-0.66.2, the version `Cargo.lock:2488-2490` pins. No build and no `cargo deny`
-run backs it, and what stays unproven is named below.
+0.66.2, the version the `russh` package in `Cargo.lock` pins. The original
+admission was source-only; the arm subsequently builds and passes `cargo deny`
+on Windows. POSIX metadata round trips remain CI-only, as in Go's oracle.
 
 Its license is Apache-2.0, which `deny.toml:19-39` allows. Its manifest
 declares `build = false` and the package carries no `build.rs`, so no
@@ -92,8 +92,18 @@ carry.
 
 `dashmap` arrives with `lock_api`, `parking_lot_core` and a `hashbrown`
 0.14 line beside the 0.17.1 line the lock has today. `multiple-versions` is
-`warn` (`deny.toml:43`), so these are counted and not refused, and no
-resolved-crate count has been taken for this admission.
+`warn` (`deny.toml:43`), so these are counted and not refused.
+
+The arm's lock
+diff adds 13 package instances: dashmap 6.2.1, gloo-timers 0.4.1,
+hashbrown 0.14.5, jiff 1.1.1, jiff-core 1.1.1, jiff-static 1.1.1,
+lock_api 0.4.14, parking_lot_core 0.9.12, portable-atomic 1.15.0,
+portable-atomic-util 0.2.8, redox_syscall 0.5.18, russh-sftp 4.0.0,
+and serde_bytes 0.11.19.
+
+This counts the resolved lock, including target-gated
+packages, not only packages compiled on Windows. `cargo deny check` passes;
+jiff's `Unlicense OR MIT` expression is satisfied by the allowed MIT branch.
 
 The crate's `server` module is gated only against `wasm32`, so it compiles
 into a client-only build: 441 of its 5 681 source lines. And its own
@@ -113,11 +123,11 @@ That slice is the one giving a remote volume a live caller: the `/remotes*`
 family behind a real handler, and a russh handle reachable past
 `Core/crates/remote/src/connector.rs:345-346`.
 
-`SshRunner::new` is public (`Core/crates/remote/src/exec.rs:199`) and takes
-nothing but that handle behind a `tokio::sync::Mutex`, which only the private
-`RusshSession` holds; `EstablishedSession`
-(`Core/crates/remote/src/dial.rs:42-46`) exposes no accessor for it. HOST-073
-records the same limit.
+`EstablishedSession::ssh` and `subsystem` expose the handle and claimed byte
+stream (`Core/crates/remote/src/dial.rs:56,65`); the connector implements both
+(`connector.rs:494-529`), and the pool lends them (`pool.rs:182,189`). The
+SFTP arm can therefore land behind the volume seam before the handler mount;
+there is still no production volume caller.
 
 `Core/crates/serve/src/remote.rs` answers `no_remote()` on every verb of
 the family, so neither arm has a caller today. Until that wiring lands,
@@ -138,8 +148,13 @@ something a peer reads rather than an internal detail.
 
 ### The dependency stays behind the volume seam
 
-`reasonix-remote` is the only crate that may name it. The graph gives that
-crate config, safety, contract and platform and nothing else
+`reasonix-remote` is the only production crate that may name it.
+`reasonix-testkit` may declare the same version without default features as an
+optional normal dependency activated only by `sshtest`, for the in-process
+SFTP server oracle. Testkit remains test-only and remote consumes it only as a
+dev-dependency. This exception changes no production dependency graph policy.
+
+The graph gives the remote crate config, safety, contract and platform and nothing else
 (`docs/adr/0001-crate-layout.md:70,105-110`); the enforced policy adds core,
 which contract already reaches (`xtask/src/deps.rs:107-113`). A russh-sftp
 type in a public signature would therefore put the dependency into every
@@ -181,7 +196,7 @@ License was never the objection to the first candidate: the allow list
 carries BSD-2-Clause, BSD-3-Clause and MPL-2.0 among others
 (`deny.toml:25-31`). And a self-consistent test is what hid the reversed
 `FileMode` bit block until `c1ec624af`, as HOST-073 records
-(`docs/parity/LEDGER.md:484`) — the failure class hand-rolling would
+(`docs/parity/LEDGER.md`, HOST-073) — the failure class hand-rolling would
 re-enter.
 
 ## What this ADR does not admit
@@ -224,6 +239,7 @@ two stay HOST-073's blocked terms, and the PTY approval stays where ADR
   metadata, the transfer bound and far-side OS reach each need an
   assertion naming which arm answers, because the exec arm answers three of
   the four worse than the reference does.
-- The manifest line lands in one member only, so `cargo xtask deps
+- The production manifest line lands in remote only, with the test-only
+  testkit exception above, so `cargo xtask deps
   --check` judges it against the policy arm that exists today; neither the
   ADR-0001 graph nor `xtask/src/deps.rs` moves with it.
