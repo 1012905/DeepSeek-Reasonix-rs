@@ -14,6 +14,7 @@ use reasonix_serve as serve;
 // the composition root (ADR-0001 key choice 3).
 pub use reasonix_serve::host_grants::HostGrants;
 use reasonix_session::hub::{Hub, HubPaths};
+use serve::boot::reasonix_config::{RootEnv, session_allow_write_roots};
 use sha2::{Digest, Sha256};
 
 /// The launch pieces the binary needs to announce and serve. One per launch.
@@ -238,6 +239,18 @@ pub fn runtime_spec_for(
     workspace_root: &str,
     model_ref: &str,
 ) -> reasonix_session::hub::RuntimeSpec {
+    runtime_spec_for_roots(config, workspace_root, model_ref, &RootEnv::process())
+}
+
+/// [`runtime_spec_for`] against a declared root environment, for a host that
+/// resolves its roots itself — the process/declared split the other config
+/// seams here carry.
+pub fn runtime_spec_for_roots(
+    config: &serve::boot::Config,
+    workspace_root: &str,
+    model_ref: &str,
+    roots: &RootEnv,
+) -> reasonix_session::hub::RuntimeSpec {
     let mut spec = reasonix_session::hub::RuntimeSpec {
         workspace_root: workspace_root.to_owned(),
         policy: runtime_policy(config),
@@ -252,7 +265,7 @@ pub fn runtime_spec_for(
         },
         changed_files_protected: config.tools.changed_files_protected(),
         bash_timeout: config.tools.bash_timeout_duration(),
-        allow_write_roots: config.sandbox.allow_write.clone(),
+        allow_write_roots: session_allow_write_roots(config, roots, workspace_root),
         ..reasonix_session::hub::RuntimeSpec::default()
     };
     let reference = if spec.model.trim().is_empty() {

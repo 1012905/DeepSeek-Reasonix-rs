@@ -17,6 +17,7 @@ use reasonix_core::secrets::{
 
 use crate::model::Config;
 use crate::paths::{clean_path, expand_vars, is_absolute_path, user_home_dir_in};
+use crate::project_grants::ProjectGrantStore;
 use crate::roots::{RootEnv, RootId, root_ids, same_path};
 use crate::workspace_grants::append_missing;
 
@@ -138,6 +139,29 @@ pub fn vet_extra_root(
         }
     }
     Ok(real)
+}
+
+/// The write roots one live session runs under: the configured `[sandbox]
+/// allow_write` entries plus this workspace's saved grant, folded through the
+/// load-time vet (project_scope.go applyWorkspaceGrants — a stored root that no
+/// longer resolves to itself widens nothing, and a root without a volume joins
+/// the list as Go joins it to `Sandbox.AllowWrite`). An unreadable grant record
+/// widens nothing rather than failing the boot.
+pub fn session_allow_write_roots(config: &Config, roots: &RootEnv, primary: &str) -> Vec<String> {
+    let mut write_roots = config.sandbox.allow_write.clone();
+    let home = roots.dir(RootId::Home);
+    if home.as_os_str().is_empty() || primary.trim().is_empty() {
+        return write_roots;
+    }
+    let Ok(grant) = ProjectGrantStore::new(&home).grant(primary) else {
+        return write_roots;
+    };
+    if grant.allow_write.is_empty() {
+        return write_roots;
+    }
+    let loaded = vetted_extra_roots(config, roots, primary, &grant.allow_write);
+    write_roots = append_missing(&write_roots, &loaded.non_absolute);
+    append_missing(&write_roots, &loaded.vetted)
 }
 
 /// Whether anything may be read through a granted folder: everything the
@@ -605,7 +629,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    use crate::project_grants::ProjectGrantStore;
     use crate::root_load::{LoadForRootOptions, load_for_root};
     use tempfile::{Builder, TempDir};
 
@@ -829,6 +852,53 @@ mod tests {
                 "a link to ~/.ssh stayed granted"
             );
         }
+    }
+
+    #[test]
+    fn a_saved_grant_widens_the_session_write_roots() {
+        let f = fixture();
+        let (_aside, parent) = extra_folder();
+        let extra = join(Path::new(&parent), "shared");
+        std::fs::create_dir(&extra).unwrap();
+        let real = vet_extra_root(&f.config, &f.binding, &f.primary, &extra, &[])
+            .expect("an ordinary folder is granted");
+        ProjectGrantStore::new(&f.home)
+            .update(&f.primary, |mut grant| {
+                grant.allow_write.push(real.clone());
+                grant.allow_write.push("relative-elsewhere".to_owned());
+                grant
+            })
+            .expect("grant saved");
+        let config = load(&f.binding, &f.primary);
+        let widened = session_allow_write_roots(&config, &f.binding, &f.primary);
+        assert!(
+            widened.contains(&real),
+            "the persisted grant widens a live session's writes"
+        );
+        assert!(
+            widened.iter().any(|entry| entry == "relative-elsewhere"),
+            "a stored entry without a volume joins the write roots"
+        );
+        assert!(
+            config.sandbox.allow_write.is_empty(),
+            "the fold projects the grant; it never rewrites the loaded config"
+        );
+        assert!(
+            session_allow_write_roots(&config, &RootEnv::default(), &f.primary).is_empty(),
+            "an unresolved home widens nothing"
+        );
+        assert!(
+            session_allow_write_roots(&config, &f.binding, "").is_empty(),
+            "no workspace means no grant to read"
+        );
+
+        std::fs::remove_dir_all(&real).unwrap();
+        let moved =
+            session_allow_write_roots(&load(&f.binding, &f.primary), &f.binding, &f.primary);
+        assert!(
+            !moved.contains(&real),
+            "a stored root that stopped resolving to itself widens nothing"
+        );
     }
 
     #[test]

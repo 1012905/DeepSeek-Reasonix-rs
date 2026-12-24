@@ -280,8 +280,9 @@ pub use workspace_grants::{
 };
 pub use workspace_roots::{
     USER_SKILLS_DIR_NAME, VettedExtraRoots, WorkspaceRootError, WorkspaceRootRefusal,
-    folder_grant_refusal, forbid_read_roots_for_root, forbidden_roots_for_root, vet_extra_root,
-    vet_readable_root, vetted_extra_roots, write_roots_before_extras,
+    folder_grant_refusal, forbid_read_roots_for_root, forbidden_roots_for_root,
+    session_allow_write_roots, vet_extra_root, vet_readable_root, vetted_extra_roots,
+    write_roots_before_extras,
 };
 pub use write::{
     WriteError, config_file_perm, resolve_config_read_path, resolve_config_write_path,

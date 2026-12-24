@@ -13,8 +13,8 @@
 //! not link the composition root (xtask `deps`, ADR-0001), so this module
 //! composes the same boot stages a one-shot has inputs for — the config load
 //! with its flag layer (`load_for_root_with_flags` + `arm_secrets`), the
-//! provider/model resolution, and the hub open machine — and omits the stages
-//! a one-shot has no input for (the installed-package overlay, the MCP host,
+//! installed-package overlay, the provider/model resolution, and the hub open
+//! machine — and omits the stages a one-shot has no input for (the MCP host,
 //! the legacy migration) rather than faking them.
 //!
 //! Non-interactive means no surface can answer a person's prompt: an approval
@@ -31,7 +31,9 @@ use reasonix_agent::TurnError;
 use reasonix_agent::approval::{ApprovalConfig, Policy, mode};
 use reasonix_config::resolve::{UNCONFIGURED_KIND, UNCONFIGURED_MODEL, unconfigured_ref};
 use reasonix_config::root_load::{LoadForRootOptions, load_for_root_with_flags};
-use reasonix_config::{Config, FlagOverrides, RootEnv};
+use reasonix_config::{
+    Config, FlagOverrides, RootEnv, overlay_installed_packages_for_root, session_allow_write_roots,
+};
 use reasonix_serve::boot::arm_secrets;
 use reasonix_serve::broadcaster::Broadcaster;
 use reasonix_serve::sink;
@@ -471,20 +473,46 @@ fn resolve_dir(dir: &str, cwd: &Path) -> Result<PathBuf, String> {
 }
 
 /// The boot steps a one-shot needs: the layered load (user, project, flag
-/// layer last) with the secret read-denylists armed, then the resolved spec.
-fn boot_spec(options: &RunOptions, root_env: &RootEnv, root: &str) -> RuntimeSpec {
+/// layer last) with the secret read-denylists armed, then the installed-package
+/// overlay the composition root applies to the same load. A package that will
+/// not read is a warning line, never a stop, as on the desktop boot.
+pub fn boot_config(
+    options: &RunOptions,
+    root_env: &RootEnv,
+    root: &str,
+    out_err: &mut dyn Write,
+) -> Config {
     let flags = FlagOverrides {
         model: options.model.clone(),
         effort: options.effort.clone(),
     };
-    let config = load_for_root_with_flags(
+    let mut config = load_for_root_with_flags(
         root_env,
         Path::new(root),
         LoadForRootOptions::default(),
         &flags,
     );
     arm_secrets(&config);
-    build_spec(&config, root, options)
+    let overlay = overlay_installed_packages_for_root(&mut config, root_env, root);
+    for warning in &overlay.warnings {
+        let _ = writeln!(out_err, "warning: {warning}");
+    }
+    config
+}
+
+/// [`boot_config`] projected onto the construction spec the hub opens from.
+pub fn boot_spec(
+    options: &RunOptions,
+    root_env: &RootEnv,
+    root: &str,
+    out_err: &mut dyn Write,
+) -> RuntimeSpec {
+    build_spec(
+        &boot_config(options, root_env, root, out_err),
+        root,
+        options,
+        root_env,
+    )
 }
 
 /// The construction spec one runtime opens from (the same projection
@@ -493,7 +521,12 @@ fn boot_spec(options: &RunOptions, root_env: &RootEnv, root: &str) -> RuntimeSpe
 /// prompt, plus the provider the model reference resolves to. A config with no
 /// source opens the unconfigured placeholder; the first turn is refused with
 /// `provider.none_configured` rather than answered by a fake.
-fn build_spec(config: &Config, root: &str, options: &RunOptions) -> RuntimeSpec {
+fn build_spec(
+    config: &Config,
+    root: &str,
+    options: &RunOptions,
+    root_env: &RootEnv,
+) -> RuntimeSpec {
     let mut spec = RuntimeSpec {
         workspace_root: root.to_owned(),
         policy: run_policy(config, options),
@@ -513,7 +546,7 @@ fn build_spec(config: &Config, root: &str, options: &RunOptions) -> RuntimeSpec 
         },
         changed_files_protected: config.tools.changed_files_protected(),
         bash_timeout: config.tools.bash_timeout_duration(),
-        allow_write_roots: config.sandbox.allow_write.clone(),
+        allow_write_roots: session_allow_write_roots(config, root_env, root),
         system_prompt: config.agent.system_prompt.clone(),
         ..RuntimeSpec::default()
     };
@@ -658,7 +691,7 @@ async fn drive(
     paths: &RunPaths,
     out_err: &mut dyn Write,
 ) -> RunOutcome {
-    let spec = boot_spec(options, &paths.root_env, root);
+    let spec = boot_spec(options, &paths.root_env, root, out_err);
     let kit = Arc::new(RunKit {
         approval: Some(ApprovalConfig {
             mode: options.approval.mode,
