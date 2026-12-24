@@ -253,12 +253,12 @@ pub use resolve::{ModelError, ResolvedModel, unconfigured_entry, unconfigured_re
 pub use retired::{
     RETIRED_KEY_SETS, RetiredKeySet, RetiredMigration, strip_all_retired_keys, strip_toml_key_lines,
 };
-pub use root_load::merge_root_mcp_sources;
+pub use root_load::{load_for_root_read_only, merge_root_mcp_sources};
 pub use roots::{
     LOCK_DIRS, ROOT_TABLE, RootEnv, RootId, STATE_ROOT_ENTRIES, StorageError, StorageRoot,
     same_path, state_root_entries_early_moves_left,
 };
-pub use sandbox::{PermissionsSection, SandboxSection};
+pub use sandbox::{PermissionLists, PermissionsSection, SandboxSection};
 pub use save::SaveError;
 pub use secrets::SecretsSection;
 pub use serve::{AuthMode, ServeSection, host_serve_section};

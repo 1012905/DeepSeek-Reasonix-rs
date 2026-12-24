@@ -64,6 +64,19 @@ pub fn load_for_root(binding: &RootEnv, root: &Path, options: LoadForRootOptions
     )
 }
 
+/// `LoadForRootReadOnly` (load.go:69): the merged per-root view with the on-disk
+/// legacy pass skipped, so the read writes no file.
+pub fn load_for_root_read_only(binding: &RootEnv, root: &Path) -> Config {
+    load_for_root(
+        binding,
+        root,
+        LoadForRootOptions {
+            with_project: true,
+            migrate_on_disk: false,
+        },
+    )
+}
+
 /// The same root load with the flag layer applied last (CONFIG-001): every
 /// command-line value outranks what the user and project files resolved.
 pub fn load_for_root_with_flags(
@@ -334,6 +347,7 @@ mod tests {
     use super::*;
     use crate::paths::DirEnv;
     use crate::plugin::PluginEntry;
+    use crate::sandbox::PermissionLists;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
     use tempfile::TempDir;
@@ -784,6 +798,78 @@ command = "npx   -y   memory"
         );
 
         assert!(!cfg.plugins.iter().any(|plugin| plugin.name == "proj"));
+    }
+
+    #[test]
+    fn the_read_only_root_load_narrows_without_writing_any_file() {
+        let fixture = fixture();
+        let binding = root_binding(&fixture.home, &fixture.state, &fixture.claude);
+        let user = binding.user_config_path();
+        let project = fixture.root.join("reasonix.toml");
+        std::fs::write(
+            &user,
+            r#"[permissions]
+mode = "allow"
+allow = ["Bash(go test:*)"]
+deny = ["Edit(*.env*)"]
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &project,
+            r#"[permissions]
+mode = "deny"
+allow = ["Write(*)"]
+deny = ["Read(*.env)"]
+ask = ["Bash(git push:*)"]
+"#,
+        )
+        .unwrap();
+        let user_bytes = std::fs::read_to_string(&user).unwrap();
+        let project_bytes = std::fs::read_to_string(&project).unwrap();
+
+        let cfg = load_for_root_read_only(&binding, &fixture.root);
+        let merged = PermissionLists::from_config(&cfg);
+
+        // Go `permissions.apply` at project scope: a repository narrows, never
+        // grants, so the user's mode and allow survive and its deny joins.
+        assert_eq!(merged.mode, "allow");
+        assert_eq!(merged.allow, vec!["Bash(go test:*)".to_owned()]);
+        assert_eq!(merged.ask, vec!["Bash(git push:*)".to_owned()]);
+        assert_eq!(
+            merged.deny,
+            vec!["Edit(*.env*)".to_owned(), "Read(*.env)".to_owned()]
+        );
+        // The user layer alone decides differently, which is what `effective` is for.
+        let user_layer = PermissionLists::from_config(&Config::load_for_edit(&user));
+        assert!(!user_layer.same_as(&merged));
+        assert_eq!(user_layer.deny, vec!["Edit(*.env*)".to_owned()]);
+
+        assert_eq!(std::fs::read_to_string(&user).unwrap(), user_bytes);
+        assert_eq!(
+            std::fs::read_to_string(&project).unwrap(),
+            project_bytes,
+            "the read writes nothing"
+        );
+        // The file in force is the project's, not the edited one.
+        assert_eq!(binding.source_path_for_root(&fixture.root), project);
+    }
+
+    #[test]
+    fn the_source_path_falls_back_to_the_user_file_and_to_nothing() {
+        let fixture = fixture();
+        let binding = root_binding(&fixture.home, &fixture.state, &fixture.claude);
+        assert_eq!(
+            binding.source_path_for_root(&fixture.root),
+            PathBuf::new(),
+            "no layer exists"
+        );
+        let user = binding.user_config_path();
+        std::fs::write(&user, "language = \"zh\"\n").unwrap();
+        assert_eq!(binding.source_path_for_root(&fixture.root), user);
+        let project = fixture.root.join("reasonix.toml");
+        std::fs::write(&project, "language = \"en\"\n").unwrap();
+        assert_eq!(binding.source_path_for_root(&fixture.root), project);
     }
 
     #[test]
