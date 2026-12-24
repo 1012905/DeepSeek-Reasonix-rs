@@ -19,7 +19,27 @@ use crate::mcp_routes::{McpLive, McpRouteState, McpRuntime, McpRuntimeError, mcp
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-fn temp_tree(name: &str) -> (PathBuf, PathBuf) {
+/// One temp tree, with the root that owns it so the last handle can remove it.
+struct TempTree {
+    root: PathBuf,
+    home: PathBuf,
+    workspace: PathBuf,
+    state: PathBuf,
+}
+
+impl Drop for TempTree {
+    fn drop(&mut self) {
+        // Runs while a failing test unwinds, so nothing here may panic; a tree
+        // that will not go is reported rather than raised.
+        if let Err(err) = std::fs::remove_dir_all(&self.root)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("temp tree {} survived: {err}", self.root.display());
+        }
+    }
+}
+
+fn temp_tree(name: &str) -> TempTree {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!(
         "reasonix-mcp-routes-{name}-{}-{id}",
@@ -27,11 +47,16 @@ fn temp_tree(name: &str) -> (PathBuf, PathBuf) {
     ));
     let home = root.join("home");
     let workspace = root.join("workspace");
-    let state = root.join("state");
+    let state = home.join("state");
     for path in [&home, &workspace, &state] {
         std::fs::create_dir_all(path).unwrap();
     }
-    (workspace, home)
+    TempTree {
+        root,
+        home,
+        workspace,
+        state,
+    }
 }
 
 /// Records one enabled installed package that contributes an MCP server, in
@@ -169,6 +194,7 @@ struct Harness {
     state: PathBuf,
     runtime: Option<Arc<FakeRuntime>>,
     binding: RootEnv,
+    _tree: TempTree,
 }
 
 fn harness(name: &str) -> Harness {
@@ -176,10 +202,10 @@ fn harness(name: &str) -> Harness {
 }
 
 fn harness_with(name: &str, runtime: Option<Arc<FakeRuntime>>) -> Harness {
-    let (workspace, home) = temp_tree(name);
-    let state = home.join("state");
-    std::fs::create_dir_all(&state).unwrap();
-    let binding = RootEnv::for_home(&home.to_string_lossy());
+    let tree = temp_tree(name);
+    let workspace = tree.workspace.clone();
+    let state = tree.state.clone();
+    let binding = RootEnv::for_home(&tree.home.to_string_lossy());
     let route_state = McpRouteState {
         runtime: runtime
             .as_ref()
@@ -194,6 +220,7 @@ fn harness_with(name: &str, runtime: Option<Arc<FakeRuntime>>) -> Harness {
         state,
         runtime,
         binding,
+        _tree: tree,
     }
 }
 
@@ -755,4 +782,21 @@ async fn a_paired_device_stays_frozen_out_of_the_write_surface() {
     crate::reach::mark_device_reach(&mut request, "d1", 1);
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[test]
+fn a_dropped_harness_removes_its_temp_tree() {
+    let h = harness("drop-probe");
+    assert!(h.workspace.exists(), "the harness builds its tree");
+    let root = h
+        .workspace
+        .parent()
+        .expect("workspace lives under the root")
+        .to_path_buf();
+    drop(h);
+    assert!(
+        !root.exists(),
+        "the temp tree survived the harness: {}",
+        root.display()
+    );
 }
