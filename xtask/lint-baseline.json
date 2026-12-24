@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 83,
+    "complexity": 57,
     "css-important": 95,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -17,12 +17,6 @@
     "wire-parity": 0
   },
   "files": {
-    "Core/crates/config/src/mutator.rs": {
-      "complexity": 15
-    },
-    "Core/crates/config/src/toml_lex.rs": {
-      "complexity": 11
-    },
     "Core/crates/contract/src/event.rs": {
       "complexity": 17
     },

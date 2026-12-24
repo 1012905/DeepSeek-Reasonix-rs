@@ -185,11 +185,6 @@ impl MutatorError {
             Self::ReasoningLanguageInvalid { .. } => "ReasoningLanguageInvalid",
             Self::LanguageInvalid { .. } => "LanguageInvalid",
             Self::DesktopLanguageInvalid { .. } => "DesktopLanguageInvalid",
-            Self::CompactRatioRange { .. } => "ErrCompactRatioRange",
-            Self::SharePortOutOfRange { .. } => "ErrSharePortOutOfRange",
-            Self::SessionRefTokensOutOfRange { .. } => "ErrSessionRefTokensOutOfRange",
-            Self::AskTimeoutNotWhole { .. } => "ErrAskTimeoutOutOfRange",
-            Self::AskTimeoutOutOfRange { .. } => "ErrAskTimeoutOutOfRange",
             Self::MemoryProactiveInvalid { .. } => "MemoryProactiveInvalid",
             Self::ShellPreferInvalid { .. } => "ShellPreferInvalid",
             Self::MCPLoadNameRequired => "MCPLoadNameRequired",
@@ -197,6 +192,39 @@ impl MutatorError {
             Self::PlanModeReadOnlyCommandEmpty => "PlanModeReadOnlyCommandEmpty",
             Self::SubagentModelsEmpty { .. } => "SubagentModelsEmpty",
             Self::SubagentEffortsEmpty { .. } => "SubagentEffortsEmpty",
+            Self::CompactRatioRange { .. }
+            | Self::SharePortOutOfRange { .. }
+            | Self::SessionRefTokensOutOfRange { .. }
+            | Self::AskTimeoutNotWhole { .. }
+            | Self::AskTimeoutOutOfRange { .. }
+            | Self::AutoArchiveOutOfRange { .. }
+            | Self::ProgressWatchRoundsOutOfRange { .. }
+            | Self::ProgressWatchMultipleOutOfRange { .. }
+            | Self::PersonaTooLarge
+            | Self::OtlpEndpointInvalid
+            | Self::OtlpEndpointCredentials
+            | Self::OtlpHeaderInvalid
+            | Self::OtlpHeaderEnvInvalid
+            | Self::WebBackendUnknown { .. }
+            | Self::BadSearxngUrl
+            | Self::Provider(_)
+            | Self::Plugin(_)
+            | Self::Desktop(_)
+            | Self::Network(_) => self.sentinel_ident(),
+        }
+    }
+
+    /// The half of the `ident` table whose name is not the variant's own kind:
+    /// the Go `Err*`/`Unknown*` sentinel variables and the errors whose ident
+    /// belongs to the wrapped value. Both matches list the whole enum, so a new
+    /// variant is a compile error until it is placed in one half.
+    fn sentinel_ident(&self) -> &'static str {
+        match self {
+            Self::CompactRatioRange { .. } => "ErrCompactRatioRange",
+            Self::SharePortOutOfRange { .. } => "ErrSharePortOutOfRange",
+            Self::SessionRefTokensOutOfRange { .. } => "ErrSessionRefTokensOutOfRange",
+            Self::AskTimeoutNotWhole { .. } => "ErrAskTimeoutOutOfRange",
+            Self::AskTimeoutOutOfRange { .. } => "ErrAskTimeoutOutOfRange",
             Self::AutoArchiveOutOfRange { .. } => "ErrAutoArchiveOutOfRange",
             Self::ProgressWatchRoundsOutOfRange { .. } => "ErrProgressWatchOutOfRange",
             Self::ProgressWatchMultipleOutOfRange { .. } => "ErrProgressWatchOutOfRange",
@@ -211,6 +239,27 @@ impl MutatorError {
             Self::Plugin(e) => e.ident(),
             Self::Desktop(e) => e.ident(),
             Self::Network(_) => "NetworkConfigInvalid",
+            Self::EmptyDefaultName
+            | Self::NoSuchModel { .. }
+            | Self::AutoPlanRetired
+            | Self::DefaultModeInvalid { .. }
+            | Self::PermissionModeInvalid { .. }
+            | Self::UnknownPermissionList { .. }
+            | Self::InvalidPermissionRule { .. }
+            | Self::SkillPathEmpty
+            | Self::SkillNameInvalid { .. }
+            | Self::ReasoningLanguageInvalid { .. }
+            | Self::LanguageInvalid { .. }
+            | Self::DesktopLanguageInvalid { .. }
+            | Self::MemoryProactiveInvalid { .. }
+            | Self::ShellPreferInvalid { .. }
+            | Self::MCPLoadNameRequired
+            | Self::MCPLoadInvalid { .. }
+            | Self::PlanModeReadOnlyCommandEmpty
+            | Self::SubagentModelsEmpty { .. }
+            | Self::SubagentEffortsEmpty { .. } => {
+                unreachable!("ident answers these before routing here")
+            }
         }
     }
 }
@@ -1207,5 +1256,187 @@ mod tests {
             config.mods.context_bytes,
             crate::mods::DEFAULT_MODS_CONTEXT_BYTES
         );
+    }
+
+    /// One row per variant: `ident` is the caller-facing stable name, so the
+    /// whole table is pinned here rather than by the setters that reach it.
+    #[test]
+    fn every_mutator_variant_names_its_go_sentinel() {
+        let cases: Vec<(MutatorError, &str)> = vec![
+            (MutatorError::EmptyDefaultName, "EmptyDefaultName"),
+            (
+                MutatorError::NoSuchModel {
+                    name: "m".to_owned(),
+                    configured: "c".to_owned(),
+                },
+                "NoSuchModel",
+            ),
+            (MutatorError::AutoPlanRetired, "AutoPlanRetired"),
+            (
+                MutatorError::DefaultModeInvalid {
+                    mode: "m".to_owned(),
+                },
+                "DefaultModeInvalid",
+            ),
+            (
+                MutatorError::PermissionModeInvalid {
+                    mode: "m".to_owned(),
+                },
+                "PermissionModeInvalid",
+            ),
+            (
+                MutatorError::UnknownPermissionList {
+                    list: "l".to_owned(),
+                },
+                "UnknownPermissionList",
+            ),
+            (
+                MutatorError::InvalidPermissionRule {
+                    rule: "r".to_owned(),
+                },
+                "InvalidPermissionRule",
+            ),
+            (MutatorError::SkillPathEmpty, "SkillPathEmpty"),
+            (
+                MutatorError::SkillNameInvalid {
+                    name: "n".to_owned(),
+                },
+                "SkillNameInvalid",
+            ),
+            (
+                MutatorError::ReasoningLanguageInvalid {
+                    lang: "fr".to_owned(),
+                },
+                "ReasoningLanguageInvalid",
+            ),
+            (
+                MutatorError::LanguageInvalid {
+                    lang: "fr".to_owned(),
+                },
+                "LanguageInvalid",
+            ),
+            (
+                MutatorError::DesktopLanguageInvalid {
+                    lang: "fr".to_owned(),
+                },
+                "DesktopLanguageInvalid",
+            ),
+            (
+                MutatorError::CompactRatioRange {
+                    value: 2.0,
+                    lo: 0.0,
+                    hi: 1.0,
+                },
+                "ErrCompactRatioRange",
+            ),
+            (
+                MutatorError::SharePortOutOfRange { lo: 1, hi: 2 },
+                "ErrSharePortOutOfRange",
+            ),
+            (
+                MutatorError::SessionRefTokensOutOfRange { lo: 1, hi: 2, n: 3 },
+                "ErrSessionRefTokensOutOfRange",
+            ),
+            (
+                MutatorError::AskTimeoutNotWhole {
+                    raw: "x".to_owned(),
+                    lo: 1,
+                    hi: 2,
+                },
+                "ErrAskTimeoutOutOfRange",
+            ),
+            (
+                MutatorError::AskTimeoutOutOfRange { lo: 1, hi: 2, n: 3 },
+                "ErrAskTimeoutOutOfRange",
+            ),
+            (
+                MutatorError::MemoryProactiveInvalid {
+                    mode: "sometimes".to_owned(),
+                },
+                "MemoryProactiveInvalid",
+            ),
+            (
+                MutatorError::ShellPreferInvalid {
+                    prefer: "cmd".to_owned(),
+                },
+                "ShellPreferInvalid",
+            ),
+            (MutatorError::MCPLoadNameRequired, "MCPLoadNameRequired"),
+            (
+                MutatorError::MCPLoadInvalid {
+                    name: "s".to_owned(),
+                    always: "a".to_owned(),
+                    deferred: "d".to_owned(),
+                },
+                "MCPLoadInvalid",
+            ),
+            (
+                MutatorError::PlanModeReadOnlyCommandEmpty,
+                "PlanModeReadOnlyCommandEmpty",
+            ),
+            (
+                MutatorError::SubagentModelsEmpty {
+                    entry: " ".to_owned(),
+                },
+                "SubagentModelsEmpty",
+            ),
+            (
+                MutatorError::SubagentEffortsEmpty {
+                    entry: " ".to_owned(),
+                },
+                "SubagentEffortsEmpty",
+            ),
+            (
+                MutatorError::AutoArchiveOutOfRange { max: 3650 },
+                "ErrAutoArchiveOutOfRange",
+            ),
+            (
+                MutatorError::ProgressWatchRoundsOutOfRange { max: 1000 },
+                "ErrProgressWatchOutOfRange",
+            ),
+            (
+                MutatorError::ProgressWatchMultipleOutOfRange { max: 1000 },
+                "ErrProgressWatchOutOfRange",
+            ),
+            (MutatorError::PersonaTooLarge, "ErrPersonaTooLarge"),
+            (MutatorError::OtlpEndpointInvalid, "ErrOTLPEndpointInvalid"),
+            (
+                MutatorError::OtlpEndpointCredentials,
+                "ErrOTLPEndpointCredentials",
+            ),
+            (MutatorError::OtlpHeaderInvalid, "ErrOTLPHeaderInvalid"),
+            (
+                MutatorError::OtlpHeaderEnvInvalid,
+                "ErrOTLPHeaderEnvInvalid",
+            ),
+            (
+                MutatorError::WebBackendUnknown {
+                    name: "n".to_owned(),
+                },
+                "UnknownWebBackendError",
+            ),
+            (MutatorError::BadSearxngUrl, "ErrBadSearxngURL"),
+            (
+                MutatorError::Provider(provider::ProviderError::NameRequired),
+                "ProviderNameRequired",
+            ),
+            (
+                MutatorError::Plugin(provider::PluginError::NameRequired),
+                "PluginNameRequired",
+            ),
+            (
+                MutatorError::Desktop(desktop::DesktopError::ApprovalModeInvalid {
+                    mode: "yolo".to_owned(),
+                }),
+                "ApprovalModeInvalid",
+            ),
+            (
+                MutatorError::Network(crate::network::NetworkConfigError::PortRange),
+                "NetworkConfigInvalid",
+            ),
+        ];
+        for (error, ident) in cases {
+            assert_eq!(error.ident(), ident, "{error:?}");
+        }
     }
 }

@@ -59,87 +59,26 @@ pub fn scan_toml_line(
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let ch = bytes[i];
-        match state.kind {
-            TomlStringKind::Basic => {
-                if state.escaped {
-                    state.escaped = false;
-                    i += 1;
-                    continue;
-                }
-                match ch {
-                    b'\\' => state.escaped = true,
-                    b'"' => state.kind = TomlStringKind::None,
-                    _ => {}
-                }
-                i += 1;
-                continue;
-            }
-            TomlStringKind::Literal => {
-                if ch == b'\'' {
-                    state.kind = TomlStringKind::None;
-                }
-                i += 1;
-                continue;
-            }
-            TomlStringKind::MultilineBasic => {
-                if state.escaped {
-                    state.escaped = false;
-                    i += 1;
-                    continue;
-                }
-                match ch {
-                    b'\\' => {
-                        state.escaped = true;
-                        i += 1;
-                        continue;
-                    }
-                    b'"' => {
-                        let run = quote_run(bytes, i, b'"');
-                        if run >= 3 {
-                            state.kind = TomlStringKind::None;
-                        }
-                        i += run;
-                        continue;
-                    }
-                    _ => {}
-                }
-                i += 1;
-                continue;
-            }
-            TomlStringKind::MultilineLiteral => {
-                if ch == b'\'' {
-                    let run = quote_run(bytes, i, b'\'');
-                    if run >= 3 {
-                        state.kind = TomlStringKind::None;
-                    }
-                    i += run;
-                    continue;
-                }
-                i += 1;
-                continue;
-            }
-            TomlStringKind::None => {}
+        if state.kind != TomlStringKind::None {
+            i = scan_quoted(bytes, i, state);
+            continue;
         }
-
+        let ch = bytes[i];
         match ch {
             b'#' => return i as isize,
             b'"' => {
                 let run = quote_run(bytes, i, b'"');
-                match run {
-                    1 => state.kind = TomlStringKind::Basic,
-                    3..=5 => state.kind = TomlStringKind::MultilineBasic,
-                    _ => {}
-                }
+                state.kind =
+                    opened_by_run(run, TomlStringKind::Basic, TomlStringKind::MultilineBasic);
                 i += run;
             }
             b'\'' => {
                 let run = quote_run(bytes, i, b'\'');
-                match run {
-                    1 => state.kind = TomlStringKind::Literal,
-                    3..=5 => state.kind = TomlStringKind::MultilineLiteral,
-                    _ => {}
-                }
+                state.kind = opened_by_run(
+                    run,
+                    TomlStringKind::Literal,
+                    TomlStringKind::MultilineLiteral,
+                );
                 i += run;
             }
             _ => {
@@ -151,6 +90,80 @@ pub fn scan_toml_line(
         }
     }
     -1
+}
+
+/// Which string a run of quotes opens (`edit.go:1600-1640`). A run of 2 or of
+/// 6 and above opens nothing; this is consulted only outside a string, where
+/// the kind it replaces is always `None`.
+fn opened_by_run(run: usize, single: TomlStringKind, multi: TomlStringKind) -> TomlStringKind {
+    match run {
+        1 => single,
+        3..=5 => multi,
+        _ => TomlStringKind::None,
+    }
+}
+
+/// Consumes one byte of an open string and returns where to resume
+/// (`edit.go:1573-1626`). Every in-string shape ends its iteration, so the
+/// caller only sees the advance.
+fn scan_quoted(bytes: &[u8], i: usize, state: &mut TomlLexState) -> usize {
+    match state.kind {
+        TomlStringKind::Basic => scan_basic(bytes, i, state),
+        TomlStringKind::Literal => {
+            if bytes[i] == b'\'' {
+                state.kind = TomlStringKind::None;
+            }
+            i + 1
+        }
+        TomlStringKind::MultilineBasic => scan_multiline_basic(bytes, i, state),
+        TomlStringKind::MultilineLiteral => scan_multiline_literal(bytes, i, state),
+        TomlStringKind::None => i + 1,
+    }
+}
+
+fn scan_basic(bytes: &[u8], i: usize, state: &mut TomlLexState) -> usize {
+    if state.escaped {
+        state.escaped = false;
+        return i + 1;
+    }
+    match bytes[i] {
+        b'\\' => state.escaped = true,
+        b'"' => state.kind = TomlStringKind::None,
+        _ => {}
+    }
+    i + 1
+}
+
+fn scan_multiline_basic(bytes: &[u8], i: usize, state: &mut TomlLexState) -> usize {
+    if state.escaped {
+        state.escaped = false;
+        return i + 1;
+    }
+    match bytes[i] {
+        b'\\' => {
+            state.escaped = true;
+            i + 1
+        }
+        b'"' => {
+            let run = quote_run(bytes, i, b'"');
+            if run >= 3 {
+                state.kind = TomlStringKind::None;
+            }
+            i + run
+        }
+        _ => i + 1,
+    }
+}
+
+fn scan_multiline_literal(bytes: &[u8], i: usize, state: &mut TomlLexState) -> usize {
+    if bytes[i] != b'\'' {
+        return i + 1;
+    }
+    let run = quote_run(bytes, i, b'\'');
+    if run >= 3 {
+        state.kind = TomlStringKind::None;
+    }
+    i + run
 }
 
 /// One line of the source, with its byte span and original terminator
@@ -527,5 +540,128 @@ next = 1
         assert_eq!(toml_assignment_index(r#""weird = key" = 1"#), 14);
         assert_eq!(toml_assignment_index("# pure comment"), -1);
         assert_eq!(toml_assignment_index("no equals"), -1);
+    }
+
+    /// Runs one line through the scanner and records the comment offset, the
+    /// string kind it leaves behind and every byte handed to `outside_string`.
+    fn scan(line: &str, state: &mut TomlLexState) -> (isize, TomlStringKind, Vec<u8>) {
+        let mut fed = Vec::new();
+        let at = {
+            let mut feed = |ch: u8| fed.push(ch);
+            scan_toml_line(line, state, Some(&mut feed))
+        };
+        (at, state.kind, fed)
+    }
+
+    #[test]
+    fn every_quote_shape_opens_the_string_it_declares() {
+        let cases: [(&str, isize, TomlStringKind, &[u8]); 15] = [
+            // A bare comment answers at once and feeds nothing.
+            ("# c", 0, TomlStringKind::None, b""),
+            ("k = 1   # trailing", 8, TomlStringKind::None, b"k = 1   "),
+            // The quote run itself is never handed out; the `#` inside is.
+            ("a = \"x # y\" # z", 12, TomlStringKind::None, b"a =  "),
+            ("a = 'x # y' # z", 12, TomlStringKind::None, b"a =  "),
+            // Run lengths decide the kind: 1 opens a simple string, 3..=5 a
+            // multi-line one, and 2 or 6 open nothing at all.
+            ("\"\"", -1, TomlStringKind::None, b""),
+            ("\"\"\"\"\"\"", -1, TomlStringKind::None, b""),
+            ("\"\"\"", -1, TomlStringKind::MultilineBasic, b""),
+            ("\"\"\"\"", -1, TomlStringKind::MultilineBasic, b""),
+            ("\"\"\"\"\"", -1, TomlStringKind::MultilineBasic, b""),
+            ("''''", -1, TomlStringKind::MultilineLiteral, b""),
+            ("'''", -1, TomlStringKind::MultilineLiteral, b""),
+            ("a = \"\"\"x", -1, TomlStringKind::MultilineBasic, b"a = "),
+            ("a = \"\"", -1, TomlStringKind::None, b"a = "),
+            // An escaped quote keeps the string open, so its `#` stays inside.
+            ("\"\\#\"", -1, TomlStringKind::None, b""),
+            ("\"#", -1, TomlStringKind::Basic, b""),
+        ];
+        for (line, at, kind, fed) in cases {
+            let mut state = TomlLexState::default();
+            assert_eq!(scan(line, &mut state), (at, kind, fed.to_vec()), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_multiline_string_closes_only_on_three_quotes() {
+        let mut state = TomlLexState::default();
+        assert_eq!(
+            scan("a = \"\"\"x", &mut state).1,
+            TomlStringKind::MultilineBasic
+        );
+        // Two quotes are content; the run has to reach three to close.
+        assert_eq!(
+            scan("y\"\" ", &mut state),
+            (-1, TomlStringKind::MultilineBasic, b"".to_vec())
+        );
+        assert_eq!(
+            scan("z\"\"\"", &mut state),
+            (-1, TomlStringKind::None, b"".to_vec())
+        );
+        assert_eq!(
+            scan("done # now", &mut state),
+            (5, TomlStringKind::None, b"done ".to_vec())
+        );
+
+        let mut state = TomlLexState::default();
+        assert_eq!(
+            scan("a = '''x", &mut state).1,
+            TomlStringKind::MultilineLiteral
+        );
+        assert_eq!(scan("y'' ", &mut state).1, TomlStringKind::MultilineLiteral);
+        assert_eq!(
+            scan("z'''q", &mut state),
+            (-1, TomlStringKind::None, b"q".to_vec())
+        );
+
+        let mut state = TomlLexState::default();
+        assert_eq!(
+            scan("a = \"\"\"x", &mut state).1,
+            TomlStringKind::MultilineBasic
+        );
+        // A backslash inside a multi-line basic string escapes the next byte.
+        assert_eq!(
+            scan("\\\"\"", &mut state),
+            (-1, TomlStringKind::MultilineBasic, b"".to_vec())
+        );
+        assert_eq!(
+            scan("\"\"\"", &mut state),
+            (-1, TomlStringKind::None, b"".to_vec())
+        );
+    }
+
+    #[test]
+    fn a_literal_string_needs_no_escape_and_holds_backslashes() {
+        let mut state = TomlLexState::default();
+        // The backslash is content inside a literal string, so the `'` before
+        // the `#` closes it and the comment is real.
+        assert_eq!(
+            scan(r#"k = 'a\' # b'"#, &mut state),
+            (9, TomlStringKind::None, b"k =  ".to_vec())
+        );
+        let mut state = TomlLexState::default();
+        // A basic string ending on a backslash stays escaped into the next line.
+        assert_eq!(
+            scan("k = \"a\\", &mut state),
+            (-1, TomlStringKind::Basic, b"k = ".to_vec())
+        );
+        assert!(state.escaped);
+        // The next line's leading `#` is the escaped byte, so the string is
+        // still open and no comment is reported.
+        assert_eq!(
+            scan("# still inside", &mut state),
+            (-1, TomlStringKind::Basic, b"".to_vec())
+        );
+        assert!(!state.escaped);
+    }
+
+    #[test]
+    fn bracket_bytes_reach_the_callback_in_order() {
+        let mut state = TomlLexState::default();
+        let (at, kind, fed) = scan("items = [\"a\", 'b'] # x", &mut state);
+        assert_eq!(at, 19);
+        assert_eq!(kind, TomlStringKind::None);
+        assert_eq!(fed, b"items = [, ] ");
     }
 }
