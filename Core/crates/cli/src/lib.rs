@@ -25,6 +25,7 @@ pub(crate) mod completion_tree_plugin;
 pub(crate) mod completion_tree_remote;
 pub(crate) mod completion_tree_subagent;
 pub(crate) mod completion_tree_task;
+pub mod crash_capture;
 pub mod docs_manifest;
 pub mod env;
 pub mod exit_codes;
@@ -49,6 +50,7 @@ pub mod trust;
 pub mod upgrade;
 
 pub use build_info::{BuildInfo, DEFAULT_VERSION};
+pub use crash_capture::run_with_crash_capture;
 pub use host::{HostFrontend, NoHost, ServeAuth, ServeOptions, run_with_host};
 pub use route::{CliEnv, CliOutcome, Route, dispatch, dispatch_with_host};
 
