@@ -9,7 +9,7 @@ reviewed: 2026-10-17
 
 English | [中文](#中文)
 
-[Website](https://1012905.github.io/DeepSeek-Reasonix-rs/) · [Documentation](../../docs/DSH.md) · [Source](../../README.md)
+[Website](https://reasonix.qd.je/) · [Documentation](../../docs/DSH.md) · [Source](../../README.md)
 
 Use [Reasonix](../../README.md) as a subagent in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`). The package is configuration only: one patch layer that points Harness's `subagent-acp` provider at `reasonix-rs acp` and exposes it to the model as a `reasonix` tool. It contains no code.
 
