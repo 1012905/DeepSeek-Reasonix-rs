@@ -49,6 +49,10 @@ pub struct HostBoot {
     /// the machine's own ssh_config, and the transport that dials them. Built
     /// here so a frontend inherits it (ADR-0001 key choice 8).
     pub remote: Arc<crate::remote_dial::RemoteDial>,
+    /// The window's phone door (Go studio-host's `share`): one registry behind
+    /// both the share listener's gate and the mounted `/share` family. `None`
+    /// is the serve-CLI shape, which registers no share routes at all.
+    pub share: Option<Arc<serve::device_share::DeviceShare>>,
 }
 
 pub struct HostBootOptions {
@@ -516,8 +520,26 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             on_log.as_ref(),
         );
     }
-    let router = build_launch_router(&opts, &bind, hub, &page, &language, mcp_runtime, &updater);
+    // The window's phone door (Go studio-host boot, main.go:423+); the serve
+    // CLI names its own bind and registers no share routes.
+    let share = build_host_share(&opts, &config, &page);
+    let router = build_launch_router(
+        &opts,
+        &bind,
+        hub,
+        &page,
+        &language,
+        mcp_runtime,
+        &updater,
+        share.clone(),
+    );
     on_phase("bind");
+
+    // Go restores the door's state after the attach: a reopened listener then
+    // serves the finished tower, not a half-built one.
+    if let Some(share) = share.as_ref() {
+        restore_host_share(share, &config, on_log.as_ref()).await;
+    }
 
     // The credential-writing setup surface opens on this listener only, and the
     // address it was bound to is what settles the verdict (host.md §4.3).
@@ -543,6 +565,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         acp,
         mcp,
         remote,
+        share,
     })
 }
 
@@ -767,6 +790,7 @@ fn bind_launch_listener(opts: &HostBootOptions) -> Result<LaunchBind, BootError>
 /// Mounts the router the bound listener serves: the credential and origin the
 /// gate checks, the page directory, and the surfaces the launch owns — its
 /// grants, crash folder, and MCP store — all travel into it here.
+#[allow(clippy::too_many_arguments)] // one argument per surface the boot owns
 fn build_launch_router(
     opts: &HostBootOptions,
     bind: &LaunchBind,
@@ -775,6 +799,7 @@ fn build_launch_router(
     language: &Arc<serve::appearance::KernelLanguage>,
     mcp_runtime: Arc<dyn serve::mcp_routes::McpRuntime>,
     updater: &Option<Arc<serve::updater::Updater>>,
+    share: Option<Arc<serve::device_share::DeviceShare>>,
 ) -> axum::Router {
     serve::router::build_router_with_token_mode(
         hub,
@@ -806,9 +831,65 @@ fn build_launch_router(
                 service: None,
                 provider_kind: String::new(),
             },
+            share,
         },
         opts.token_mode,
     )
+}
+
+/// The window's phone door (Go `main.go:423+`): a fresh registry shared by the
+/// share listener's gate and the mounted family, the port from the user config,
+/// and a remember hook re-reading that config per call (Go `rememberPairedDevices`).
+/// `None` is the serve-CLI shape; an empty machine name is the share's own
+/// fallback — `std` gives no hostname and no crate is admitted for one.
+fn build_host_share(
+    opts: &HostBootOptions,
+    config: &serve::boot::Config,
+    page: &Option<PathBuf>,
+) -> Option<Arc<serve::device_share::DeviceShare>> {
+    if opts.listen_addr.is_some() {
+        return None;
+    }
+    let hooks = serve::device_share::ShareHooks {
+        remember: {
+            let path = serve::boot::user_config_path();
+            Arc::new(move || {
+                serve::boot::reasonix_config::Config::load_for_edit(&path)
+                    .serve
+                    .remember_paired_devices
+            })
+        },
+        ..Default::default()
+    };
+    let share = Arc::new(serve::device_share::DeviceShare::new(
+        Arc::new(serve::device::DeviceRegistry::new()),
+        page.clone(),
+        String::new(),
+        hooks,
+    ));
+    share.restore_port(config.serve.share_port());
+    Some(share)
+}
+
+/// Go's boot-time restore and reopen, run after the handler attaches so the
+/// listener it starts serves the finished tower. A door that will not reopen
+/// is a warning, never a failed boot: the person at the window can open it.
+async fn restore_host_share(
+    share: &serve::device_share::DeviceShare,
+    config: &serve::boot::Config,
+    on_log: &dyn Fn(&str),
+) {
+    let state = share.restore_state(
+        &serve::device_share::share_state_path(),
+        config.serve.remember_paired_devices,
+    );
+    if !state.open {
+        return;
+    }
+    match share.reopen(&state.address).await {
+        Ok(status) => on_log(&format!("sharing reopened on {}", status.origin)),
+        Err(err) => on_log(&format!("sharing did not reopen: {err:?}")),
+    }
 }
 
 /// The updater the hub receives: none at all unless the shell stated an
@@ -874,6 +955,11 @@ pub async fn serve_until(
         .map(|updater| updater.clone().spawn_scheduler(update_stop.clone()));
     let result = serve::run_graceful_handler(shutdown, boot.listener, boot.router).await;
     update_stop.store(true, Ordering::Relaxed);
+    if let Some(share) = boot.share.as_ref() {
+        // Go's studio-host drains the door on context end: the listener stops,
+        // and phones survive only while the install says to remember them.
+        share.shutdown().await;
+    }
     if let Some(acp) = boot.acp {
         acp.shutdown();
     }

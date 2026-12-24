@@ -1045,6 +1045,43 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/remotes/open",
     },
+    // share: the window's phone door (Go `registerShareRoutes`), mounted only
+    // behind a share; `/share/remember` carries Go's read and write at one path.
+    CensusEntry {
+        family: "share",
+        methods: &["GET"],
+        path: "/share",
+    },
+    CensusEntry {
+        family: "share",
+        methods: &["POST"],
+        path: "/share/open",
+    },
+    CensusEntry {
+        family: "share",
+        methods: &["POST"],
+        path: "/share/close",
+    },
+    CensusEntry {
+        family: "share",
+        methods: &["GET", "POST"],
+        path: "/share/remember",
+    },
+    CensusEntry {
+        family: "share",
+        methods: &["POST"],
+        path: "/share/port",
+    },
+    CensusEntry {
+        family: "share",
+        methods: &["POST"],
+        path: "/share/offer",
+    },
+    CensusEntry {
+        family: "share",
+        methods: &["POST"],
+        path: "/share/revoke",
+    },
     // wire log: trajectory replay + extension surfaces
     CensusEntry {
         family: "wirelog",
@@ -1359,8 +1396,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: thirty-six families, two hundred
-        // twenty-seven mounted templates, each number the sum of the vec
+        // The matrix this wave freezes: thirty-seven families, two hundred
+        // thirty-four mounted templates, each number the sum of the vec
         // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1388,6 +1425,7 @@ mod tests {
                 ("schedules", 9),
                 ("sessions", 3),
                 ("settings", 13),
+                ("share", 7),
                 ("skills", 5),
                 ("status", 1),
                 ("storage", 3),
