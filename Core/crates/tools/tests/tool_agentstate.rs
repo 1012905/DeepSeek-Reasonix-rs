@@ -13,11 +13,11 @@ use reasonix_tools::abi::{CallContext, Tool, is_decision_barrier};
 use reasonix_tools::ask::{AskOutcome, Asker};
 use reasonix_tools::builtin::agentstate::{
     AWAIT_USER_NEED_LIMIT, AwaitTarget, AwaitUserError, AwaitUserHost, AwaitUserTool,
-    CODE_IMAGE_TOO_LARGE, CODE_IMAGE_UNFIT, CODE_IMAGE_UNSUPPORTED, ReadOnlyBashBlocker,
-    ReadOnlyBashClassifier, ReadOnlyBashTool, VIEW_IMAGE_MAX_BYTES, ViewImageAsset, ViewImageHost,
-    ViewImageTool, data_url, mime_supported, readonly_bash_description, readonly_block_reason,
-    render_image, render_recorded, resolve_await_target, too_large_refusal, unfit_refusal,
-    unsupported_refusal, validate_need,
+    CODE_IMAGE_TOO_LARGE, CODE_IMAGE_UNFIT, CODE_IMAGE_UNSUPPORTED, PermissionReadOnlyBash,
+    ReadOnlyBashBlocker, ReadOnlyBashClassifier, ReadOnlyBashTool, VIEW_IMAGE_MAX_BYTES,
+    ViewImageAsset, ViewImageHost, ViewImageTool, data_url, mime_supported,
+    readonly_bash_description, readonly_block_reason, render_image, render_recorded,
+    resolve_await_target, too_large_refusal, unfit_refusal, unsupported_refusal, validate_need,
 };
 use reasonix_tools::builtin::plan_evidence::TodoItem;
 use serde_json::{Value, json};
@@ -329,7 +329,7 @@ struct FakeClassifier {
 }
 
 impl ReadOnlyBashClassifier for FakeClassifier {
-    fn blocker(&self, _: &str) -> Option<ReadOnlyBashBlocker> {
+    fn blocker(&self, _: &Value) -> Option<ReadOnlyBashBlocker> {
         self.blocker
     }
 }
@@ -387,4 +387,110 @@ fn readonly_wrapper_without_classifier_fails_closed() {
         .execute(&CallContext::new(), &json!({"command": "ls"}))
         .expect_err("seam unwired");
     assert!(err.to_string().contains("classifier seam"));
+}
+
+// --- the seam's production classifier ---------------------------------------
+//
+// Go binds `readOnlyBash` to `permission.BashCommandIsReadOnly` plus
+// `permission.BashSubjectApprovalBlocker` (`readonly_bash.go:31`, `:47`); this
+// is the same card over the same two answers, so the wrapper can never be
+// broader than the approval layer that gates the parent's bash.
+
+fn permission_card() -> ReadOnlyBashTool {
+    ReadOnlyBashTool::new(
+        Some(Arc::new(InnerBash)),
+        Some(Arc::new(PermissionReadOnlyBash::new())),
+    )
+}
+
+fn block_reason(err: Box<dyn std::error::Error + Send + Sync>) -> String {
+    reasonix_tools::refusal::blocked_message(&*err)
+        .expect("a refused read-only bash call is a host block")
+        .to_owned()
+}
+
+#[test]
+fn permission_classifier_runs_the_verdict_the_permission_layer_proves() {
+    let card = permission_card();
+    for command in ["ls", "cat README.md", "git status"] {
+        let args = json!({"command": command});
+        let raw = serde_json::value::RawValue::from_string(args.to_string()).unwrap();
+        assert!(
+            reasonix_safety::permission::bash_command_is_read_only(&raw),
+            "the gate proves {command} read-only"
+        );
+        assert_eq!(
+            card.execute(&CallContext::new(), &args)
+                .expect("the wrapper delegates a proven read"),
+            "ran",
+            "{command}"
+        );
+    }
+    for command in ["touch newfile", "rm -f x"] {
+        let args = json!({"command": command});
+        let raw = serde_json::value::RawValue::from_string(args.to_string()).unwrap();
+        assert!(
+            !reasonix_safety::permission::bash_command_is_read_only(&raw),
+            "the gate does not prove {command} read-only"
+        );
+        let reason = block_reason(
+            card.execute(&CallContext::new(), &args)
+                .expect_err("a writer is refused before the inner tool runs"),
+        );
+        assert!(
+            reason.contains("outside the read-only command set"),
+            "{reason}"
+        );
+    }
+    // The verdict is the gate's whole answer, not a command whitelist read off
+    // the first word: `echo` is in the read-only set, the redirect is not.
+    let reason = block_reason(
+        card.execute(
+            &CallContext::new(),
+            &json!({"command": "echo hi > out.txt"}),
+        )
+        .expect_err("a redirect is not a proven read"),
+    );
+    assert!(reason.contains("read-only sub-agent"), "{reason}");
+}
+
+#[test]
+fn permission_classifier_names_the_shape_the_engine_saw() {
+    let card = permission_card();
+    let cases = [
+        ("python -c \"print(1)\"", "inline interpreter code"),
+        ("find . -exec rm {} \\;", "wrapper"),
+        ("$X list", "Static analysis"),
+        ("cat <<EOF\nx\nEOF", "here-document"),
+    ];
+    for (command, shape) in cases {
+        let reason = block_reason(
+            card.execute(&CallContext::new(), &json!({"command": command}))
+                .expect_err(command),
+        );
+        assert!(reason.contains(shape), "{command} -> {reason}");
+    }
+}
+
+#[test]
+fn permission_classifier_refuses_a_background_call_the_command_proves() {
+    // Go reads the two flags off the call (`BashCommandIsReadOnly`), not off
+    // the subject: a backgrounded read outlives the turn it was asked in.
+    let card = permission_card();
+    let reason = block_reason(
+        card.execute(
+            &CallContext::new(),
+            &json!({"command": "ls", "run_in_background": true}),
+        )
+        .expect_err("background execution is blocked"),
+    );
+    assert!(reason.contains("read-only sub-agent"), "{reason}");
+    let reason = block_reason(
+        card.execute(
+            &CallContext::new(),
+            &json!({"command": "ls", "preserve_background_processes": true}),
+        )
+        .expect_err("process preservation is blocked"),
+    );
+    assert!(reason.contains("read-only sub-agent"), "{reason}");
 }
