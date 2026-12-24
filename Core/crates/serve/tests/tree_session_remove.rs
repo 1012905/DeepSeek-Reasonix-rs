@@ -726,10 +726,11 @@ fn the_delete_is_a_tree_write_the_sync_watch_sees() {
     );
 }
 
-/// Scope of this slice: one path. The batch verb and `/delete-session` stay
-/// unmounted, so they answer the hub's fallthrough rather than an erase.
+/// Scope of this slice: one path. The batch verb stays unmounted, and
+/// `/delete-session` is mounted per-runtime, so with no runtime open both answer
+/// the hub's fallthrough rather than an erase.
 #[tokio::test]
-async fn the_batch_and_acp_delete_paths_stay_unmounted() {
+async fn the_batch_verb_stays_unmounted_and_the_erase_waits_for_a_runtime() {
     let fix = surface(".tree-remove-scope");
     for route in ["/tree/sessions/remove-many", "/delete-session"] {
         let (status, json) =
@@ -737,7 +738,7 @@ async fn the_batch_and_acp_delete_paths_stay_unmounted() {
         assert_eq!(
             status,
             StatusCode::SERVICE_UNAVAILABLE,
-            "{route} answered {status}: it should not be mounted"
+            "{route} answered {status} with no runtime open"
         );
         assert_eq!(
             json["code"],

@@ -511,7 +511,7 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         path: "/tree/sessions/import-native",
     },
     // per-runtime session list (sessions_list.go), the runtime-side viewed
-    // mark (session_viewed.go:7)
+    // mark (session_viewed.go:7), the named erase (routes.go:128)
     CensusEntry {
         family: "sessions",
         methods: &["GET"],
@@ -521,6 +521,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "sessions",
         methods: &["POST"],
         path: "/sessions/viewed",
+    },
+    CensusEntry {
+        family: "sessions",
+        methods: &["POST"],
+        path: "/delete-session",
     },
     // hook settings (hooks.go): catalog, per-scope save, real dry run
     CensusEntry {
@@ -842,6 +847,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "readmodels",
         methods: &["GET"],
         path: "/execution-graph",
+    },
+    // the rewind picker's list (routes.go:86, serve.go:670)
+    CensusEntry {
+        family: "readmodels",
+        methods: &["GET"],
+        path: "/checkpoints",
     },
     // host adjudications (adjudications.go:42)
     CensusEntry {
@@ -1334,7 +1345,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: thirty-six families, two hundred
-        // twenty-two mounted templates, each number the sum of the vec below.
+        // twenty-four mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1356,11 +1367,11 @@ mod tests {
                 ("plugins", 6),
                 ("presets", 3),
                 ("providers", 10),
-                ("readmodels", 7),
+                ("readmodels", 8),
                 ("remote", 13),
                 ("roots", 2),
                 ("schedules", 9),
-                ("sessions", 2),
+                ("sessions", 3),
                 ("settings", 13),
                 ("skills", 5),
                 ("status", 1),
@@ -1578,6 +1589,30 @@ mod tests {
                 }),
                 Method::POST,
                 "/workspace/branches",
+            ),
+            (
+                "readmodels",
+                crate::readmodels::readmodel_routes(
+                    None,
+                    None,
+                    std::path::PathBuf::new(),
+                    reasonix_config::RootEnv::default(),
+                ),
+                Method::POST,
+                "/checkpoints",
+            ),
+            (
+                "sessions",
+                crate::session_flags::delete_session_routes(crate::session_flags::DeleteTarget {
+                    hub: Arc::new(reasonix_session::hub::Hub::new(
+                        reasonix_session::hub::HubPaths {
+                            state_root: std::path::PathBuf::new(),
+                        },
+                    )),
+                    ctrl: None,
+                }),
+                Method::GET,
+                "/delete-session",
             ),
         ];
 
