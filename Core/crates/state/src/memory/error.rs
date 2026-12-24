@@ -243,11 +243,6 @@ fn recovery_active_suffix(active_id: &Option<String>) -> String {
 impl Error {
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::StoreUnavailable => "memory.store_unavailable",
-            Self::DocUnavailable => "memory.doc_unavailable",
-            Self::DocPathMissing => "memory.doc_path_missing",
-            Self::DocPathNotAllowed { .. } => "memory.doc_path_not_allowed",
-            Self::DocSymlink { .. } => "memory.doc_symlink",
             Self::NameMissing => "memory.name_missing",
             Self::InvalidName => "memory.invalid_name",
             Self::ScopeConflict { .. } => "memory.scope_conflict",
@@ -259,28 +254,78 @@ impl Error {
             Self::NameActiveInTwoScopes { .. } => "memory.name_active_in_two_scopes",
             Self::SubjectConflict { .. } => "memory.subject_conflict",
             Self::PinnedBudget { .. } => "memory.pinned_budget_chars",
-            Self::IndexNotRegular { .. } => "memory.index_not_regular",
-            Self::StoreLockUnavailable => "memory.store_lock_unavailable",
-            Self::StoreLocked { .. } => "memory.store_locked",
-            Self::StoreLock { .. } => "memory.store_lock",
-            Self::ArtifactNotRegular { .. } => "memory.artifact_not_regular",
             Self::RecoveryNameCollision { .. } => "memory.recovery_name_collision",
             Self::RestoreStagingUnreadable { .. } => "memory.restore_staging_unreadable",
-            Self::PathEscapesStore { .. } => "memory.path_escapes_store",
-            Self::ArchiveNotFound => "memory.archive_not_found",
-            Self::ArchiveIdInvalid => "memory.archive_id_invalid",
             Self::ActiveId { .. } => "memory.active_id",
             Self::ActiveName { .. } => "memory.active_name",
             Self::ActiveNameRace { .. } => "memory.active_name",
             Self::RevisionNotFound { .. } => "memory.revision_not_found",
             Self::Migration { source, .. } => source.code(),
+            Self::Rollback { operation, .. } | Self::RollbackRetry { operation, .. } => {
+                operation.code()
+            }
+            Self::StoreUnavailable
+            | Self::DocUnavailable
+            | Self::DocPathMissing
+            | Self::DocPathNotAllowed { .. }
+            | Self::DocSymlink { .. }
+            | Self::IndexNotRegular { .. }
+            | Self::StoreLockUnavailable
+            | Self::StoreLocked { .. }
+            | Self::StoreLock { .. }
+            | Self::ArtifactNotRegular { .. }
+            | Self::PathEscapesStore { .. }
+            | Self::ArchiveNotFound
+            | Self::ArchiveIdInvalid
+            | Self::MigrationBackup(_)
+            | Self::FactRead(_)
+            | Self::DirectoryRead(_)
+            | Self::Io { .. } => self.availability_code(),
+        }
+    }
+
+    /// The half of the `code` table that reports the store, its documents, its
+    /// locks and their io. Both matches list the whole enum, so a new variant is
+    /// a compile error until it is placed in one half.
+    const fn availability_code(&self) -> &'static str {
+        match self {
+            Self::StoreUnavailable => "memory.store_unavailable",
+            Self::DocUnavailable => "memory.doc_unavailable",
+            Self::DocPathMissing => "memory.doc_path_missing",
+            Self::DocPathNotAllowed { .. } => "memory.doc_path_not_allowed",
+            Self::DocSymlink { .. } => "memory.doc_symlink",
+            Self::IndexNotRegular { .. } => "memory.index_not_regular",
+            Self::StoreLockUnavailable => "memory.store_lock_unavailable",
+            Self::StoreLocked { .. } => "memory.store_locked",
+            Self::StoreLock { .. } => "memory.store_lock",
+            Self::ArtifactNotRegular { .. } => "memory.artifact_not_regular",
+            Self::PathEscapesStore { .. } => "memory.path_escapes_store",
+            Self::ArchiveNotFound => "memory.archive_not_found",
+            Self::ArchiveIdInvalid => "memory.archive_id_invalid",
             Self::MigrationBackup(_) => "memory.migration_backup",
             Self::FactRead(_) => "memory.fact_read",
             Self::DirectoryRead(_) => "memory.directory_read",
             Self::Io { .. } => "memory.io",
-            Self::Rollback { operation, .. } | Self::RollbackRetry { operation, .. } => {
-                operation.code()
-            }
+            Self::NameMissing
+            | Self::InvalidName
+            | Self::ScopeConflict { .. }
+            | Self::RevisionConflict { .. }
+            | Self::AlreadyExists { .. }
+            | Self::IdNotFound { .. }
+            | Self::NotFound { .. }
+            | Self::NameCollision { .. }
+            | Self::NameActiveInTwoScopes { .. }
+            | Self::SubjectConflict { .. }
+            | Self::PinnedBudget { .. }
+            | Self::RecoveryNameCollision { .. }
+            | Self::RestoreStagingUnreadable { .. }
+            | Self::ActiveId { .. }
+            | Self::ActiveName { .. }
+            | Self::ActiveNameRace { .. }
+            | Self::RevisionNotFound { .. }
+            | Self::Migration { .. }
+            | Self::Rollback { .. }
+            | Self::RollbackRetry { .. } => unreachable!(),
         }
     }
 
@@ -335,6 +380,302 @@ impl Error {
             Self::Migration { source, .. } => source.into_io(),
             Self::MigrationBackup(error) => error.source,
             other => io::Error::other(other.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::time::Duration;
+
+    fn path() -> PathBuf {
+        Path::new("store/fact.md").to_path_buf()
+    }
+
+    fn io_error() -> io::Error {
+        io::Error::from(io::ErrorKind::NotFound)
+    }
+
+    /// Every variant's stable identity, in one table so no half of the
+    /// `code` mapping can be restated without the other being seen.
+    #[test]
+    fn every_error_variant_carries_its_own_code() {
+        let cases: Vec<(Error, &str)> = vec![
+            (Error::StoreUnavailable, "memory.store_unavailable"),
+            (Error::DocUnavailable, "memory.doc_unavailable"),
+            (Error::DocPathMissing, "memory.doc_path_missing"),
+            (
+                Error::DocPathNotAllowed { path: path() },
+                "memory.doc_path_not_allowed",
+            ),
+            (Error::DocSymlink { path: path() }, "memory.doc_symlink"),
+            (Error::NameMissing, "memory.name_missing"),
+            (Error::InvalidName, "memory.invalid_name"),
+            (
+                Error::ScopeConflict {
+                    reference_scope: "project".to_owned(),
+                    explicit_scope: "global".to_owned(),
+                },
+                "memory.scope_conflict",
+            ),
+            (
+                Error::RevisionConflict {
+                    expected: 1,
+                    found: 2,
+                },
+                "memory.revision_conflict",
+            ),
+            (
+                Error::AlreadyExists {
+                    name: "n".to_owned(),
+                },
+                "memory.already_exists",
+            ),
+            (
+                Error::IdNotFound { id: "i".to_owned() },
+                "memory.id_not_found",
+            ),
+            (
+                Error::NotFound {
+                    reference: "r".to_owned(),
+                },
+                "memory.not_found",
+            ),
+            (
+                Error::NameCollision {
+                    name: "n".to_owned(),
+                    id: "i".to_owned(),
+                },
+                "memory.name_collision",
+            ),
+            (
+                Error::NameActiveInTwoScopes {
+                    name: "n".to_owned(),
+                    first_id: "a".to_owned(),
+                    first_scope: FactScope::Project,
+                    second_id: "b".to_owned(),
+                    second_scope: FactScope::Global,
+                    qualified: "global:n".to_owned(),
+                },
+                "memory.name_active_in_two_scopes",
+            ),
+            (
+                Error::SubjectConflict {
+                    key: "k".to_owned(),
+                    holder_id: "i".to_owned(),
+                    holder_revision: 3,
+                    holder_name: "n".to_owned(),
+                    current: "c".to_owned(),
+                },
+                "memory.subject_conflict",
+            ),
+            (
+                Error::PinnedBudget {
+                    total: 9,
+                    budget: 4,
+                },
+                "memory.pinned_budget_chars",
+            ),
+            (
+                Error::IndexNotRegular { path: path() },
+                "memory.index_not_regular",
+            ),
+            (Error::StoreLockUnavailable, "memory.store_lock_unavailable"),
+            (
+                Error::StoreLocked {
+                    dir: "d".to_owned(),
+                    waited: Duration::from_millis(1),
+                },
+                "memory.store_locked",
+            ),
+            (
+                Error::StoreLock {
+                    source: reasonix_core::filelock::FileLockError::Held,
+                },
+                "memory.store_lock",
+            ),
+            (
+                Error::ArtifactNotRegular { path: path() },
+                "memory.artifact_not_regular",
+            ),
+            (
+                Error::RecoveryNameCollision {
+                    id: "i".to_owned(),
+                    name: "n".to_owned(),
+                    active_id: Some("a".to_owned()),
+                },
+                "memory.recovery_name_collision",
+            ),
+            (
+                Error::RestoreStagingUnreadable {
+                    path: path(),
+                    source: Box::new(Error::ArchiveNotFound),
+                },
+                "memory.restore_staging_unreadable",
+            ),
+            (
+                Error::PathEscapesStore { path: path() },
+                "memory.path_escapes_store",
+            ),
+            (Error::ArchiveNotFound, "memory.archive_not_found"),
+            (Error::ArchiveIdInvalid, "memory.archive_id_invalid"),
+            (
+                Error::ActiveId {
+                    id: "i".to_owned(),
+                    name: "n".to_owned(),
+                },
+                "memory.active_id",
+            ),
+            (
+                Error::ActiveName {
+                    name: "n".to_owned(),
+                    id: "i".to_owned(),
+                },
+                "memory.active_name",
+            ),
+            (
+                Error::ActiveNameRace {
+                    name: "n".to_owned(),
+                },
+                "memory.active_name",
+            ),
+            (
+                Error::RevisionNotFound {
+                    id: "i".to_owned(),
+                    revision: 4,
+                },
+                "memory.revision_not_found",
+            ),
+            (
+                Error::MigrationBackup(MigrationBackupError {
+                    path: path(),
+                    source: io_error(),
+                }),
+                "memory.migration_backup",
+            ),
+            (
+                Error::FactRead(FactReadError {
+                    path: path(),
+                    source: io_error(),
+                }),
+                "memory.fact_read",
+            ),
+            (
+                Error::DirectoryRead(DirectoryReadError {
+                    path: path(),
+                    source: io_error(),
+                }),
+                "memory.directory_read",
+            ),
+            (
+                Error::Io {
+                    op: "read",
+                    path: path(),
+                    source: io_error(),
+                },
+                "memory.io",
+            ),
+        ];
+        for (error, code) in cases {
+            assert_eq!(error.code(), code, "{error:?}");
+        }
+    }
+
+    /// A wrapped error answers with the code of the error it wraps, never its
+    /// own.
+    #[test]
+    fn wrapped_errors_answer_with_the_inner_code() {
+        assert_eq!(
+            Error::migration(
+                crate::memory::migration::MigrationReport::default(),
+                Error::NotFound {
+                    reference: "r".to_owned(),
+                },
+            )
+            .code(),
+            "memory.not_found"
+        );
+        assert_eq!(
+            Error::rollback(
+                Error::PinnedBudget {
+                    total: 9,
+                    budget: 4,
+                },
+                RollbackContext::IndexCleanup,
+                Error::ArchiveNotFound,
+            )
+            .code(),
+            "memory.pinned_budget_chars"
+        );
+        assert_eq!(
+            Error::RollbackRetry {
+                operation: Box::new(Error::ActiveNameRace {
+                    name: "n".to_owned(),
+                }),
+                name: "n".to_owned(),
+                rollback: Box::new(Error::ArchiveNotFound),
+                retry: Box::new(Error::InvalidName),
+            }
+            .code(),
+            "memory.active_name"
+        );
+    }
+
+    #[test]
+    fn nested_io_kind_and_into_io_reach_the_leaf_source() {
+        assert_eq!(io_leaf().io_kind(), Some(io::ErrorKind::NotFound));
+        let wrapped = Error::rollback(
+            io_leaf(),
+            RollbackContext::ArchivePutBack,
+            Error::InvalidName,
+        );
+        assert_eq!(
+            wrapped.io_kind(),
+            Some(io::ErrorKind::NotFound),
+            "a rollback keeps its operation's io kind"
+        );
+        let display = wrapped.to_string();
+        let rolled = wrapped.into_io();
+        assert_eq!(
+            rolled.to_string(),
+            display,
+            "a rollback has no leaf io error, so it reaches io as its own text"
+        );
+        assert_eq!(
+            Error::migration(
+                crate::memory::migration::MigrationReport::default(),
+                io_leaf(),
+            )
+            .io_kind(),
+            Some(io::ErrorKind::NotFound)
+        );
+        assert_eq!(
+            Error::migration(
+                crate::memory::migration::MigrationReport::default(),
+                io_leaf(),
+            )
+            .into_io()
+            .kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            Error::MigrationBackup(MigrationBackupError {
+                path: path(),
+                source: io::Error::from(io::ErrorKind::PermissionDenied),
+            })
+            .into_io()
+            .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    fn io_leaf() -> Error {
+        Error::Io {
+            op: "read",
+            path: path(),
+            source: io_error(),
         }
     }
 }
