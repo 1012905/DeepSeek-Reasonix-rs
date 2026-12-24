@@ -443,9 +443,9 @@ the picker and keyboard navigation.
 - The grip is one switch, one shape, three weights, and it lives on the divider
   where the hand already is. Three dots at a weight that survives a glance: the
   previous resting state was a single chevron at 45%, invisible. Against the
-  window edge it moves in two pixels or the frame clips a corner off it. Shut,
-  there is no seam left to drag and only one thing left to say — and it is the
-  only way back, so it stops being a hairline and becomes a tab. The side
+  window edge it moves in two pixels or the frame clips a corner off it.
+- Shut, there is no seam left to drag and only one thing left to say — and it is
+  the only way back, so it stops being a hairline and becomes a tab. The side
   column's horizontal tier lays the same handle on its side.
 
 ## The flow
@@ -471,13 +471,13 @@ the picker and keyboard navigation.
 - The reading column's grips draw nothing at rest and appear under the pointer, on keyboard focus and while
   dragging. A line standing in an empty conversation reads as a rendering fault; the 7px hit area and the
   `col-resize` cursor are what say the edge moves, so the grip stays reachable without being drawn.
-- The reading column is centred rather than right-aligned. Before the column had
+- The reading column is centred, not right-aligned. Before the column had
   a ceiling the two were the same thing; once it narrowed they parted, and at
   1920 a right-aligned column leaves four hundred pixels on the left while the
   composer stays left. `margin-inline: auto` splits the reserved space to both
   sides, so two rail widths are reserved, not one: half of one lands on the rail
   side and the prose reaches under a strip that takes every pointer event, where
-  a click is a jump rather than a selection.
+  a click is a jump, not a selection.
 - The reading measure is one column shared by the transcript and the composer.
   `.flow` is laid at `--doc`; the composer, its aux shelf and its notes at
   `--column`. A card's edges are the composer's.
@@ -647,11 +647,11 @@ told apart by the colour of a symbol.
 - While running, the symbol is grey and takes its category colour on settling, so
   the colour is itself the completion signal. The symbol used to also carry an
   endless pulse, which with the light travelling down the line put two looping
-  signals on one card saying the same thing. The travelling one is kept: it says
-  something a pulse cannot — that this step is advancing rather than stuck. It
-  uses the structure already there and adds no element, and its direction means
-  something: down is "on to the next". It stops on settling, so history is
-  always still.
+  signals on one card saying the same thing.
+- The travelling one is kept: it says something a pulse cannot — that this step
+  is advancing rather than stuck. It uses the structure already there and adds
+  no element, and its direction means something: down is "on to the next". It
+  stops on settling, so history is always still.
 
 ## Trajectory
 
@@ -1006,10 +1006,10 @@ to absorb horizontal overflow.
 - What a package brings falls in two kinds: what can be called (skills, commands)
   and what runs by itself (resident processes, hooks, external services). The
   second must not read like the first.
-- The scope bar says which directory this page is answering for. Several projects
+- The scope bar names the directory this page answers for. Several projects
   are open in one shell and the panel follows the frontmost, so the heading has
-  to name the directory or switching tabs replaces the list under an unchanged
-  title. Worktrees of one repository share one answer, and saying how many exist
+  to name it or switching tabs replaces the list under an unchanged
+  title. Worktrees of one repository share one answer; saying how many exist
   stops "switched branch, settings changed" from being the conclusion. Looking at
   another project puts an accent border on the whole bar, because the page does
   not represent the current session at that moment.
@@ -1272,10 +1272,10 @@ A sub-agent row, by the list's own width:
 - A standing panel sits in the side rail, so it is denser than the same content
   in the transcript. The slot rail is a narrow band against the composer's top
   edge that neither scrolls nor takes the composer's height: a plugin may stand
-  there and may not fill it. Its move handle is the one control the host adds per
-  view and is normally invisible — the usual action is reading it, not moving it.
+  there and may not fill it. Its move handle is the one control the host adds,
+  per view and normally invisible — the usual action is reading, not moving.
   A takeover keeps the host's frame, name and status and replaces only the body,
-  so the attribution line has to be there.
+  so the attribution line is required.
 - A palette is chosen by looking at it, so each card is that palette drawing the
   window it is about to paint. The selection dot reads over a photo the way a
   border alone does not. Name over source, each on one line: side by side both

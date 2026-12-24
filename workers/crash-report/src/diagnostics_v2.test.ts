@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import worker, {
-  CLI_TELEMETRY_SCHEMA_SQL,
-  Report,
-  isDevelopmentReport,
-  newestReleaseVersion,
-} from "./index";
+import worker, { Report } from "./index";
+import { CLI_TELEMETRY_SCHEMA_SQL } from "./telemetry_schema";
+import { isDevelopmentReport } from "./report_classify";
+import { newestReleaseVersion } from "./dashboard_queries";
 import {
   crashGroups,
   diagnosticWindowWhere,

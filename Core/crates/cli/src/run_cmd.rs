@@ -240,6 +240,32 @@ pub fn options_from_args(args: &[String]) -> Result<RunOptions, RunProblems> {
 }
 
 /// Validates the parsed run flags against this build's matrix. Pure: no I/O,
+/// The approval posture in flag precedence order: `--permission-mode`, then
+/// `--auto`, then yolo. A rejected posture is a problem, not a default.
+fn approval_from(flags: &ParsedFlags, problems: &mut Vec<RunProblem>) -> ApprovalPosture {
+    let mut approval = ApprovalPosture::ask();
+    if let Some(raw) = flags.value("permission-mode") {
+        match parse_permission_mode(raw) {
+            Ok(posture) if posture.plan => problems.push(RunProblem::PlanRequiresInteractive),
+            Ok(posture) => approval = posture_of(posture.approval, posture.allow),
+            Err(err) => problems.push(RunProblem::UnknownPermissionMode(err)),
+        }
+    }
+    if flags.bool("auto") {
+        approval = ApprovalPosture {
+            mode: mode::AUTO,
+            allow: Vec::new(),
+        };
+    }
+    if yolo_active(flags) {
+        approval = ApprovalPosture {
+            mode: mode::YOLO,
+            allow: Vec::new(),
+        };
+    }
+    approval
+}
+
 /// no process state, so the route, the entry, and the tests read one decision.
 pub fn validate(flags: &ParsedFlags) -> Result<RunOptions, RunProblems> {
     if let Some(err) = &flags.error {
@@ -289,26 +315,7 @@ pub fn validate(flags: &ParsedFlags) -> Result<RunOptions, RunProblems> {
         }
     }
 
-    let mut approval = ApprovalPosture::ask();
-    if let Some(raw) = flags.value("permission-mode") {
-        match parse_permission_mode(raw) {
-            Ok(posture) if posture.plan => problems.push(RunProblem::PlanRequiresInteractive),
-            Ok(posture) => approval = posture_of(posture.approval, posture.allow),
-            Err(err) => problems.push(RunProblem::UnknownPermissionMode(err)),
-        }
-    }
-    if flags.bool("auto") {
-        approval = ApprovalPosture {
-            mode: mode::AUTO,
-            allow: Vec::new(),
-        };
-    }
-    if yolo_active(flags) {
-        approval = ApprovalPosture {
-            mode: mode::YOLO,
-            allow: Vec::new(),
-        };
-    }
+    let approval = approval_from(flags, &mut problems);
 
     if !problems.is_empty() {
         return Err(RunProblems::of(problems));
@@ -585,6 +592,65 @@ fn run_policy(config: &Config, options: &RunOptions) -> Policy {
     policy
 }
 
+/// What one event frame asks of the turn loop.
+enum EventStep {
+    More,
+    Halt,
+    Human(String),
+}
+
+/// Renders a frame's visible effect and returns the step the loop must take.
+fn render_event(
+    event: &sink::Event,
+    text: &mut String,
+    refusal_codes: &mut Vec<String>,
+    out_err: &mut dyn Write,
+) -> EventStep {
+    match event.kind.as_str() {
+        "text" => {
+            text.push_str(&event.text);
+            EventStep::More
+        }
+        "notice" => {
+            if !event.text.is_empty() {
+                let _ = writeln!(out_err, "notice: {}", event.text);
+            }
+            EventStep::More
+        }
+        "tool_dispatch" => {
+            if let Some(tool) = &event.tool
+                && !tool.partial
+            {
+                let _ = writeln!(out_err, "\u{00b7} {}", tool.name);
+            }
+            EventStep::More
+        }
+        "tool_result" => {
+            if let Some(tool) = &event.tool {
+                if !tool.refusal_code.is_empty() {
+                    refusal_codes.push(tool.refusal_code.clone());
+                    let _ = writeln!(out_err, "! {}: {}", tool.name, tool.refusal_code);
+                } else if !tool.err.is_empty() {
+                    let _ = writeln!(out_err, "! {}: {}", tool.name, tool.err);
+                }
+            }
+            EventStep::More
+        }
+        // A prompt no person can answer: fail closed at once and name the tool
+        // the kernel asked about.
+        "approval_request" => EventStep::Human(
+            event
+                .approval
+                .as_ref()
+                .map(|approval| approval.tool.clone())
+                .unwrap_or_default(),
+        ),
+        "ask_request" => EventStep::Human("ask".to_owned()),
+        "turn_done" => EventStep::Halt,
+        _ => EventStep::More,
+    }
+}
+
 async fn drive(
     options: &RunOptions,
     prompt: &str,
@@ -660,50 +726,14 @@ async fn drive(
                 let Ok(event) = serde_json::from_slice::<sink::Event>(&frame.data) else {
                     continue;
                 };
-                match event.kind.as_str() {
-                    "text" => text.push_str(&event.text),
-                    "notice" => {
-                        if !event.text.is_empty() {
-                            let _ = writeln!(out_err, "notice: {}", event.text);
-                        }
-                    }
-                    "tool_dispatch" => {
-                        if let Some(tool) = &event.tool
-                            && !tool.partial
-                        {
-                            let _ = writeln!(out_err, "\u{00b7} {}", tool.name);
-                        }
-                    }
-                    "tool_result" => {
-                        if let Some(tool) = &event.tool {
-                            if !tool.refusal_code.is_empty() {
-                                refusal_codes.push(tool.refusal_code.clone());
-                                let _ = writeln!(out_err, "! {}: {}", tool.name, tool.refusal_code);
-                            } else if !tool.err.is_empty() {
-                                let _ = writeln!(out_err, "! {}: {}", tool.name, tool.err);
-                            }
-                        }
-                    }
-                    // A prompt no person can answer: fail closed at once and
-                    // name the tool the kernel asked about.
-                    "approval_request" => {
-                        needs_human = Some(
-                            event
-                                .approval
-                                .as_ref()
-                                .map(|approval| approval.tool.clone())
-                                .unwrap_or_default(),
-                        );
+                match render_event(&event, &mut text, &mut refusal_codes, out_err) {
+                    EventStep::Halt => break,
+                    EventStep::Human(tool) => {
+                        needs_human = Some(tool);
                         controller.cancel();
                         break;
                     }
-                    "ask_request" => {
-                        needs_human = Some("ask".to_owned());
-                        controller.cancel();
-                        break;
-                    }
-                    "turn_done" => break,
-                    _ => {}
+                    EventStep::More => {}
                 }
             }
             _ = &mut ctrl_c, if !interrupted => {

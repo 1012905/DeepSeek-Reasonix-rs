@@ -2,20 +2,21 @@
 import {
   groupFingerprintFromPath,
   isDevelopmentReport,
-  effectiveGroupSeverity,
-  isDevelopmentGroup,
   isKnownNonCrashDiagnostic,
   namespaceReportFingerprint,
   normalizeForFingerprint,
+  severityForReport,
+  maxSeverity,
+  nativeWebRuntimeFingerprintBasis,
+} from "./report_classify";
+import {
   Ping,
   Metrics,
   CLI_TELEMETRY_SCHEMA_SQL,
   ensureCLITelemetrySchema,
-  severityForReport,
-  maxSeverity,
-  nativeWebRuntimeFingerprintBasis,
   telemetryTableNames,
-} from "./index";
+} from "./telemetry_schema";
+import { effectiveGroupSeverity, isDevelopmentGroup } from "./index";
 import type { Env } from "./env";
 import { renderStats } from "./stats";
 import clientSurfaceMigrationSQL from "../migrate-client-surface.sql?raw";

@@ -11,7 +11,7 @@ reviewed: 2026-12-05
 >
 > **Reference（只读）**：`reference/DeepSeek-Reasonix-studio/`
 >
-> **当前状态**：M0 已完成且本机全绿。M1 进行中：CLI 契约已冻结（`docs/contracts/cli.md`，账本 CLI-001..CLI-050）；配置契约已冻结（`docs/contracts/config.md`，账本 CONFIG-001..CONFIG-035）；HTTP 契约已冻结（`docs/contracts/http.md`，账本 ROUTE-001..ROUTE-033）；SSE 事件契约已冻结（`docs/contracts/sse.md`，账本 SSE-001..SSE-022）；ACP 契约已冻结（`docs/contracts/acp.md`，账本 ACP-001..ACP-046）；MCP 客户端契约已冻结（`docs/contracts/mcp.md`，账本 MCP-001..MCP-038）；扩展 v2 契约已冻结（`docs/contracts/ext.md`，账本 EXT-001..EXT-046）；SQLite/state 契约已冻结（`docs/contracts/state.md`，账本 STATE-001..STATE-030）；工具契约已冻结（`docs/contracts/tools.md`，账本 TOOL-001..TOOL-057）；桌面 handshake 契约已冻结（`docs/contracts/host.md`，账本 HOST-001..HOST-038）；路径/环境变量契约已冻结（`docs/contracts/paths.md`，账本 PATHS-001..PATHS-036）。M1 契约清单已全部冻结。M2 进行中：会话格式契约已冻结（`docs/contracts/session-format.md`，账本 SESS-001..SESS-100）；供应商消息模型契约已冻结（`docs/contracts/provider-message.md`，账本 PMSG-001..PMSG-020）。
+> **当前状态**：M0 已完成且本机全绿。M1 进行中且契约清单已全部冻结，每份契约一份文档（`docs/contracts/<name>.md`）加一段账本区间：cli CLI-001..050、config CONFIG-001..035、http ROUTE-001..033、sse SSE-001..022、acp ACP-001..046、mcp MCP-001..038、ext EXT-001..046、state STATE-001..030、tools TOOL-001..057、host HOST-001..038、paths PATHS-001..036。M2 进行中：session-format SESS-001..100、provider-message PMSG-001..020 已冻结。
 >
 > **本文件的语言约定**：说明与协作用中文；代码、注释、提交信息、日志、用户可见字符串使用英文（与上游 `docs/SPEC.md` 一致）。
 

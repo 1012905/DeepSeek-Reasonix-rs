@@ -2,14 +2,14 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 127,
-    "css-important": 113,
+    "complexity": 83,
+    "css-important": 95,
     "css-size": 8696,
     "dead-line-ref": 0,
     "doc-language": 0,
     "doc-owner": 0,
-    "doc-prose": 21,
-    "file-size": 486,
+    "doc-prose": 7,
+    "file-size": 0,
     "function-size": 90,
     "instruction-budget": 0,
     "release-note": 0,
@@ -17,18 +17,6 @@
     "wire-parity": 0
   },
   "files": {
-    "Core/crates/cli/src/route.rs": {
-      "complexity": 11
-    },
-    "Core/crates/cli/src/route/machine.rs": {
-      "complexity": 16
-    },
-    "Core/crates/cli/src/route/verbs_b.rs": {
-      "complexity": 5
-    },
-    "Core/crates/cli/src/run_cmd.rs": {
-      "complexity": 12
-    },
     "Core/crates/config/src/mutator.rs": {
       "complexity": 15
     },
@@ -62,28 +50,16 @@
     "GUI/desktop-tauri/src-tauri/src/browser/protocol.rs": {
       "complexity": 2
     },
-    "GUI/desktop-tauri/src/styles/LAYOUT.md": {
-      "doc-prose": 5
-    },
-    "GUI/desktop-tauri/src/styles/TOKENS.md": {
-      "doc-prose": 2
-    },
     "GUI/desktop-tauri/src/styles/app.css": {
-      "css-important": 22,
+      "css-important": 19,
       "css-size": 5130
     },
     "GUI/desktop-tauri/src/styles/studio.css": {
-      "css-important": 91,
+      "css-important": 76,
       "css-size": 3566
-    },
-    "docs/kernel-rs/AGENTS.md": {
-      "doc-prose": 7
     },
     "docs/parity/LEDGER.md": {
       "doc-prose": 7
-    },
-    "workers/crash-report/src/index.ts": {
-      "file-size": 486
     }
   }
 }

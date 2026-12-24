@@ -124,26 +124,8 @@ fn parse_options(
         match arg {
             "--json" => opts.json = true,
             "--dir" | "--project-root" | "--home-dir" => {
-                let value = match args.get(i + 1) {
-                    Some(next) if !next.trim().is_empty() => next.clone(),
-                    _ => {
-                        let message = match (kind, arg) {
-                            (MachineInterface::Hook, "--home-dir") => {
-                                "home directory requires a value"
-                            }
-                            (MachineInterface::Hook, _) => "project root requires a value",
-                            _ => "--dir requires a value",
-                        };
-                        return Err(invalid(message));
-                    }
-                };
+                take_dir_option(kind, args, i, arg, &mut opts)?;
                 i += 1;
-                match arg {
-                    "--dir" => opts.dir = value,
-                    "--project-root" => opts.project_root = value,
-                    "--home-dir" => opts.home_dir = value,
-                    _ => unreachable!(),
-                }
             }
             "--session" => {
                 let value = match args.get(i + 1) {
@@ -180,6 +162,47 @@ fn parse_options(
         i += 1;
     }
 
+    resolve_target(kind, operation, &mut opts)?;
+    Ok(opts)
+}
+
+/// The `--dir` family and its value: the flag names which field it fills, so an
+/// absent value is reported under the same flag's wording.
+fn take_dir_option(
+    kind: MachineInterface,
+    args: &[String],
+    i: usize,
+    arg: &str,
+    opts: &mut MachineOptions,
+) -> Result<(), MachineError> {
+    let value = match args.get(i + 1) {
+        Some(next) if !next.trim().is_empty() => next.clone(),
+        _ => return Err(invalid(dir_value_hint(kind, arg))),
+    };
+    match arg {
+        "--dir" => opts.dir = value,
+        "--project-root" => opts.project_root = value,
+        "--home-dir" => opts.home_dir = value,
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+fn dir_value_hint(kind: MachineInterface, arg: &str) -> &'static str {
+    match (kind, arg) {
+        (MachineInterface::Hook, "--home-dir") => "home directory requires a value",
+        (MachineInterface::Hook, _) => "project root requires a value",
+        _ => "--dir requires a value",
+    }
+}
+
+/// Post-loop target rules: the two directory flags are exclusive, `--session`
+/// stands in for the positional identifier, and some operations need one.
+fn resolve_target(
+    kind: MachineInterface,
+    operation: &str,
+    opts: &mut MachineOptions,
+) -> Result<(), MachineError> {
     if !opts.dir.is_empty() && !opts.project_root.is_empty() {
         return Err(invalid("--dir and --project-root cannot be combined"));
     }
@@ -199,7 +222,7 @@ fn parse_options(
         };
         return Err(invalid(message));
     }
-    Ok(opts)
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
