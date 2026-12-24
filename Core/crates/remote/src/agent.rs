@@ -409,6 +409,53 @@ mod tests {
     }
 
     #[test]
+    fn an_encrypted_identity_names_its_key_without_a_sibling() {
+        let dir = tempfile::tempdir().unwrap();
+        let (keypair, _) = generated_keypair();
+        let public = keypair.public_key().clone();
+        let encrypted = keypair
+            .encrypt_with(
+                russh::keys::ssh_key::Cipher::Aes256Ctr,
+                russh::keys::ssh_key::Kdf::Bcrypt {
+                    salt: vec![7; 16],
+                    rounds: 1,
+                },
+                42,
+                "a-passphrase",
+            )
+            .expect("an unencrypted key encrypts");
+        assert!(
+            encrypted.is_encrypted(),
+            "the fixture must really be encrypted"
+        );
+        let identity = dir.path().join("id_encrypted");
+        std::fs::write(
+            &identity,
+            encrypted
+                .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap();
+        let named = vec![wire_key(&public).unwrap()];
+        assert_eq!(
+            identity_public_keys(&identity.display().to_string()),
+            named,
+            "the public half sits outside the ciphertext; no `.pub` is owed to name it"
+        );
+        // The same reading is what lets an encrypted file vouch for an agent key
+        // under IdentitiesOnly, so the arm is proven on that path too.
+        let held = vec![agent_key(&generated_key()), agent_key(&public)];
+        let strict = target(vec![identity.display().to_string()], true);
+        let got = offered(&held, &strict);
+        assert_eq!(got.len(), 1, "only the key the file names survives");
+        assert_eq!(
+            wire_key(got[0].public_key().as_ref()),
+            Some(named[0].clone())
+        );
+    }
+
+    #[test]
     fn an_unreadable_identity_file_contributes_no_key() {
         let dir = tempfile::tempdir().unwrap();
         let junk = dir.path().join("id_junk");

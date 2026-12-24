@@ -14,6 +14,7 @@ use reasonix_remote::connector::RusshConnector;
 use reasonix_remote::dial::{DEFAULT_DIAL_TIMEOUT, EstablishedChain, dial_ssh};
 use reasonix_remote::error::{AuthError, DialError, ExecError, HostKeyError, SubsystemError};
 use reasonix_remote::exec::{Cancel, ScriptRequest, SshRunner};
+use reasonix_remote::forward::{Direction, SessionConnection, Set, Spec};
 use reasonix_remote::host::ResolvedHost;
 use reasonix_remote::knownhosts::{HostKeyPolicy, HostKeyPrompt, HostKeyQuestion};
 use reasonix_testkit::sshtest::{
@@ -620,4 +621,160 @@ async fn a_remote_forward_hands_back_a_port_the_far_side_can_dial() {
     drop(handle);
     echoed.await.expect("echo task");
     server.close().await;
+}
+
+/// The inbound `-R` half on the real connector: `Set` gets a live listener from
+/// the session, bytes dialled to the granted port round-trip to the local
+/// target, and a detach cancels the far-side bind.
+#[tokio::test]
+async fn a_forwarded_tcpip_channel_from_the_connector_reaches_the_local_target() {
+    let echo = TcpListener::bind("127.0.0.1:0").await.expect("echo bind");
+    let echo_address = echo.local_addr().expect("echo address");
+    let echoed = tokio::spawn(echo_once(echo, 4));
+    let server = Server::start(Options::password("pw")).await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let chain = dial(&server, &password("pw"), &policy(dir.path(), decider(true))).await;
+    let set = Set::default();
+    set.attach(Arc::new(SessionConnection::new(chain.target.clone())))
+        .await;
+    let bound = set
+        .add(Spec {
+            name: String::new(),
+            direction: Direction::Remote,
+            bind: "127.0.0.1:0".to_string(),
+            target: echo_address.to_string(),
+        })
+        .await
+        .expect("the far side grants an ephemeral bind");
+    assert!(
+        set.list().await[0].up,
+        "the `-R` rule is live on the real wire"
+    );
+    let port = bound
+        .rsplit(':')
+        .next()
+        .and_then(|text| text.parse::<u16>().ok())
+        .expect("the listener answers host:port");
+    assert_eq!(server.bound_forwards(), vec![u32::from(port)]);
+    let mut socket = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("dial the forwarded port");
+    socket.write_all(b"pon!").await.expect("write");
+    let mut back = [0u8; 4];
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        socket.read_exact(&mut back),
+    )
+    .await
+    .expect("the echo returns through the session inbox")
+    .expect("read the echoed bytes");
+    assert_eq!(&back, b"pon!");
+    set.detach().await;
+    assert!(
+        server.bound_forwards().is_empty(),
+        "detach cancels the far-side bind, not just the local loop"
+    );
+    set.close().await;
+    drop(socket);
+    chain.close().await;
+    echoed.await.expect("echo task");
+    server.close().await;
+}
+
+struct DroppingPublickey {
+    attempts: Arc<Mutex<Vec<(AuthAttempt, bool)>>>,
+}
+
+impl russh::server::Handler for DroppingPublickey {
+    type Error = russh::Error;
+
+    async fn auth_none(&mut self, _user: &str) -> Result<russh::server::Auth, Self::Error> {
+        self.attempts
+            .lock()
+            .unwrap()
+            .push((AuthAttempt::None, false));
+        Ok(russh::server::Auth::Reject {
+            proceed_with_methods: Some(russh::MethodSet::from(
+                &[russh::MethodKind::PublicKey, russh::MethodKind::Password][..],
+            )),
+            partial_success: false,
+        })
+    }
+
+    async fn auth_publickey(
+        &mut self,
+        _user: &str,
+        _key: russh::server::VerifiedPublicKey<'_>,
+    ) -> Result<russh::server::Auth, Self::Error> {
+        self.attempts
+            .lock()
+            .unwrap()
+            .push((AuthAttempt::PublicKey, false));
+        Ok(russh::server::Auth::Reject {
+            proceed_with_methods: Some(russh::MethodSet::from(&[russh::MethodKind::Password][..])),
+            partial_success: false,
+        })
+    }
+}
+
+/// The server explicitly removes publickey after the first signed attempt.
+#[tokio::test]
+async fn a_dropped_publickey_method_stops_the_remaining_identity_files() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let attempts = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&attempts);
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let config = Arc::new(russh::server::Config {
+            keys: vec![test_key(99)],
+            auth_rejection_time: std::time::Duration::ZERO,
+            auth_rejection_time_initial: Some(std::time::Duration::ZERO),
+            ..Default::default()
+        });
+        let (_, session) =
+            russh::server::start_stream(config, stream, DroppingPublickey { attempts: recorded })
+                .await
+                .unwrap();
+        let _ = session.await;
+    });
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (second, _) = write_identity(dir.path(), 2);
+    let (third, _) = write_identity(dir.path(), 3);
+    let target = ResolvedHost {
+        identity_files: vec![second.display().to_string(), third.display().to_string()],
+        identity_file_none: false,
+        host_name: address.ip().to_string(),
+        port: address.port(),
+        user: USER.to_string(),
+        ..Default::default()
+    };
+    let auth = AuthOptions::default().with_disable_agent(true);
+    let error = dial_ssh(
+        &RusshConnector,
+        &target,
+        &[],
+        &auth,
+        &policy(dir.path(), decider(true)),
+        DIAL_TIMEOUT,
+    )
+    .await
+    .expect_err("neither identity is authorized");
+    let DialError::Auth {
+        source: AuthError::AllRejected { remaining, .. },
+        ..
+    } = error
+    else {
+        panic!("expected AllRejected, got {error:?}");
+    };
+    assert_eq!(
+        *attempts.lock().unwrap(),
+        vec![(AuthAttempt::None, false), (AuthAttempt::PublicKey, false)],
+        "the server's answer after the first file removed publickey; the second file never went on the wire"
+    );
+    assert!(
+        !remaining.iter().any(|method| method == "publickey"),
+        "the refusal identity carries the list that closed the door: {remaining:?}"
+    );
+    serving.await.unwrap();
 }

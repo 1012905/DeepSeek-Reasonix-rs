@@ -13,6 +13,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::auth::AuthOptions;
 use crate::connector::SessionHandle;
 use crate::error::{DialError, SubsystemError};
+use crate::forward::{ForwardError, ListenFuture};
 use crate::host::ResolvedHost;
 use crate::knownhosts::HostKeyPolicy;
 
@@ -47,6 +48,15 @@ pub trait EstablishedSession: Send + Sync {
     fn open_stream<'a>(&'a self, address: &'a str) -> OpenStreamFuture<'a>;
 
     fn close<'a>(&'a self) -> CloseFuture<'a>;
+
+    /// Ask the far side to listen on `bind` (`-R`) and hand its incoming
+    /// channels to a listener. Sessions without an inbound channel inbox — every
+    /// test double and any transport that cannot route one — keep the default
+    /// refusal, so a `-R` rule fails typed rather than silently half-bound.
+    fn listen_remote<'a>(&'a self, bind: &'a str) -> ListenFuture<'a> {
+        let bind = bind.to_string();
+        Box::pin(async move { Err(ForwardError::RemoteUnsupported { addr: bind }) })
+    }
 
     /// The session's own handle, for a caller that must open channels the seam
     /// does not name — above all `exec::SshRunner`. Go's `Client.SSH`. This
