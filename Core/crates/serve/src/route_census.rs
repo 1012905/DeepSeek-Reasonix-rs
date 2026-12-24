@@ -892,6 +892,44 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/storage/move",
     },
+    // feedback.go:61-76: the family the Studio shell drives. Go registers nine more
+    // arms of it (the display name, the four link verbs, the four board arms) that
+    // this build leaves unmounted; HOST-099 carries which slice owns them.
+    CensusEntry {
+        family: "feedback",
+        methods: &["GET"],
+        path: "/feedback/env",
+    },
+    CensusEntry {
+        family: "feedback",
+        methods: &["GET"],
+        path: "/feedback/mine",
+    },
+    CensusEntry {
+        family: "feedback",
+        methods: &["POST"],
+        path: "/feedback",
+    },
+    CensusEntry {
+        family: "feedback",
+        methods: &["POST"],
+        path: "/feedback/{receipt}/reply",
+    },
+    CensusEntry {
+        family: "feedback",
+        methods: &["POST"],
+        path: "/feedback/{receipt}/seen",
+    },
+    CensusEntry {
+        family: "feedback",
+        methods: &["POST"],
+        path: "/feedback/promotion/ack",
+    },
+    CensusEntry {
+        family: "feedback",
+        methods: &["POST"],
+        path: "/feedback/{receipt}/withdraw",
+    },
     // the preset reads (agent_presets.go:19-49, :170-179): the three reads Go
     // registers on the host mux. Go's four mutation verbs and the
     // `/agent-composition` pair stay unmounted with this build, so a write to
@@ -1295,8 +1333,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: thirty-five families, two hundred
-        // fifteen mounted templates, each number the sum of the vec below.
+        // The matrix this wave freezes: thirty-six families, two hundred
+        // twenty-two mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1305,6 +1343,7 @@ mod tests {
                 ("boundary", 9),
                 ("commands", 7),
                 ("events", 2),
+                ("feedback", 7),
                 ("git", 6),
                 ("history", 3),
                 ("hooks", 2),
