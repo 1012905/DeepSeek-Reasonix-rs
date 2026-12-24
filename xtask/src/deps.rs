@@ -101,9 +101,9 @@ pub fn policy(name: &str) -> Policy {
             "reasonix-state",
             "reasonix-provider",
         ]),
-        // ADR 0006: the SSH transport reads the [remote] host book, so it is the
-        // one layer-4 crate allowed on reasonix-config. It asks the egress seam
-        // before it dials, and it carries no OS branch.
+        // ADR 0006: the SSH transport reads the [remote] host book, so it is the one
+        // layer-4 crate allowed on reasonix-config. Its safety edge is admitted but
+        // unused — no egress ask runs before the dial — and the crate branches on OS.
         "reasonix-remote" => Policy::Allowed(&[
             "reasonix-config",
             "reasonix-contract",
