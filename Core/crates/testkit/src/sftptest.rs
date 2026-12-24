@@ -261,7 +261,11 @@ impl Handler for Filesystem {
         oldpath: SftpString,
         newpath: SftpString,
     ) -> Result<Status, StatusCode> {
-        std::fs::rename(self.path(&oldpath)?, self.path(&newpath)?).map_err(io_error)?;
+        let destination = self.path(&newpath)?;
+        if std::fs::symlink_metadata(&destination).is_ok() {
+            return Err(StatusCode::Failure);
+        }
+        std::fs::rename(self.path(&oldpath)?, destination).map_err(io_error)?;
         Ok(status(id))
     }
     async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, StatusCode> {

@@ -541,6 +541,138 @@ async fn a_remote_incoming_sftp_open_reaches_the_local_handler() {
     server.close().await;
 }
 
+#[tokio::test]
+async fn sftp_large_upload_strict_replacement_and_active_cancel() {
+    use reasonix_remote::volume::{FileMode, Files, Volume};
+    struct CancellingSink<'a> {
+        cancel: &'a Cancel,
+        received: usize,
+    }
+    impl std::io::Write for CancellingSink<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.received += bytes.len();
+            self.cancel.cancel();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("file"), b"old").unwrap();
+    std::fs::write(root.path().join("neighbour"), b"keep").unwrap();
+    let server = Server::start(Options {
+        sftp_root: Some(root.path().to_path_buf()),
+        ..Options::password("pw")
+    })
+    .await;
+    let trust = tempfile::tempdir().unwrap();
+    let chain = dial(
+        &server,
+        &password("pw"),
+        &policy(trust.path(), decider(true)),
+    )
+    .await;
+    let fs = reasonix_remote::sftpfs::SftpFs::new(chain.target.as_ref())
+        .await
+        .unwrap();
+    let data = vec![0x5a; reasonix_remote::exec::TRANSFER_CAP as usize + 1];
+    let cancel = Cancel::new();
+    assert_eq!(
+        fs.upload_atomic("/file", &data, FileMode::from_bits(0o600), &cancel)
+            .await
+            .unwrap(),
+        data.len() as i64
+    );
+    let published = std::fs::read(root.path().join("file")).unwrap();
+    assert_eq!(published.len(), data.len());
+    assert!(published == data);
+    drop(published);
+    assert_eq!(
+        std::fs::read(root.path().join("neighbour")).unwrap(),
+        b"keep"
+    );
+    assert_eq!(fs.list("/", &cancel).await.unwrap().len(), 2);
+    let active = Cancel::new();
+    let mut sink = CancellingSink {
+        cancel: &active,
+        received: 0,
+    };
+    assert!(matches!(
+        fs.download("/file", &mut sink, &active).await,
+        Err(reasonix_remote::error::ExecError::Cancelled { .. })
+    ));
+    assert!(sink.received > 0 && sink.received < data.len());
+    assert_eq!(
+        fs.stat("/file", &cancel).await.unwrap().size,
+        data.len() as i64
+    );
+    assert!(server.exec_log().is_empty());
+    fs.close(&cancel).await.unwrap();
+    chain.close().await;
+    server.close().await;
+}
+
+#[cfg(not(unix))]
+#[test]
+#[ignore = "chmod and dangling symlink effects require Unix CI"]
+fn sftp_chmod_and_dangling_symlink_effects() {}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sftp_chmod_and_dangling_symlink_effects() {
+    use reasonix_remote::volume::{FileMode, Files, Volume};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("file"), b"keep").unwrap();
+    symlink("absent", root.path().join("dangling")).unwrap();
+    let server = Server::start(Options {
+        sftp_root: Some(root.path().to_path_buf()),
+        ..Options::password("pw")
+    })
+    .await;
+    let trust = tempfile::tempdir().unwrap();
+    let chain = dial(
+        &server,
+        &password("pw"),
+        &policy(trust.path(), decider(true)),
+    )
+    .await;
+    let fs = reasonix_remote::sftpfs::SftpFs::new(chain.target.as_ref())
+        .await
+        .unwrap();
+    let cancel = Cancel::new();
+    fs.chmod("/file", FileMode::from_bits(0o640), &cancel)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::metadata(root.path().join("file"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o640
+    );
+    assert_eq!(fs.stat("/file", &cancel).await.unwrap().mode.perm(), 0o640);
+    let entries = fs.list("/", &cancel).await.unwrap();
+    let link = entries
+        .iter()
+        .find(|entry| entry.name == "dangling")
+        .unwrap();
+    assert!(link.symlink && link.mode.is_symlink() && !link.is_dir);
+    assert!(matches!(
+        fs.stat("/dangling", &cancel).await,
+        Err(reasonix_remote::error::ExecError::NotFound { .. })
+    ));
+    fs.remove("/dangling", true, &cancel).await.unwrap();
+    assert!(std::fs::symlink_metadata(root.path().join("dangling")).is_err());
+    assert_eq!(std::fs::read(root.path().join("file")).unwrap(), b"keep");
+    assert!(server.exec_log().is_empty());
+    fs.close(&cancel).await.unwrap();
+    chain.close().await;
+    server.close().await;
+}
+
 /// A refusal is the server's answer to one request: the session stays usable,
 /// so the caller can take the exec arm the refusal selects.
 #[tokio::test]
