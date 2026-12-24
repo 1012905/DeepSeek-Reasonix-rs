@@ -20,8 +20,8 @@ use super::board::{BoardFacts, ScheduleError, Schedules};
 use super::confirm::{confirm_body, confirm_token};
 use super::views::{ScheduleDraft, zero_time};
 
-type ClockHandle = Arc<Mutex<DateTime<Utc>>>;
-type ClockArc = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
+pub(super) type ClockHandle = Arc<Mutex<DateTime<Utc>>>;
+pub(super) type ClockArc = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 
 fn fixed_clock(t0: DateTime<Utc>) -> (ClockHandle, ClockArc) {
     let handle: ClockHandle = Arc::new(Mutex::new(t0));
@@ -30,7 +30,7 @@ fn fixed_clock(t0: DateTime<Utc>) -> (ClockHandle, ClockArc) {
     (handle, clock)
 }
 
-fn t0() -> DateTime<Utc> {
+pub(super) fn t0() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).single().unwrap()
 }
 
@@ -117,17 +117,18 @@ impl UserModels for FakeModels {
     }
 }
 
-struct Fixture {
-    board: Schedules,
+pub(super) struct Fixture {
+    pub(super) board: Schedules,
     host: Arc<FakeHost>,
-    store_dir: PathBuf,
+    pub(super) store_dir: PathBuf,
     now: ClockHandle,
-    clock: ClockArc,
-    ws: String,
+    pub(super) clock: ClockArc,
+    pub(super) ws: String,
+    pub(super) policy: Policy,
 }
 
 impl Fixture {
-    fn new(name: &str, policy: Policy) -> Self {
+    pub(super) fn new(name: &str, policy: Policy) -> Self {
         Self::with_root(name, policy, "")
     }
 
@@ -171,25 +172,33 @@ impl Fixture {
             now,
             clock,
             ws: ws_text,
+            policy,
         }
     }
 
     /// A second handle on the same on-disk store, as the tick side would have.
-    fn store(&self) -> Store {
+    pub(super) fn store(&self) -> Store {
         Store::open_with_clock(&self.store_dir, self.clock.clone()).unwrap()
     }
 
-    fn advance(&self, secs: i64) {
+    pub(super) fn advance(&self, secs: i64) {
         let mut now = self.now.lock().unwrap();
         *now += chrono::Duration::seconds(secs);
     }
 
-    fn trust(&self, path: &str, answer: &str) {
+    pub(super) fn trust(&self, path: &str, answer: &str) {
         self.host
             .trust
             .lock()
             .unwrap()
             .insert(path.to_string(), answer.to_string());
+    }
+
+    /// The trust answer a run child is refused or admitted by (Go
+    /// `scheduleRun.load`'s `scheduler.Match`).
+    pub(super) fn trusted(&self) -> Box<dyn Fn(&str) -> bool + Send + Sync> {
+        let host = Arc::clone(&self.host);
+        Box::new(move |path| host.is_folder_trusted(path))
     }
 
     /// Rewrite the remembered-project list (Go `workspacelist.Update`).
@@ -202,7 +211,7 @@ impl Fixture {
     }
 }
 
-fn draft_in(ws: &str) -> ScheduleDraft {
+pub(super) fn draft_in(ws: &str) -> ScheduleDraft {
     ScheduleDraft {
         label: "morning".to_string(),
         every_sec: 7200,
