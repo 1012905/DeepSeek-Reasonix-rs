@@ -874,10 +874,11 @@ fn build_host_share(
 /// Go's boot-time restore and reopen, run after the handler attaches so the
 /// listener it starts serves the finished tower. A door that will not reopen
 /// is a warning, never a failed boot: the person at the window can open it.
+/// `Send + Sync` because `prepare` holds this future across `tokio::spawn`.
 async fn restore_host_share(
     share: &serve::device_share::DeviceShare,
     config: &serve::boot::Config,
-    on_log: &dyn Fn(&str),
+    on_log: &(dyn Fn(&str) + Send + Sync),
 ) {
     let state = share.restore_state(
         &serve::device_share::share_state_path(),
