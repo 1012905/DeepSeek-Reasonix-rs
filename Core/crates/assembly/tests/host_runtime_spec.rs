@@ -59,22 +59,34 @@ fn a_config_with_no_source_opens_on_the_placeholder() {
 #[test]
 fn a_saved_grant_widens_the_host_write_roots() {
     use reasonix_serve::boot::reasonix_config::RootEnv;
+    use reasonix_serve::boot::reasonix_config::paths::{DirEnv, user_home_dir_in};
     use reasonix_serve::boot::reasonix_config::project_grants::ProjectGrantStore;
 
     let home = tempfile::tempdir().expect("home");
     let ws = tempfile::tempdir().expect("workspace");
+    // The load vet holds the whole system-temp tree as a write root, so the
+    // granted folder goes under the OS user's home: outside the checkout,
+    // outside temp, and outside the workspace under test.
     let side = tempfile::Builder::new()
-        .prefix("extra-")
-        .tempdir_in(".")
+        .prefix("reasonix-extra-")
+        .tempdir_in(
+            user_home_dir_in(&DirEnv::process()).expect("a user home for the granted folder"),
+        )
         .expect("side folder");
     let extra = side.path().join("shared");
     std::fs::create_dir(&extra).expect("granted folder");
-    let granted = std::fs::canonicalize(&extra)
-        .expect("granted folder resolves")
+    // The vet compares the stored spelling lexically and returns the
+    // canonicalized one, so only the canonical spelling is OS-independent.
+    let canonical = std::fs::canonicalize(&extra).expect("granted folder resolves");
+    let granted = canonical
         .to_string_lossy()
         .strip_prefix(r"\\?\")
         .map(str::to_owned)
-        .unwrap_or_else(|| extra.to_string_lossy().into_owned());
+        .unwrap_or_else(|| canonical.to_string_lossy().into_owned());
+    assert!(
+        std::path::Path::new(&granted).is_absolute(),
+        "the granted path is absolute on every OS: {granted}"
+    );
     let root = ws.path().to_string_lossy().into_owned();
     let roots = RootEnv::for_home(&home.path().to_string_lossy());
     let config = configured();

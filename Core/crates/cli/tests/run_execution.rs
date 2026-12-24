@@ -458,12 +458,14 @@ fn side_folder() -> (TempDir, String) {
         .prefix("extra-")
         .tempdir_in(".")
         .expect("side folder");
-    let real = std::fs::canonicalize(dir.path())
+    let canonical = std::fs::canonicalize(dir.path())
         .unwrap_or_else(|_| dir.path().to_path_buf())
         .to_string_lossy()
+        .into_owned();
+    let real = canonical
         .strip_prefix(r"\\?\")
         .map(str::to_owned)
-        .unwrap_or_else(|| dir.path().to_string_lossy().into_owned());
+        .unwrap_or(canonical);
     (dir, real)
 }
 
@@ -535,12 +537,16 @@ fn a_saved_grant_widens_the_one_shot_write_roots() {
     let (_aside, parent) = side_folder();
     let extra = std::path::Path::new(&parent).join("shared");
     std::fs::create_dir(&extra).expect("granted folder");
-    let granted = std::fs::canonicalize(&extra)
-        .expect("granted folder resolves")
+    let granted = std::fs::canonicalize(&extra).expect("granted folder resolves");
+    let granted = granted
         .to_string_lossy()
         .strip_prefix(r"\\?\")
         .map(str::to_owned)
-        .unwrap_or_else(|| extra.to_string_lossy().into_owned());
+        .unwrap_or_else(|| granted.to_string_lossy().into_owned());
+    assert!(
+        std::path::Path::new(&granted).is_absolute(),
+        "the granted path is absolute on every OS: {granted}"
+    );
     let paths = scratch.paths();
     let root = scratch.ws.to_string_lossy().into_owned();
 
