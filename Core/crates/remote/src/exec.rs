@@ -192,6 +192,19 @@ where
     cap: u64,
 }
 
+/// The handle travels with russh's own opaque type, so what a caller can read is
+/// the bound this runner carries.
+impl<H> std::fmt::Debug for SshRunner<'_, H>
+where
+    H: russh::client::Handler + Send + Sync,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SshRunner")
+            .field("cap", &self.cap)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'h, H> SshRunner<'h, H>
 where
     H: russh::client::Handler + Send + Sync,

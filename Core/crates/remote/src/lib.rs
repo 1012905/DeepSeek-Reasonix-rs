@@ -21,6 +21,7 @@ pub mod forward;
 pub mod host;
 pub mod knownhosts;
 pub mod knownhosts_managed;
+pub mod pool;
 pub mod sshconfig;
 pub mod target;
 pub mod volume;
