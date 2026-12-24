@@ -52,7 +52,7 @@ pub use policy::{
     rule_matches_string, session_grant_rule_for_scope,
 };
 pub use session_grant_valid::valid_session_grant_rule;
-pub use vocabulary::{UnknownToolError, Vocabulary};
+pub use vocabulary::{RuleLists, UnknownToolError, Vocabulary};
 pub use write_fence::{
     EXTEND_WRITE_PATHS, INSTALL_SOURCE_TOOL, MCP_SIGNIN, NETWORK_EGRESS, PAID_SEARCH,
     SELF_EXTEND_HUMAN_RISK, install_source_is_plan_only, session_grant_matches,
