@@ -1,6 +1,4 @@
-//! The protocol-free half of a remote file layer: the volume's contract, the
-//! entry shape and the content sniff — Go's `sftpfs` surface minus every SFTP
-//! call. The exec arm is live; the sftp arm awaits a client-crate admission.
+//! The protocol-free remote file contract shared by the exec and SFTP arms.
 
 use std::future::Future;
 use std::ops::BitOr;
