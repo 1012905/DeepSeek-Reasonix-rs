@@ -159,9 +159,7 @@ impl SandboxSection {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DEFAULT_HOST_AUTHORITIES, PermissionLists, PermissionsSection, SandboxSection,
-    };
+    use super::{DEFAULT_HOST_AUTHORITIES, PermissionLists, PermissionsSection, SandboxSection};
     use crate::model::Config;
 
     #[test]
@@ -176,7 +174,10 @@ mod tests {
         config.permissions.ask_on_external_origin = true;
         let view = PermissionLists::from_config(&config);
         assert_eq!(view.mode, "ask");
-        assert_eq!(view.allow, config.permissions.allow, "lists are not trimmed");
+        assert_eq!(
+            view.allow, config.permissions.allow,
+            "lists are not trimmed"
+        );
         assert_eq!(view.ask, vec!["Read".to_owned()]);
         assert_eq!(view.deny, vec!["Edit(*.env*)".to_owned()]);
         assert_eq!(view.ask_on_external_origin, Some(true));
