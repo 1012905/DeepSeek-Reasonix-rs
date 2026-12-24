@@ -1169,4 +1169,159 @@ mod tests {
             "admitted"
         );
     }
+
+    /// One ACP session on `cwd` against a scripted endpoint, with a permission
+    /// responder standing behind the gate.
+    fn acp_session(
+        runtime: Arc<tokio::runtime::Runtime>,
+        endpoint: &str,
+        cwd: &std::path::Path,
+        session_id: &str,
+    ) -> (Arc<Shared>, SessionEntry) {
+        let config = Config {
+            default_model: "test/model".to_owned(),
+            providers: vec![
+                serde_json::from_value::<ProviderEntry>(serde_json::json!({
+                    "name": "test",
+                    "base_url": endpoint,
+                    "model": "model",
+                }))
+                .expect("provider entry decodes"),
+            ],
+            ..Config::default()
+        };
+        let (write_tx, write_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let outbound = Arc::new(Outbound::new(write_tx));
+        allow_every_permission(outbound.clone(), write_rx);
+        let entry = SessionEntry {
+            session_id: session_id.to_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            additional_dirs: Vec::new(),
+            mode_id: reasonix_acp::session_open::MODE_NORMAL.to_owned(),
+            work_mode: "balanced".to_owned(),
+            tool_approval: "ask".to_owned(),
+            model_ref: None,
+            runtime: Mutex::new(None),
+            ids: Mutex::new(MessageIds::with_prefix("0123456789ab").expect("prefix")),
+            turn_seq: Mutex::new(0),
+            pending_calls: Mutex::new(VecDeque::new()),
+            message_id: Arc::new(Mutex::new(None)),
+            busy: AtomicBool::new(false),
+        };
+        let shared = Arc::new(Shared {
+            inner: Mutex::new(Inner {
+                sessions: BTreeMap::from([(session_id.to_owned(), entry.clone())]),
+                ceiling: String::new(),
+                work_mode: "balanced".to_owned(),
+                status_sequence: 0,
+                active_flights: Mutex::new(BTreeMap::new()),
+            }),
+            config: Arc::new(config),
+            flights: FlightRegistry::new(),
+            outbound,
+            runtime,
+            agent_version: "test".to_owned(),
+        });
+        (shared, entry)
+    }
+
+    /// The ACP turn's transcript, flattened: the text the model actually sees
+    /// back from each card.
+    fn transcript_text(assembled: &AgentRuntime) -> String {
+        assembled
+            .session
+            .snapshot()
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// TOOL-039 residual #1: the ACP assembly binds the hub's delegation
+    /// runner, so a spawned child really runs and its answer reaches the parent.
+    #[test]
+    fn an_acp_session_runs_a_delegated_child() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let cwd = dir.path().to_path_buf();
+        let runtime = Arc::new(tokio::runtime::Runtime::new().expect("runtime"));
+        let spawn_args = serde_json::json!({
+            "tasks": [{
+                "title": "read the note",
+                "task": "Answer with the number seven."
+            }]
+        })
+        .to_string();
+        let endpoint = runtime.block_on(serve_responses(vec![
+            chunked_sse(&[
+                &tool_call_frame(0, "p_call", "spawn_agents", &spawn_args),
+                &usage_frame(20, 15, "tool_calls"),
+                "[DONE]",
+            ]),
+            chunked_sse(&[
+                &text_frame("the note holds seven"),
+                &usage_frame(40, 4, "stop"),
+                "[DONE]",
+            ]),
+            chunked_sse(&[
+                &text_frame("delegated."),
+                &usage_frame(60, 4, "stop"),
+                "[DONE]",
+            ]),
+        ]));
+        let (shared, entry) = acp_session(runtime.clone(), &endpoint, &cwd, "sess-delegation");
+
+        let assembled = build_runtime(&shared, &entry).expect("runtime assembles");
+        runtime
+            .block_on(assembled.agent.run("delegate this"))
+            .expect("turn");
+        let rendered = transcript_text(&assembled);
+
+        assert!(
+            !rendered.contains("delegation.runner_unavailable"),
+            "the ACP session bound no delegation runner: {rendered}"
+        );
+        assert!(
+            rendered.contains("the note holds seven"),
+            "the child's answer never reached the parent: {rendered}"
+        );
+    }
+
+    /// The store half of the same seam: `read_subagent_result` reaches the hub
+    /// store instead of refusing it as unbound.
+    #[test]
+    fn an_acp_session_reads_subagent_results_through_the_bound_store() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let cwd = dir.path().to_path_buf();
+        let runtime = Arc::new(tokio::runtime::Runtime::new().expect("runtime"));
+        let read_args =
+            serde_json::json!({ "ref": "sa_20250101_000000_000000000_0123456789ab" }).to_string();
+        let endpoint = runtime.block_on(serve_responses(vec![
+            chunked_sse(&[
+                &tool_call_frame(0, "p_call", "read_subagent_result", &read_args),
+                &usage_frame(20, 15, "tool_calls"),
+                "[DONE]",
+            ]),
+            chunked_sse(&[
+                &text_frame("nothing archived yet."),
+                &usage_frame(40, 4, "stop"),
+                "[DONE]",
+            ]),
+        ]));
+        let (shared, entry) = acp_session(runtime.clone(), &endpoint, &cwd, "sess-subagent-read");
+
+        let assembled = build_runtime(&shared, &entry).expect("runtime assembles");
+        runtime
+            .block_on(assembled.agent.run("read the child back"))
+            .expect("turn");
+        let rendered = transcript_text(&assembled);
+
+        assert!(
+            !rendered.contains("delegation.store_unavailable"),
+            "the ACP session bound no sub-agent store: {rendered}"
+        );
+        assert!(
+            rendered.contains("delegation.parent_session_unbound"),
+            "the store card answered no typed lineage identity: {rendered}"
+        );
+    }
 }

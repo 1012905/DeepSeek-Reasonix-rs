@@ -371,6 +371,15 @@ pub(crate) fn build_runtime(
     // The configured foreground cap reaches the bash tool; an unset or zero
     // entry resolves to the built-in host cap in the assembly layer.
     wire_env.bash_timeout = config.tools.bash_timeout_duration();
+    // The hub's own delegation seam (Go `NewRunner` inside `NewController`):
+    // bound, the two cards run a child; left `None`, each refuses unbound.
+    let delegation = reasonix_session::delegation::HubDelegation::new(
+        &entry.cwd,
+        &provider_entry.model,
+        &config.agent.system_prompt,
+    );
+    wire_env.delegation_runner = Some(delegation.clone());
+    wire_env.subagent_store = Some(delegation.clone());
     let assembled = Arc::new(assemble_tools_with_env(&wire_env));
     // Extension/MCP contributions merge after the built-in batch. The ACP
     // lane has no ext snapshot yet; the MCP lifecycle seam fills this in a
@@ -395,7 +404,14 @@ pub(crate) fn build_runtime(
         temperature: (config.agent.temperature != 0.0).then_some(config.agent.temperature),
         ..AgentConfig::default()
     };
-    let agent = Agent::new(agent_config, provider, registry, session.clone(), sink);
+    let child_provider = provider.clone();
+    let agent = Agent::new(
+        agent_config,
+        provider,
+        registry.clone(),
+        session.clone(),
+        sink,
+    );
     let gate = Arc::new(AcpGate {
         shared: shared.clone(),
         session_id: entry.session_id.clone(),
@@ -406,6 +422,17 @@ pub(crate) fn build_runtime(
     // runs the check the registry itself was built under; an unbound seam
     // refuses every file call as unconfigured.
     agent.set_target_access(Arc::new(AssembledTargetAccess::new(assembled)));
+    // A child borrows this session's authority: the live registry, the same
+    // provider, gate and admission. No transcript on disk yet, so the record
+    // cell stays empty and a run is ephemeral (Go `EphemeralSubagentRun`).
+    delegation.bind_runtime(reasonix_session::delegation::ChildRuntime::new(
+        registry,
+        child_provider,
+        agent.gate(),
+        agent.asker(),
+        agent.target_access(),
+        Arc::new(Mutex::new(String::new())),
+    ));
 
     Ok(Arc::new(AgentRuntime {
         agent: Arc::new(agent),
