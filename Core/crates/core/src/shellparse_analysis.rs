@@ -140,11 +140,88 @@ pub fn join_of(lifted: &Lifted, index: usize) -> Join {
     lifted.joins.get(index).copied().unwrap_or(Join::None)
 }
 
+/// The reference reads a word's parts with `syntax.Walk`, which reaches inside a
+/// `DblQuoted` node; quoting a substitution does not un-run it. A judgement
+/// taken from the flat top level would read `ls "$(date)"` as `ls date`.
+fn part_is_dynamic(part: &WordPart) -> bool {
+    match part {
+        WordPart::Expansion | WordPart::CmdSubst(_) => true,
+        WordPart::DblQuoted(nested) => nested.iter().any(part_is_dynamic),
+        WordPart::Lit(_) | WordPart::SglQuoted(_) => false,
+    }
+}
+
 fn has_expansion_word(parts: &[Vec<WordPart>]) -> bool {
-    parts
-        .iter()
-        .flatten()
-        .any(|p| matches!(p, WordPart::Expansion | WordPart::CmdSubst(_)))
+    parts.iter().flatten().any(part_is_dynamic)
+}
+
+/// The deepest command-substitution nesting [`all_words`] follows. The parser
+/// records a substitution's text without descending into it, so re-reading that
+/// text is the only unbounded recursion in this walk.
+const MAX_SUBST_DEPTH: usize = 16;
+
+/// Every word the lifted parse carries, including the words each command
+/// substitution runs — the node set the reference reaches with `syntax.Walk`
+/// (`network_operands.go:34-42`, `bash.go:277-290`). A caller that proves a
+/// command safe from this list sees the operands a quoted substitution hides.
+///
+/// `None` is a nesting too deep to follow: an unfinished walk proves nothing, so
+/// every caller fails closed on it.
+pub fn all_words(lifted: &Lifted) -> Option<Vec<Vec<WordPart>>> {
+    let mut words = Vec::new();
+    for leaf in &lifted.leaves {
+        for word in &leaf.words {
+            collect_word_and_inner_words(word, 0, &mut words)?;
+        }
+    }
+    Some(words)
+}
+
+fn collect_word_and_inner_words(
+    word: &[WordPart],
+    depth: usize,
+    out: &mut Vec<Vec<WordPart>>,
+) -> Option<()> {
+    if depth > MAX_SUBST_DEPTH {
+        return None;
+    }
+    out.push(word.to_vec());
+    collect_inner_words(word, depth, out)
+}
+
+/// Descends a word's parts to the substitutions they hold. A quoted part
+/// belongs to the word already pushed, so only the substitutions under it open
+/// new words — the distinction that keeps `"*"` inert and `"$(echo *)"` not.
+fn collect_inner_words(
+    parts: &[WordPart],
+    depth: usize,
+    out: &mut Vec<Vec<WordPart>>,
+) -> Option<()> {
+    for part in parts {
+        match part {
+            WordPart::DblQuoted(nested) => collect_inner_words(nested, depth, out)?,
+            WordPart::CmdSubst(inner) => collect_substituted_words(inner, depth, out)?,
+            _ => {}
+        }
+    }
+    Some(())
+}
+
+fn collect_substituted_words(
+    inner: &str,
+    depth: usize,
+    out: &mut Vec<Vec<WordPart>>,
+) -> Option<()> {
+    if depth >= MAX_SUBST_DEPTH {
+        return None;
+    }
+    let parsed = parse(inner).ok()?;
+    for stmt in &parsed.stmts {
+        for word in &stmt.words {
+            collect_word_and_inner_words(word, depth + 1, out)?;
+        }
+    }
+    Some(())
 }
 
 /// `AnalyzeApprovalFeatures` (reference bash.go:215): a single non-background,
@@ -282,11 +359,15 @@ pub fn contains_unquoted_glob(command: &str) -> bool {
         Ok(l) => l,
         Err(_) => return true,
     };
-    for leaf in &lifted.leaves {
-        for word in &leaf.parts {
-            if lit_has_unescaped_meta(word, b"*?[") {
-                return true;
-            }
+    // The reference visits every `*syntax.Word` of the file, nested statements
+    // included, so a glob a substitution runs is still an unquoted glob.
+    let words = match all_words(&lifted) {
+        Some(w) => w,
+        None => return true,
+    };
+    for word in &words {
+        if lit_has_unescaped_meta(word, b"*?[") {
+            return true;
         }
     }
     false
@@ -741,4 +822,89 @@ pub fn program_name(word: &str) -> String {
         return original.to_string();
     }
     if has_path { name.to_lowercase() } else { name }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reference reaches a substitution's parts through `syntax.Walk`
+    /// (bash.go:228-231), so quoting a substitution does not hide it.
+    #[test]
+    fn a_double_quoted_substitution_still_nested_executes() {
+        for cmd in [
+            r#"ls "$(date)""#,
+            r#"basename "$(pwd)""#,
+            r#"cat "$(cat /etc/hosts)""#,
+            r#"echo "a$(date)b""#,
+        ] {
+            let f = analyze_approval_features(cmd)
+                .unwrap_or_else(|| panic!("{cmd:?} is one readable statement"));
+            assert!(
+                f.nested_execution,
+                "{cmd:?} runs a nested command: a quoted substitution is still one"
+            );
+        }
+    }
+
+    /// A single quote really does neutralise the substitution; the walker must
+    /// not confuse the two quoting directions.
+    #[test]
+    fn a_single_quoted_substitution_does_not_execute() {
+        let f = analyze_approval_features("ls '$(date)'").unwrap();
+        assert!(
+            !f.nested_execution,
+            "{:?} is one literal filename",
+            "'$(date)'"
+        );
+    }
+
+    /// Backquote spelling is a substitution too, and the reference reaches it
+    /// inside double quotes as well.
+    #[test]
+    fn a_quoted_backquote_substitution_still_nested_executes() {
+        let f = analyze_approval_features("ls `date`").unwrap();
+        assert!(f.nested_execution, "unquoted backquote nests");
+        let f = analyze_approval_features(r#"ls "`date`""#).unwrap();
+        assert!(f.nested_execution, "double-quoted backquote nests too");
+    }
+
+    /// An ordinary read-only command stays free of any dynamic part; the
+    /// recursive walk must not become a wall.
+    #[test]
+    fn a_static_command_reports_no_dynamic_feature() {
+        for cmd in ["ls", "cat README.md", "git status", "ls -la src", "ls -la"] {
+            let f = analyze_approval_features(cmd).unwrap_or_else(|| panic!("{cmd:?} readable"));
+            assert!(!f.nested_execution, "{cmd:?} is static");
+            assert!(!f.expansion, "{cmd:?} is static");
+        }
+    }
+
+    /// The reference's `ContainsUnquotedGlob` walks every `*syntax.Word`,
+    /// including the words a substitution holds (bash.go:277-290).
+    #[test]
+    fn a_glob_inside_a_substitution_is_still_an_unquoted_glob() {
+        assert!(
+            contains_unquoted_glob("ls $(echo *)"),
+            "the inner word is an unquoted glob"
+        );
+        assert!(
+            contains_unquoted_glob(r#"ls "$(echo *)""#),
+            "the outer quotes do not quote the inner word"
+        );
+    }
+
+    /// Quoting is what makes a glob inert, and that has to survive the walk.
+    #[test]
+    fn a_quoted_glob_is_not_an_unquoted_glob() {
+        for cmd in ["ls \"*\"", "ls '*'", "ls \\*"] {
+            assert!(!contains_unquoted_glob(cmd), "{cmd:?} cannot glob");
+        }
+        assert!(contains_unquoted_glob("ls *.rs"), "unquoted star globs");
+        // The reference's meta set is "*?[", so an unquoted bracket counts.
+        assert!(
+            contains_unquoted_glob("ls a[b]c"),
+            "unquoted bracket counts"
+        );
+    }
 }
