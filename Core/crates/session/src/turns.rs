@@ -435,6 +435,13 @@ impl TurnController {
         // blocks are read off the journals per request, so the seam is the
         // controller itself rather than a copy of its state.
         ctrl.agent.set_host_context(ctrl.clone());
+        // A child record is owned by the id the parent's own records join on,
+        // and that path is pinned only while a turn runs: the source reads the
+        // cell per call rather than a copy taken at open.
+        ctrl.agent
+            .set_parent_session_source(crate::delegation::SessionPathParent::new(
+                ctrl.session_path.clone(),
+            ));
         ctrl
     }
 
@@ -449,6 +456,18 @@ impl TurnController {
     /// The agent machine this controller drives (Go `c.executor`).
     pub fn agent(&self) -> &Arc<Agent> {
         &self.agent
+    }
+
+    /// The live session-directory cell, so a host writing records under it
+    /// follows a session move instead of the path captured at open.
+    pub fn session_dir_cell(&self) -> Arc<Mutex<String>> {
+        self.session_dir.clone()
+    }
+
+    /// The registry this controller executes tool calls against — the same
+    /// handle the host assembled, so a card fetched here is the one a turn runs.
+    pub fn registry(&self) -> &Arc<reasonix_tools::Registry> {
+        &self.registry
     }
 
     /// Binds the assembled target-access admission the agent runs before

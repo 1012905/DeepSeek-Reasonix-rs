@@ -270,6 +270,14 @@ pub trait Delegator: Send + Sync {
     ) -> Result<String, String>;
 }
 
+/// Names the persisted session one call runs under (Go
+/// `agent.ParentSession(ctx)`). A delegated child's archived record is owned
+/// by this id, and the transcript path can be pinned during the first turn,
+/// so the loop reads it per call rather than once per turn.
+pub trait ParentSessionSource: Send + Sync {
+    fn parent_session(&self) -> Option<String>;
+}
+
 /// Observes one file mutation the agent's tool layer produces (Go: the
 /// unified mutation observer attached to the agent loop,
 /// `agent.go:530` `SetMutationObserver`). `None` leaves the spine unchanged.

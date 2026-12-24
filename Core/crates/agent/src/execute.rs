@@ -98,6 +98,10 @@ pub struct BatchInputs<'a> {
     /// The mutation observer the tool layer reports writer calls to (Go: the
     /// checkpoint observer). `None` runs without preimage/after capture.
     pub observer: Option<Arc<dyn crate::seams::MutationObserverSeam>>,
+    /// The persisted session identity a delegated child's record is owned by
+    /// (Go: the value `agent.ParentSession` reads). `None` leaves the
+    /// delegation tools failing closed rather than archiving to no owner.
+    pub parent_session: Option<Arc<dyn crate::seams::ParentSessionSource>>,
 }
 
 /// The per-call context: every binding the loop installs for one call.
@@ -119,6 +123,9 @@ fn call_context(inputs: &BatchInputs<'_>, call_id: &str) -> CallContext {
         let emit = progress.clone();
         let id = call_id.to_owned();
         bindings.progress = Some(Arc::new(move |chunk: &str| emit(&id, chunk)));
+    }
+    if let Some(source) = &inputs.parent_session {
+        bindings.parent_session = source.parent_session();
     }
     bindings.into_context()
 }

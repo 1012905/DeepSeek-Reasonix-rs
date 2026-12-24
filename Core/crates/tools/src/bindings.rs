@@ -23,6 +23,9 @@ pub struct CallBindings {
     pub progress: Option<ProgressSink>,
     pub native_video: Option<Arc<dyn NativeVideoSource>>,
     pub user_addresses: Option<Arc<dyn UserAddresses>>,
+    /// The persisted parent session id a call runs under (Go
+    /// `agent.ParentSession(ctx)`), which owns a child's archived record.
+    pub parent_session: Option<String>,
 }
 
 impl CallBindings {
@@ -35,6 +38,7 @@ impl CallBindings {
             && self.progress.is_none()
             && self.native_video.is_none()
             && self.user_addresses.is_none()
+            && self.parent_session.is_none()
         {
             return CallContext::new();
         }

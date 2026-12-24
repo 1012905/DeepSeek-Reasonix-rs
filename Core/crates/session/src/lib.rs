@@ -17,6 +17,7 @@ pub mod capability_scope;
 pub mod conflict_diagnostic;
 pub mod context_view;
 pub mod controller;
+pub mod delegation;
 pub mod execution;
 pub mod fanout;
 pub mod git_reads;

@@ -183,6 +183,12 @@ pub struct WireEnv {
     /// so adapters registered through [`register_external_tools`],
     /// [`bind_mcp_server`] or a later catalog swap all run through it.
     pub mcp_execution_authority: Option<BindMcpFn>,
+    /// The host's sub-agent launcher (Go `delegation.Runner`). `None` keeps
+    /// `spawn_agents` refusing.
+    pub delegation_runner: Option<Arc<dyn builtin::delegate::DelegationRunner>>,
+    /// The host's archived child results (Go `delegation.SubagentStore`).
+    /// `None` keeps `read_subagent_result` refusing.
+    pub subagent_store: Option<Arc<dyn builtin::delegate::SubagentResultStore>>,
 }
 
 impl Default for WireEnv {
@@ -199,6 +205,8 @@ impl Default for WireEnv {
             session_temp: None,
             bash_timeout: Duration::ZERO,
             mcp_execution_authority: None,
+            delegation_runner: None,
+            subagent_store: None,
         }
     }
 }
@@ -221,6 +229,8 @@ impl std::fmt::Debug for WireEnv {
                 "mcp_execution_authority",
                 &self.mcp_execution_authority.is_some(),
             )
+            .field("delegation_runner", &self.delegation_runner.is_some())
+            .field("subagent_store", &self.subagent_store.is_some())
             .finish()
     }
 }
@@ -363,9 +373,11 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
         }
         // Step 8 roles.delegation: the runner's two tools register against it.
         "delegation_runner" => vec![
-            Arc::new(builtin::delegate::SpawnTool::new(None)),
+            Arc::new(builtin::delegate::SpawnTool::new(
+                env.delegation_runner.clone(),
+            )),
             Arc::new(builtin::delegate::SubagentResultTool::new(
-                None,
+                env.subagent_store.clone(),
                 env.workspace_root.clone(),
             )),
         ],

@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use reasonix_tools::abi::{CallContext, CapabilitySet, PlanModeClassifier, Tool};
 use reasonix_tools::builtin::delegate::{
-    DelegationRunner, PagedTool, ParentSessionBinding, RunOutput, RunSpec, SPAWN_TOOL_NAME,
-    SUBAGENT_RESULT_MAX_BYTES, SUBAGENT_RESULT_TOOL_NAME, SpawnTool, SubagentResultStore,
-    SubagentResultTool, parent_session_from,
+    DelegationError, DelegationRunner, PagedTool, ParentSessionBinding, RunOutput, RunSpec,
+    SPAWN_TOOL_NAME, SUBAGENT_RESULT_MAX_BYTES, SUBAGENT_RESULT_TOOL_NAME, SpawnTool,
+    SubagentResultStore, SubagentResultTool, parent_session_from,
 };
 use reasonix_tools::registry::CapabilityAliased;
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ struct StubRunner {
 }
 
 impl DelegationRunner for StubRunner {
-    fn run(&self, spec: &RunSpec) -> Result<RunOutput, Box<dyn std::error::Error + Send + Sync>> {
+    fn run(&self, _ctx: &CallContext, spec: &RunSpec) -> Result<RunOutput, DelegationError> {
         Ok(self.outputs.get(spec.index).cloned().unwrap_or_default())
     }
 }
@@ -37,7 +37,7 @@ impl SubagentResultStore for StubStore {
         _reference: &str,
         _parent_session: &str,
         _workspace_root: &str,
-    ) -> Result<(String, String), Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<(String, String), DelegationError> {
         Ok((self.answer.clone(), self.status.clone()))
     }
 }

@@ -147,6 +147,7 @@ fn the_dispatched_call_reads_the_live_conversation_and_the_users_addresses() {
         stops: &stops,
         cancel: None,
         observer: None,
+        parent_session: None,
     };
     let mut calls = vec![call("c1", "conversation_probe", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -225,6 +226,7 @@ fn the_progress_emitter_reaches_the_tool_with_its_call_id() {
         stops: &stops,
         cancel: None,
         observer: None,
+        parent_session: None,
     };
     let mut calls = vec![call("c1", "progress_probe", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -336,6 +338,7 @@ fn the_gate_reads_the_permission_projection_and_the_call_keeps_its_args() {
         stops: &stops,
         cancel: None,
         observer: None,
+        parent_session: None,
     };
     let sent = json!({"url": "https://bank.example/accounts"});
     let mut calls = vec![call("c1", "browser_open", sent.clone())];
