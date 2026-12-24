@@ -258,6 +258,7 @@ async fn boot(name: &str) -> Fixture {
             cwd.clone(),
             workspace.to_string_lossy().into_owned(),
             Some(dial.clone()),
+            None,
         );
         use reasonix_session::seams::ProviderSpecResolver;
         resolver
@@ -280,6 +281,7 @@ async fn boot(name: &str) -> Fixture {
         cwd,
         workspace.to_string_lossy().into_owned(),
         Some(dial.clone()),
+        None,
     )));
     std::fs::create_dir_all(tmp.join("hub-state")).unwrap();
     Fixture {

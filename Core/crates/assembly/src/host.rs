@@ -295,6 +295,20 @@ fn publish_dialled_servers(
     spec.mcp_dispatch = dial.port();
 }
 
+/// Publishes the installed extension runtimes onto a construction spec: the
+/// declarations an `ext__` card mints from and the authority it dispatches
+/// through. Nothing starts here — a runtime's sidecar comes up on the first call
+/// that needs it — so an installed package costs no process until the model
+/// reaches for it, and a host with none publishes nothing.
+fn publish_extension_runtimes(
+    spec: &mut reasonix_session::hub::RuntimeSpec,
+    extensions: Option<&crate::ext_runtime::ExtensionRuntimeBridge>,
+) {
+    let Some(extensions) = extensions else { return };
+    spec.extension_runtimes = extensions.declarations();
+    spec.extension_runtime = extensions.port();
+}
+
 /// Re-resolves the spec a runtime is built from: the one an open reads as the
 /// configuration stands, and the one a placeholder runtime migrates onto once
 /// a provider source has been saved (Go `leaveNoProvider`). The load reads the
@@ -303,6 +317,7 @@ pub struct HostProviderSpec {
     cwd: PathBuf,
     workspace_root: String,
     dial: Option<Arc<crate::mcp_dial::McpDial>>,
+    extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
 }
 
 impl HostProviderSpec {
@@ -310,11 +325,13 @@ impl HostProviderSpec {
         cwd: PathBuf,
         workspace_root: String,
         dial: Option<Arc<crate::mcp_dial::McpDial>>,
+        extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
     ) -> Self {
         Self {
             cwd,
             workspace_root,
             dial,
+            extensions,
         }
     }
 
@@ -334,6 +351,7 @@ impl HostProviderSpec {
                 .ok()?;
         let mut spec = runtime_spec_for(&config, root, model_ref);
         publish_dialled_servers(&mut spec, self.dial.as_deref());
+        publish_extension_runtimes(&mut spec, self.extensions.as_deref());
         Some(spec)
     }
 }
@@ -427,6 +445,12 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         runtime: mcp_runtime,
     } = open_mcp_surface(&kit, &config, &root, on_log.as_ref()).await;
     publish_dialled_servers(&mut spec, Some(&dial));
+    // The installed runtimes are read from the same home the config overlay
+    // loaded, and the bridge starts each sidecar on its first tool call.
+    let extensions =
+        crate::ext_runtime::ExtensionRuntimeBridge::for_launch(&root.to_string_lossy())
+            .map(Arc::new);
+    publish_extension_runtimes(&mut spec, extensions.as_deref());
     let hub = Arc::new(Hub::with_options(
         hub_paths,
         reasonix_session::hub::HubOptions {
@@ -441,6 +465,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         opts.cwd.clone(),
         root.to_string_lossy().into_owned(),
         Some(dial),
+        extensions,
     )));
     on_phase("hub");
 

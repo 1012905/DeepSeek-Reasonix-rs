@@ -468,10 +468,9 @@ pub mod delegate;
 pub mod skill;
 pub mod skill_tools;
 
-// wave40-b: TOOL-041 extension runtime tools, TOOL-042 agent/state/platform
-// cards, TOOL-043 conditional surface, TOOL-044 legacy delegation name table.
-// Card/seam declarations only; registry wiring into the live session is added
-// by the integration slice.
+// wave40-b: TOOL-042 agent/state/platform cards, TOOL-043 conditional surface,
+// TOOL-044 legacy delegation name table — declarations only, their registry
+// wiring awaits the integration slice; TOOL-041 mounts at session open.
 pub mod agentstate;
 pub mod conditional;
 pub mod conditional_slash;
