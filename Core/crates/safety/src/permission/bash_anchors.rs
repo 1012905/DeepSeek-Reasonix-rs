@@ -192,6 +192,8 @@ fn is_read_only_bash_subject() {
         "Get-ChildItem -Path .",
         "Get-NetTCPConnection -LocalPort 6379",
         r#"basename "$(pwd)""#,
+        // shellsafe_test.go:25 — quoted, inner proven read-only: resolves.
+        r#"dirname "$(realpath .)""#,
         "git log",
         "git status",
         "git diff",
@@ -234,6 +236,24 @@ fn is_read_only_bash_subject() {
         "cat < input.txt",
         "diff <(sort a.txt) <(sort b.txt)",
         "ls $(touch output.txt)",
+        // The reference refuses an unquoted substitution whatever it runs
+        // (shellsafe.go:254): bash_readonly_test.go:100, shellsafe_test.go:44.
+        "basename $(pwd)",
+        "ls $(date)",
+        "echo $(rm x)",
+        "git log `whoami`",
+        // shellsafe_test.go:42-44 — a quoted substitution still has to hold the
+        // inner command to the table.
+        r#"basename "$(touch out)""#,
+        r#"basename "$(pwd; touch out)""#,
+        r#"basename "$(date --set tomorrow)""#,
+        r#"basename "$(find . -delete)""#,
+        // bash_readonly_test.go:97 — process substitution and a parameter
+        // hidden in quotes are not resolved.
+        "cat >(tee output.txt)",
+        r#"basename "$HOME""#,
+        r#"find . "$(printf -- -delete)""#,
+        "echo $HOME",
         "ls `touch output.txt`",
         "ls || rm file.txt",
         "ls & rm file.txt",
@@ -316,6 +336,30 @@ fn network_path_shell_commands_ask_in_default_mode() {
         "command cat //evil/x",
         "xargs cat //evil/x",
         "time cat //evil/x",
+        // The rows the port dropped, carried verbatim from the Go table.
+        "head -n 3 //evil/x/y",
+        "find //evil/x -name a",
+        "cat a.txt | head //evil/x",
+        "cat //evil/x | head",
+        "ls && cat //evil/x",
+        "(cat //evil/x)",
+        "{ cat //evil/x; }",
+        "for f in a; do cat //evil/x; done",
+        r#"cat "$(cat //evil/x)""#,
+        r#"cat "$(echo /)/h/s/x""#,
+        "cat /\\h\\s/x",
+        r"cat \/h/s/x",
+        "cat {//h/s/x,y}",
+        "Get-Content a.txt,//h/s/x",
+        "Select-String -Path a,//h/s/x pat",
+        r"Get-Content -Path:a,\\h\s\x",
+        r"Get-Content FileSystem::\\h\s\x",
+        r"Get-ChildItem FileSystem::\\h\s",
+        r"Get-Content -Path:FileSystem::\\h\s\x",
+        r"\\evil\share\a.exe -v",
+        "grep -f//h/s/x pat",
+        "rg -f//h/s/x pat",
+        "cat <<'EOF'\n//evil/x\nEOF",
     ] {
         assert_eq!(
             p.decide("bash", ro(cmd), &cmd_raw(cmd)),
@@ -328,11 +372,43 @@ fn network_path_shell_commands_ask_in_default_mode() {
         "cut -d, -f1 a.csv",
         "git log --format=%h,%s",
         "cat a.txt",
+        // The Go table's Allow arm (network_operands_test.go:57-69).
+        r#"grep "\bfoo\b" a.go"#,
+        r"rg '\d+' src",
+        r"printf '\n'",
+        r"find . -name '\*.go'",
+        "cat a.txt | head -n 3",
+        "ls -la src && grep -r x src",
+        r"Get-Content a.txt",
+        r"cat C:\x\y",
     ] {
         assert_eq!(
             p.decide("bash", ro(cmd), &cmd_raw(cmd)),
             crate::permission::Decision::Allow,
             "{cmd:?} is local"
+        );
+    }
+}
+
+/// TestNetworkPathBypassSpellingsAreNotReadOnly (network_operands_test.go:89-97):
+/// the spellings that hide a network path from the operand walk must not be
+/// proven read-only, or a read-only sub-agent runs them without approval.
+#[test]
+#[cfg(windows)]
+fn network_path_bypass_spellings_are_not_read_only() {
+    install();
+    for cmd in [
+        "grep -f//h/s/x p",
+        r"Get-Content FileSystem::\\h\s\x",
+        "cat /\\h\\s/x",
+        "cat {//h/s/x,y}",
+        r#"cat "$(echo /)/h/s/x""#,
+        "Get-Content a.txt,//h/s/x",
+        "Select-String -Path a,//h/s/x p",
+    ] {
+        assert!(
+            !crate::permission::bash_engine::bash_subject_proof(cmd).0,
+            "{cmd:?} must not be proven read-only"
         );
     }
 }
@@ -392,4 +468,118 @@ fn gate_reports_matched_permission_rule() {
             .as_deref(),
         Some("Bash(git push:*)")
     );
+}
+
+/// TestFindExecOfAReaderIsReadOnlyButStillAsksFirst (bash_approval_test.go:341-362):
+/// a substitution whose value the host never resolved is read-only *and* still
+/// needs a human. The Go test name carries the invariant the port lost —
+/// read-only does not mean no human. Each row is the triple the gate reads:
+/// the read-only proof, the approval class, and the decision.
+#[test]
+fn a_quoted_substitution_is_read_only_but_still_asks_first() {
+    install();
+    use crate::permission::bash::BashApprovalBlocker;
+    use crate::permission::bash::BashApprovalClass;
+    use crate::permission::bash_analysis;
+    // (subject, read-only proof, blocker, class, gate decision)
+    let cases: &[(&str, bool, BashApprovalBlocker, BashApprovalClass, _)] = &[
+        // The reported shapes: quoted, so the read-only proof still holds, but
+        // the substitution has to reach a human.
+        (
+            r#"ls "$(date)""#,
+            true,
+            BashApprovalBlocker::NestedExecution,
+            BashApprovalClass::RequireHuman,
+            crate::permission::Decision::Ask,
+        ),
+        (
+            r#"basename "$(pwd)""#,
+            true,
+            BashApprovalBlocker::NestedExecution,
+            BashApprovalClass::RequireHuman,
+            crate::permission::Decision::Ask,
+        ),
+        // The worst row: the network operand inside the substitution is seen, so
+        // the read-only proof goes as well. `operands_name_network_path` fixes
+        // the host at compile time, so only a Windows build loses the proof.
+        #[cfg(windows)]
+        (
+            r#"cat "$(cat //evil/x)""#,
+            false,
+            BashApprovalBlocker::NestedExecution,
+            BashApprovalClass::RequireHuman,
+            crate::permission::Decision::Ask,
+        ),
+        // The control the fix must not regress into Reusable.
+        (
+            "ls $(date)",
+            false,
+            BashApprovalBlocker::NestedExecution,
+            BashApprovalClass::RequireHuman,
+            crate::permission::Decision::Ask,
+        ),
+        (
+            "basename $(pwd)",
+            false,
+            BashApprovalBlocker::NestedExecution,
+            BashApprovalClass::RequireHuman,
+            crate::permission::Decision::Ask,
+        ),
+    ];
+    let p = Policy::new("ask", &[], &[], &[]);
+    for (cmd, want_ro, want_blocker, want_class, want_decision) in cases {
+        let a = bash_analysis();
+        assert_eq!(a.approval_blocker(cmd), *want_blocker, "{cmd:?} blocker");
+        assert_eq!(a.approval_class(cmd), *want_class, "{cmd:?} class");
+        let ro = crate::permission::bash_engine::bash_subject_proof(cmd).0;
+        assert_eq!(a.is_read_only(cmd), *want_ro, "{cmd:?} read-only proof");
+        assert_eq!(
+            p.decide("bash", ro, &cmd_raw(cmd)),
+            *want_decision,
+            "{cmd:?} (read-only {ro}) must reach a human"
+        );
+    }
+}
+
+/// The reference refuses an unquoted substitution outright
+/// (`shellsafe.go:254`); `bash_readonly_test.go:100` pins
+/// `basename $(pwd)` as not read-only.
+#[test]
+fn an_unquoted_substitution_is_not_proven_read_only() {
+    install();
+    use crate::permission::bash_analysis;
+    for cmd in ["ls $(date)", "basename $(pwd)", "cat $(pwd)/x"] {
+        assert!(
+            !bash_analysis().is_read_only(cmd),
+            "{cmd:?} is an unquoted substitution: not proven read-only"
+        );
+        assert_eq!(
+            bash_analysis().approval_blocker(cmd),
+            crate::permission::bash::BashApprovalBlocker::NestedExecution,
+            "{cmd:?} still needs a human"
+        );
+    }
+}
+
+/// The blunt-fix regression: genuinely static reads stay read-only and
+/// reusable, with no new prompt.
+#[test]
+fn a_static_read_still_needs_no_human() {
+    install();
+    use crate::permission::bash_analysis;
+    let p = Policy::new("ask", &[], &[], &[]);
+    for cmd in ["ls", "cat README.md", "git status", "ls -la src", "git log"] {
+        let a = bash_analysis();
+        assert!(a.is_read_only(cmd), "{cmd:?} is a read");
+        assert_eq!(
+            a.approval_class(cmd),
+            crate::permission::bash::BashApprovalClass::Reusable,
+            "{cmd:?} is reusable"
+        );
+        assert_eq!(
+            p.decide("bash", true, &cmd_raw(cmd)),
+            crate::permission::Decision::Allow,
+            "{cmd:?} must not gain a prompt"
+        );
+    }
 }

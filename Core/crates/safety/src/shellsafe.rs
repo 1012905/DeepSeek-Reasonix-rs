@@ -247,7 +247,12 @@ pub fn classify_read_only_command(command: &str) -> Option<(String, String, Vec<
         return classify_read_only_fields(&fields);
     }
     let (fields, dynamic) = resolved_read_only_fields(command, false)?;
-    let _ = dynamic;
+    // The reference accepts a resolved walk only when it resolved something
+    // (`shellsafe.go:114-117`); a walk that proved no substitution says nothing
+    // about a subject `static_fields` already rejected.
+    if !dynamic {
+        return None;
+    }
     classify_read_only_fields(&fields)
 }
 
@@ -302,63 +307,63 @@ fn read_only_table_fields(fields: &[String]) -> Option<(String, String)> {
 fn resolved_read_only_word(
     parts: &[reasonix_core::shellparse::WordPart],
 ) -> Option<(String, bool)> {
-    use reasonix_core::shellparse::WordPart;
     let mut out = String::new();
     let mut dynamic = false;
     for part in parts {
-        match part {
-            WordPart::Lit(v) => out.push_str(&unescape_shell_lit(v)),
-            WordPart::SglQuoted(v) => out.push_str(v),
-            WordPart::DblQuoted(nested) => {
-                for np in nested {
-                    match np {
-                        WordPart::Lit(v) => out.push_str(&unescape_dq_lit(v)),
-                        WordPart::SglQuoted(v) => out.push_str(v),
-                        WordPart::DblQuoted(_) => return None,
-                        WordPart::Expansion => return None,
-                        // The one dynamic shape the reference resolves: a
-                        // command substitution whose nested command is a
-                        // single static argument-safe read-only call.
-                        WordPart::CmdSubst(inner) => {
-                            let (inner_fields, malformed) =
-                                reasonix_core::shellparse::static_fields(inner);
-                            if !malformed.is_empty() || inner_fields.is_empty() {
-                                return None;
-                            }
-                            let (base, sub) = read_only_table_fields(&inner_fields)?;
-                            if args_make_read_only_command_write(&base, &sub, &inner_fields) {
-                                return None;
-                            }
-                            dynamic = true;
-                            out.push_str(RESOLVED_SUBSTITUTION);
-                        }
-                    }
-                }
-            }
-            WordPart::CmdSubst(inner) => {
-                // Go's CmdSubst branch: double-quoted context only (this walk
-                // is inside the outer word, which resolvedReadOnlyWordPart
-                // tracks), one statement, itself a resolved read-only call.
-                // Our caller does not carry the quoting flag, so the
-                // conservative check is the static path: the inner command
-                // must parse as a single statement and classify read-only
-                // without any dynamic part of its own.
-                let (inner_fields, malformed) = reasonix_core::shellparse::static_fields(inner);
-                if !malformed.is_empty() || inner_fields.is_empty() {
-                    return None;
-                }
-                let (base, sub) = read_only_table_fields(&inner_fields)?;
-                if args_make_read_only_command_write(&base, &sub, &inner_fields) {
-                    return None;
-                }
-                dynamic = true;
-                out.push_str(RESOLVED_SUBSTITUTION);
-            }
-            WordPart::Expansion => return None,
-        }
+        let (value, part_dynamic) = resolved_read_only_word_part(part, false)?;
+        out.push_str(&value);
+        dynamic = dynamic || part_dynamic;
     }
-    let _ = dynamic;
     Some((out, dynamic))
+}
+
+/// One word part's resolved text. `double_quoted` is the quoting context the
+/// reference threads through this walk (`shellsafe.go:235`, entered `false` at
+/// `:225` and `true` only from a `DblQuoted` at `:245`); it is what separates
+/// `ls "$(date)"`, which resolves, from `ls $(date)`, which does not (`:254`).
+fn resolved_read_only_word_part(
+    part: &reasonix_core::shellparse::WordPart,
+    double_quoted: bool,
+) -> Option<(String, bool)> {
+    use reasonix_core::shellparse::WordPart;
+    match part {
+        // Escapes mean different things inside and outside quotes, which is why
+        // the context arrives as an argument rather than being re-read here.
+        WordPart::Lit(v) if double_quoted => Some((unescape_dq_lit(v), false)),
+        WordPart::Lit(v) => Some((unescape_shell_lit(v), false)),
+        WordPart::SglQuoted(v) => Some((v.clone(), false)),
+        WordPart::DblQuoted(nested) => {
+            let mut out = String::new();
+            let mut dynamic = false;
+            for np in nested {
+                let (value, part_dynamic) = resolved_read_only_word_part(np, true)?;
+                out.push_str(&value);
+                dynamic = dynamic || part_dynamic;
+            }
+            Some((out, dynamic))
+        }
+        // The one dynamic shape the reference resolves: a command substitution
+        // in double quotes whose nested command is a single static
+        // argument-safe read-only call. Unquoted, it stays fail-closed.
+        WordPart::CmdSubst(inner) if double_quoted => {
+            Some((resolved_substitution(inner)?.to_string(), true))
+        }
+        WordPart::CmdSubst(_) | WordPart::Expansion => None,
+    }
+}
+
+/// The placeholder a proven read-only substitution collapses to, or `None` when
+/// the inner command is not a single static argument-safe read-only call.
+fn resolved_substitution(inner: &str) -> Option<&'static str> {
+    let (inner_fields, malformed) = reasonix_core::shellparse::static_fields(inner);
+    if !malformed.is_empty() || inner_fields.is_empty() {
+        return None;
+    }
+    let (base, sub) = read_only_table_fields(&inner_fields)?;
+    if args_make_read_only_command_write(&base, &sub, &inner_fields) {
+        return None;
+    }
+    Some(RESOLVED_SUBSTITUTION)
 }
 
 fn unescape_shell_lit(s: &str) -> String {
@@ -1009,4 +1014,81 @@ pub fn dynamic_arg() -> &'static str {
 /// The resolved-substitution placeholder; tests reference this.
 pub fn resolved_substitution_placeholder() -> &'static str {
     RESOLVED_SUBSTITUTION
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reference resolves a substitution only in a double-quoted context
+    /// (`shellsafe.go:253-260`): `resolvedReadOnlyWordPart` is entered with
+    /// `doubleQuoted = false` for a word's own parts (`:225`) and with `true`
+    /// only for the parts of a `*syntax.DblQuoted` (`:245`). An unquoted
+    /// `$(…)` is therefore never read-only, whatever its inner command runs.
+    #[test]
+    fn an_unquoted_substitution_is_never_resolved_read_only() {
+        for cmd in [
+            "ls $(date)",
+            "basename $(pwd)",
+            "echo $(date)",
+            "cat $(pwd)/x",
+            "ls $(echo b)",
+        ] {
+            assert!(
+                classify_read_only_command(cmd).is_none(),
+                "{cmd:?} is an unquoted substitution: the reference refuses it"
+            );
+        }
+    }
+
+    /// A double-quoted substitution whose inner command is a single static
+    /// read-only call is the one shape the reference resolves, and it must
+    /// survive the guard above.
+    #[test]
+    fn a_double_quoted_read_only_substitution_still_resolves() {
+        for cmd in [
+            r#"basename "$(pwd)""#,
+            r#"ls "$(date)""#,
+            r#"cat "$(pwd)/notes.txt""#,
+        ] {
+            assert!(
+                classify_read_only_command(cmd).is_some(),
+                "{cmd:?} is the one shape the reference resolves"
+            );
+        }
+    }
+
+    /// The quoted shape is only resolved when the inner command is itself
+    /// proven read-only and write-free — the four rejects `shellsafe_test.go:42-44`.
+    #[test]
+    fn a_quoted_substitution_holds_the_inner_command_to_the_table() {
+        for cmd in [
+            r#"basename "$(touch out)""#,
+            r#"basename "$(pwd; touch out)""#,
+            r#"basename "$(date --set tomorrow)""#,
+            r#"basename "$(find . -delete)""#,
+        ] {
+            assert!(
+                classify_read_only_command(cmd).is_none(),
+                "{cmd:?} hides a writer in a quoted substitution"
+            );
+        }
+    }
+
+    /// `ClassifyReadOnlyCommand` answers false unless the resolved walk
+    /// actually resolved something (`shellsafe.go:114-117`): a subject whose
+    /// words are all static carries no substitution, so the walk has proven
+    /// nothing about it and the guard rejects it.
+    #[test]
+    fn a_resolved_walk_that_resolved_nothing_proves_nothing() {
+        for cmd in ["ls", "basename pwd", r#"ls "$(date)""#] {
+            let (_, dynamic) = resolved_read_only_fields(cmd, false)
+                .unwrap_or_else(|| panic!("{cmd:?} is one readable statement"));
+            let malformed = !reasonix_core::shellparse::static_fields(cmd).1.is_empty();
+            assert_eq!(
+                dynamic, malformed,
+                "{cmd:?}: the walk's dynamic flag must say whether it spliced a substitution"
+            );
+        }
+    }
 }
