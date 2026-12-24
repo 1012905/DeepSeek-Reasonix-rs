@@ -522,9 +522,9 @@ body { background: var(--page); }
 .sr-only,
 .studio-sr-label {
   position: absolute;
-  width: 1px; height: 1px !important;
-  padding: 0 !important; margin: -1px !important;
-  overflow: hidden !important; clip: rect(0, 0, 0, 0);
+  width: 1px; height: 1px;
+  padding: 0 !important; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0);
   white-space: nowrap; border: 0;
 }
 .pane { --srail-w: 36px; background: var(--surface); }
@@ -2499,7 +2499,7 @@ button, input, textarea { font-size: var(--fs-ui); }
 .flow .call[data-k="say"] > .g .sym { background: var(--text); }
 .flow .call[data-k="say"] > .g .sym { color: var(--page); }
 
-.flow .ask { background: var(--raised) !important; border-color: var(--border); }
+.flow .ask { background: var(--raised); border-color: var(--border); }
 .tool-disclosure > summary.hl:hover,
 .activity-body .tool-disclosure[open] > summary.hl,
 .reads-disclosure .peek button.row[data-on] { background: var(--overlay); }
@@ -2688,7 +2688,7 @@ button, input, textarea { font-size: var(--fs-ui); }
    and focus, not to every card or to the whole veil. This also closes the old
    Studio prototype's fixed dark borders that survived in light mode. */
 .prefs {
-  background: color-mix(in srgb, var(--page) 93%, transparent) !important;
+  background: color-mix(in srgb, var(--page) 93%, transparent);
   color: var(--text);
 }
 .prefs-sheet {
@@ -3212,7 +3212,7 @@ button, input, textarea { font-size: var(--fs-ui); }
   margin: 0;
   padding: 0;
   border: 0;
-  background: transparent !important;
+  background: transparent;
   box-shadow: none;
 }
 .usage { display: flex; flex-direction: column; margin: 2px 0 12px; }

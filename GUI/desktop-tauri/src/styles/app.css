@@ -549,7 +549,7 @@
   .ws[data-stop] { background: var(--accent-wash) }
   .ws[data-stop] .meta .st { color: var(--accent-ink) }
   .ws[data-gone] {
-    height: 0 !important; opacity: 0; padding-block: 0; overflow: hidden;
+    height: 0; opacity: 0; padding-block: 0; overflow: hidden;
     transition: height var(--t-card) var(--ease-in), opacity var(--m-line), padding var(--t-card) var(--ease-in);
   }
 
@@ -1901,7 +1901,7 @@
   .empty { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost) }
 
   @media (prefers-reduced-motion: reduce) {
-    .pip, .caret { animation: none !important; opacity: 1 !important }
+    .pip, .caret { animation: none !important; opacity: 1 }
     .glowring { display: none }
     .pane[data-run="running"] .compose::after { border-color: var(--net) }
     .pane[data-run="halt"] .compose::after { border-color: var(--accent) }

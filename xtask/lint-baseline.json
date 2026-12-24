@@ -3,7 +3,7 @@
     "codeowners": 0,
     "commented-code": 0,
     "complexity": 83,
-    "css-important": 103,
+    "css-important": 95,
     "css-size": 8696,
     "dead-line-ref": 0,
     "doc-language": 0,
@@ -51,11 +51,11 @@
       "complexity": 2
     },
     "GUI/desktop-tauri/src/styles/app.css": {
-      "css-important": 21,
+      "css-important": 19,
       "css-size": 5130
     },
     "GUI/desktop-tauri/src/styles/studio.css": {
-      "css-important": 82,
+      "css-important": 76,
       "css-size": 3566
     },
     "docs/parity/LEDGER.md": {
