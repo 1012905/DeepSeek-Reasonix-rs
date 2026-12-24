@@ -10,6 +10,27 @@
 //! mirrored contract. Where several Go types collapsed into one Rust struct,
 //! the row's reason says so.
 
+use super::wireparity::Emitter;
+
+/// A row naming a route the assembled router does not mount is not READY, so the
+/// claim is written where the pair is read rather than in a helper a reader has
+/// to open to learn what a row asserts.
+const fn route(pattern: &'static str) -> Emitter {
+    Emitter::Route(pattern)
+}
+
+/// One event-wire frame kind: the SSE stream's payload tag, which the ACP
+/// surface projects as its notification for the same turn event.
+const fn frame(kind: &'static str) -> Emitter {
+    Emitter::Frame(kind)
+}
+
+/// A card assembled by hand at `site`, where that file shapes the type's bytes,
+/// arriving under the frame `kind`.
+const fn card(kind: &'static str, site: &'static str) -> Emitter {
+    Emitter::Card { frame: kind, site }
+}
+
 /// A pair whose Rust side already carries the mirror.
 pub(crate) struct ReadyPair {
     pub go_file: &'static str,
@@ -23,6 +44,9 @@ pub(crate) struct ReadyPair {
     pub reason: &'static str,
     /// Declared subset: only these names are compared both ways.
     pub fields: Option<&'static [&'static str]>,
+    /// The surface that carries this row's bytes, which the gate resolves before
+    /// it believes the row is READY.
+    pub emitter: Emitter,
 }
 
 /// A Go-origin pair whose Rust wire type has not been ported yet.
@@ -88,6 +112,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "DisplayCurrencySettings",
         reason: "the pinned-currency pane's read (GET /display-currency)",
         fields: None,
+        emitter: route("/display-currency"),
     },
     ReadyPair {
         go_file: "internal/contract/config/unconverted_prices.go",
@@ -98,6 +123,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UnconvertedPrice",
         reason: "one card a pinned currency cannot show, on that read",
         fields: None,
+        emitter: route("/display-currency"),
     },
     // eventwire ask frame
     ReadyPair {
@@ -109,6 +135,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "AskQuestion",
         reason: "structured ask question",
         fields: None,
+        emitter: frame("ask_request"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -119,6 +146,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Ask",
         reason: "the ask frame",
         fields: None,
+        emitter: frame("ask_request"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -129,6 +157,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "AskOption",
         reason: "one ask option",
         fields: None,
+        emitter: frame("ask_request"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -139,6 +168,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "AskOrigin",
         reason: "where the ask came from",
         fields: None,
+        emitter: frame("ask_request"),
     },
     // eventwire tool frame
     ReadyPair {
@@ -150,6 +180,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Tool",
         reason: "the tool frame",
         fields: None,
+        emitter: frame("tool_result"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -160,6 +191,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Bound",
         reason: "tool bound argument",
         fields: None,
+        emitter: frame("tool_dispatch"),
     },
     ReadyPair {
         go_file: "internal/contract/provider/argument_normalization.go",
@@ -170,6 +202,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ArgumentNormalization",
         reason: "rewritten tool-call identity",
         fields: None,
+        emitter: frame("tool_result"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -180,18 +213,9 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ShellExecution",
         reason: "shell execution record",
         fields: None,
+        emitter: frame("tool_result"),
     },
     // event event payloads
-    ReadyPair {
-        go_file: "internal/contract/eventwire/wire.go",
-        go_type: "CompletionSummary",
-        ts_file: WIRE,
-        ts_type: "CompletionSummary",
-        rust_file: "Core/crates/contract/src/eventwire/event.rs",
-        rust_type: "CompletionSummary",
-        reason: "turn's own verdict",
-        fields: None,
-    },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
         go_type: "ContextMaintenance",
@@ -201,6 +225,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ContextMaintenance",
         reason: "context maintenance verdict",
         fields: None,
+        emitter: frame("context_maintenance"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -211,26 +236,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Compaction",
         reason: "what sent one fold",
         fields: None,
-    },
-    ReadyPair {
-        go_file: "internal/contract/eventwire/wire.go",
-        go_type: "TodoProgress",
-        ts_file: WIRE,
-        ts_type: "TodoProgress",
-        rust_file: "Core/crates/contract/src/eventwire/event.rs",
-        rust_type: "TodoProgress",
-        reason: "plan rewriting counters",
-        fields: None,
-    },
-    ReadyPair {
-        go_file: "internal/contract/eventwire/progress_watch.go",
-        go_type: "ProgressWatch",
-        ts_file: WIRE,
-        ts_type: "ProgressWatch",
-        rust_file: "Core/crates/contract/src/eventwire/event.rs",
-        rust_type: "ProgressWatch",
-        reason: "stall report",
-        fields: None,
+        emitter: frame("compaction_done"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -241,6 +247,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "StreamAttempt",
         reason: "one stream attempt",
         fields: None,
+        emitter: frame("stream_attempt"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -251,6 +258,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "MemoryCitation",
         reason: "cited memory record",
         fields: None,
+        emitter: frame("notice"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -261,6 +269,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Via",
         reason: "message provenance",
         fields: None,
+        emitter: frame("notice"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -271,6 +280,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "DecisionReceipt",
         reason: "how a prompt was answered elsewhere",
         fields: None,
+        emitter: frame("notice"),
     },
     // extension surface
     ReadyPair {
@@ -282,6 +292,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionViewNode",
         reason: "extension surface node",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -292,6 +303,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionSurface",
         reason: "extension surface",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -302,6 +314,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionActionRef",
         reason: "extension action reference",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -312,6 +325,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionCard",
         reason: "extension card",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -322,6 +336,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionForm",
         reason: "extension form",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -332,6 +347,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionFormField",
         reason: "extension form field",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -342,6 +358,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionKeyValue",
         reason: "extension key/value",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -352,6 +369,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionNotification",
         reason: "extension notification",
         fields: None,
+        emitter: frame("extension_status"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -362,6 +380,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionPanel",
         reason: "extension panel",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -372,6 +391,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionStatus",
         reason: "extension status",
         fields: None,
+        emitter: frame("extension_status"),
     },
     ReadyPair {
         go_file: "internal/contract/eventwire/extension.go",
@@ -382,18 +402,9 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExtensionView",
         reason: "extension view",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     // lease and attachment
-    ReadyPair {
-        go_file: "internal/contract/eventwire/workspace_lease.go",
-        go_type: "WorkspaceLease",
-        ts_file: LEASE,
-        ts_type: "WorkspaceLease",
-        rust_file: "Core/crates/contract/src/eventwire/lease.rs",
-        rust_type: "WorkspaceLease",
-        reason: "write lease",
-        fields: None,
-    },
     ReadyPair {
         go_file: "internal/contract/eventwire/attachment.go",
         go_type: "Attachment",
@@ -403,8 +414,10 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Attachment",
         reason: "stored file a message references",
         fields: None,
+        emitter: frame("turn_started"),
     },
-    // agent graph
+    // agent graph: `GET /execution-graph` answers with the snapshot, whose
+    // `graph` half is this `Graph`, so the shapes cross on a mounted route.
     ReadyPair {
         go_file: "internal/contract/agentgraph/graph.go",
         go_type: "Node",
@@ -414,6 +427,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Node",
         reason: "graph node",
         fields: None,
+        emitter: route("/execution-graph"),
     },
     ReadyPair {
         go_file: "internal/contract/agentgraph/graph.go",
@@ -424,16 +438,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Edge",
         reason: "graph edge",
         fields: None,
-    },
-    ReadyPair {
-        go_file: "internal/contract/agentgraph/graph.go",
-        go_type: "Delta",
-        ts_file: WIRE,
-        ts_type: "GraphDelta",
-        rust_file: "Core/crates/contract/src/agentgraph.rs",
-        rust_type: "Delta",
-        reason: "graph delta",
-        fields: None,
+        emitter: route("/execution-graph"),
     },
     ReadyPair {
         go_file: "internal/contract/agentgraph/graph.go",
@@ -444,6 +449,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Graph",
         reason: "snapshot graph, the execution model's authority",
         fields: None,
+        emitter: route("/execution-graph"),
     },
     // delivery
     ReadyPair {
@@ -455,6 +461,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "File",
         reason: "delivered file",
         fields: None,
+        emitter: frame("tool_result"),
     },
     // surface spec
     ReadyPair {
@@ -466,6 +473,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Spec",
         reason: "surface protocol DTO",
         fields: None,
+        emitter: frame("ask_request"),
     },
     ReadyPair {
         go_file: "internal/contract/surfacespec/spec.go",
@@ -476,6 +484,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Node",
         reason: "spec node reused by the extension view",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/surfacespec/spec.go",
@@ -486,6 +495,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Field",
         reason: "spec field",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/surfacespec/spec.go",
@@ -496,6 +506,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Diff",
         reason: "spec diff",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/surfacespec/spec.go",
@@ -506,6 +517,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SpecOption",
         reason: "spec option; Go `Option` collapsed into Rust `SpecOption`",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/surfacespec/image.go",
@@ -516,6 +528,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Image",
         reason: "spec image",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/surfacespec/rich.go",
@@ -526,6 +539,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Location",
         reason: "spec location",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/surfacespec/rich.go",
@@ -536,6 +550,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Fact",
         reason: "spec fact",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/surfacespec/rich.go",
@@ -546,6 +561,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Dataset",
         reason: "spec dataset",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     ReadyPair {
         go_file: "internal/contract/surfacespec/rich.go",
@@ -556,6 +572,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Series",
         reason: "spec series",
         fields: None,
+        emitter: frame("extension_surface"),
     },
     // boundary notice rule
     ReadyPair {
@@ -567,6 +584,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "DormantPermissionRule",
         reason: "saved rule no tool can match",
         fields: None,
+        emitter: frame("notice"),
     },
     ReadyPair {
         go_file: "internal/contract/event/notice_payload.go",
@@ -577,6 +595,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ContextComposition",
         reason: "prompt held classes and their cost",
         fields: None,
+        emitter: frame("context_maintenance"),
     },
     // pricing
     ReadyPair {
@@ -588,6 +607,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Money",
         reason: "money amount",
         fields: None,
+        emitter: route("/usage"),
     },
     ReadyPair {
         go_file: "internal/contract/pricing/money.go",
@@ -598,6 +618,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Money",
         reason: "same money amount reused by the usage panel",
         fields: None,
+        emitter: route("/usage"),
     },
     // composition
     ReadyPair {
@@ -609,6 +630,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Definition",
         reason: "whole composition document",
         fields: None,
+        emitter: route("/agent-presets"),
     },
     // chart spec
     ReadyPair {
@@ -620,6 +642,10 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Spec",
         reason: "render_chart spec",
         fields: None,
+        emitter: card(
+            "tool_dispatch",
+            "Core/crates/tools/src/builtin/chartspec.rs",
+        ),
     },
     ReadyPair {
         go_file: "internal/contract/chartspec/spec.go",
@@ -630,6 +656,10 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Data",
         reason: "chart columns and rows",
         fields: None,
+        emitter: card(
+            "tool_dispatch",
+            "Core/crates/tools/src/builtin/chartspec.rs",
+        ),
     },
     ReadyPair {
         go_file: "internal/contract/chartspec/spec.go",
@@ -640,6 +670,10 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Column",
         reason: "chart column",
         fields: None,
+        emitter: card(
+            "tool_dispatch",
+            "Core/crates/tools/src/builtin/chartspec.rs",
+        ),
     },
     ReadyPair {
         go_file: "internal/contract/chartspec/spec.go",
@@ -650,6 +684,10 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Mark",
         reason: "chart mark",
         fields: None,
+        emitter: card(
+            "tool_dispatch",
+            "Core/crates/tools/src/builtin/chartspec.rs",
+        ),
     },
     ReadyPair {
         go_file: "internal/contract/chartspec/spec.go",
@@ -660,6 +698,10 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Axis",
         reason: "chart axis",
         fields: None,
+        emitter: card(
+            "tool_dispatch",
+            "Core/crates/tools/src/builtin/chartspec.rs",
+        ),
     },
     // execution snapshot
     ReadyPair {
@@ -671,6 +713,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExecutionGraphSnapshot",
         reason: "run graph read model",
         fields: None,
+        emitter: route("/execution-graph"),
     },
     ReadyPair {
         go_file: "internal/session/control/execution_graph.go",
@@ -681,6 +724,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExecutionInterruption",
         reason: "open execution nobody runs",
         fields: None,
+        emitter: route("/execution-graph"),
     },
     // The bootstrap's own envelope: which conversation and which frame. The
     // snapshot half it crosses into the body has its own rows above, so this
@@ -694,27 +738,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ExecutionGraphView",
         reason: "execution-graph bootstrap envelope",
         fields: None,
-    },
-    // peer directory
-    ReadyPair {
-        go_file: "internal/session/control/peer_mail_send.go",
-        go_type: "PeerView",
-        ts_file: BOUNDARY,
-        ts_type: "PeerView",
-        rust_file: "Core/crates/tools/src/builtin/peer.rs",
-        rust_type: "PeerView",
-        reason: "reachable peer",
-        fields: None,
-    },
-    ReadyPair {
-        go_file: "internal/session/control/peer_mail_send.go",
-        go_type: "PeerReceipt",
-        ts_file: BOUNDARY,
-        ts_type: "PeerReceipt",
-        rust_file: "Core/crates/tools/src/builtin/peer.rs",
-        rust_type: "PeerReceipt",
-        reason: "message handed to the receiver's spool",
-        fields: None,
+        emitter: route("/execution-graph"),
     },
     // checkpoint rewind
     ReadyPair {
@@ -726,16 +750,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "RewindResult",
         reason: "rewind outcome",
         fields: None,
-    },
-    ReadyPair {
-        go_file: "internal/state/checkpoint/types.go",
-        go_type: "RewindUndo",
-        ts_file: SESSION,
-        ts_type: "RewindUndo",
-        rust_file: "Core/crates/state/src/checkpoint/types.rs",
-        rust_type: "RewindUndo",
-        reason: "undo of a rewind",
-        fields: None,
+        emitter: route("/rewind/commit"),
     },
     ReadyPair {
         go_file: "internal/state/checkpoint/types.go",
@@ -746,6 +761,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "FileStage",
         reason: "one staged file in a rewind",
         fields: None,
+        emitter: route("/rewind/commit"),
     },
     // inbox subset mirrors (the page's hand-written copies)
     ReadyPair {
@@ -768,6 +784,7 @@ pub(crate) const READY: &[ReadyPair] = &[
             "refs",
             "images",
         ]),
+        emitter: route("/inbox/items"),
     },
     ReadyPair {
         go_file: "internal/state/sessioninbox/types.go",
@@ -785,6 +802,7 @@ pub(crate) const READY: &[ReadyPair] = &[
             "items",
             "capacity",
         ]),
+        emitter: route("/inbox"),
     },
     ReadyPair {
         go_file: "internal/state/sessioninbox/types.go",
@@ -795,6 +813,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Capacity",
         reason: "queue byte/item budget",
         fields: Some(&["items", "maxItems", "bytes", "maxBytes"]),
+        emitter: route("/inbox"),
     },
     // studio versions wire
     ReadyPair {
@@ -806,6 +825,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "VersionHubBody",
         reason: "the hub answer, every field private on the wire struct",
         fields: None,
+        emitter: route("/studio/versions"),
     },
     ReadyPair {
         go_file: "internal/platform/update/hub.go",
@@ -816,6 +836,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "VersionEntryBody",
         reason: "one release row",
         fields: None,
+        emitter: route("/studio/versions"),
     },
     ReadyPair {
         go_file: "internal/platform/update/hub.go",
@@ -826,6 +847,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WithdrawnBody",
         reason: "the running release was pulled",
         fields: None,
+        emitter: route("/studio/versions"),
     },
     ReadyPair {
         go_file: "internal/platform/update/notes.go",
@@ -836,6 +858,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "VersionNotesBody",
         reason: "one release's notes",
         fields: None,
+        emitter: route("/studio/versions/{version}/notes"),
     },
     ReadyPair {
         go_file: "internal/platform/update/progress.go",
@@ -846,6 +869,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UpdateProgressBody",
         reason: "one report from an install in flight",
         fields: None,
+        emitter: route("/update/health"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/studio_logs.go",
@@ -856,6 +880,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "StudioLogs",
         reason: "where this install keeps its logs",
         fields: None,
+        emitter: route("/studio/logs"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/studio_logs.go",
@@ -866,6 +891,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "StudioCrash",
         reason: "one crash file the kernel left",
         fields: None,
+        emitter: route("/studio/logs"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/fail.go",
@@ -876,6 +902,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Reason",
         reason: "the refusal envelope every frontend says from",
         fields: None,
+        emitter: route("/status"),
     },
     // usage reads: GET /usage and GET /usage/upload answer these shapes, and
     // the panel's hand-written mirror is held to the kernel's by name.
@@ -888,6 +915,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UsageDay",
         reason: "one day's token and cost tally",
         fields: None,
+        emitter: route("/usage"),
     },
     ReadyPair {
         go_file: "internal/state/stats/query.go",
@@ -898,6 +926,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UsageHour",
         reason: "one hour bucket of a single-day window",
         fields: None,
+        emitter: route("/usage"),
     },
     ReadyPair {
         go_file: "internal/state/stats/query.go",
@@ -908,6 +937,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UsageModel",
         reason: "one model's slice of the window",
         fields: None,
+        emitter: route("/usage"),
     },
     ReadyPair {
         go_file: "internal/state/stats/query.go",
@@ -918,6 +948,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UsageProvider",
         reason: "one provider's slice of the window",
         fields: None,
+        emitter: route("/usage"),
     },
     ReadyPair {
         go_file: "internal/state/stats/query.go",
@@ -928,6 +959,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UsageReport",
         reason: "the window's roll-up the panel heads with",
         fields: None,
+        emitter: route("/usage"),
     },
     ReadyPair {
         go_file: "internal/state/stats/upload.go",
@@ -938,6 +970,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UploadDay",
         reason: "one day of the meter's own counts",
         fields: None,
+        emitter: route("/usage/upload"),
     },
     ReadyPair {
         go_file: "internal/state/stats/upload.go",
@@ -948,6 +981,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UploadProvider",
         reason: "one provider's metered request counts",
         fields: None,
+        emitter: route("/usage/upload"),
     },
     ReadyPair {
         go_file: "internal/state/stats/upload.go",
@@ -958,6 +992,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UploadReport",
         reason: "the upload tallies the panel reads beside usage",
         fields: None,
+        emitter: route("/usage/upload"),
     },
     // memory panel: GET /memory, /memory/save, /memory/revisions answer these,
     // and the shell's hand-written mirror is held to the kernel's by name.
@@ -970,6 +1005,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "MemoryEntry",
         reason: "one saved fact as the memory panel reads it",
         fields: None,
+        emitter: route("/memory"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/memory.go",
@@ -980,6 +1016,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "UnreadableMemory",
         reason: "one fact file that is present but could not be read",
         fields: None,
+        emitter: route("/memory"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/memory.go",
@@ -990,6 +1027,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "MemoryEdit",
         reason: "what a person may change about a saved fact",
         fields: None,
+        emitter: route("/memory/save"),
     },
     // the `[agent]` boundary panes (serve/boundary.rs), one read view each
     ReadyPair {
@@ -1001,6 +1039,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "PlanApprovalView",
         reason: "whether a submitted plan runs without the click",
         fields: None,
+        emitter: route("/plan-approval"),
     },
     ReadyPair {
         go_file: "internal/session/control/default_mode_settings.go",
@@ -1011,6 +1050,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "DefaultModeView",
         reason: "whether a new conversation starts in plan mode",
         fields: None,
+        emitter: route("/default-mode"),
     },
     ReadyPair {
         go_file: "internal/session/control/subagent_claims.go",
@@ -1021,6 +1061,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SubagentClaimsView",
         reason: "how a sub-agent without write_paths holds its claim",
         fields: None,
+        emitter: route("/subagent-claims"),
     },
     ReadyPair {
         go_file: "internal/session/control/write_lease_settings.go",
@@ -1031,6 +1072,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WriteLeaseView",
         reason: "the lease word and the wait that bounds it",
         fields: None,
+        emitter: route("/write-lease"),
     },
     // the three display panes (serve/boundary.rs), one drawing flag each
     ReadyPair {
@@ -1042,6 +1084,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ChangedFilesView",
         reason: "whether the changed-files pill is drawn above the composer",
         fields: None,
+        emitter: route("/changed-files-settings"),
     },
     ReadyPair {
         go_file: "internal/session/control/fold_work_settings.go",
@@ -1052,6 +1095,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "FoldWorkView",
         reason: "whether a turn's intermediate work folds under one line",
         fields: None,
+        emitter: route("/fold-work-settings"),
     },
     ReadyPair {
         go_file: "internal/session/control/turn_narration_settings.go",
@@ -1062,6 +1106,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "TurnNarrationView",
         reason: "how much the model says between tool calls",
         fields: None,
+        emitter: route("/turn-narration-settings"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/adjudications.go",
@@ -1072,6 +1117,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "AdjudicationItem",
         reason: "one barrier's host state, read back rather than answered",
         fields: None,
+        emitter: route("/adjudications"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/adjudications.go",
@@ -1082,6 +1128,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "AdjudicationView",
         reason: "the full replace behind adjudications_changed",
         fields: None,
+        emitter: route("/adjudications"),
     },
     // The catalogue rows `GET /skills` answers with (HOST-069).
     ReadyPair {
@@ -1093,6 +1140,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SkillEntry",
         reason: "one discoverable skill as the management pane reads it",
         fields: None,
+        emitter: route("/skills"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/skill_source.go",
@@ -1103,6 +1151,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SkillSource",
         reason: "where an installed copy came from, beside the row that cites it",
         fields: None,
+        emitter: route("/skills"),
     },
     // the network pane's read and save (GET|POST /network, hub_settings.go:31-32)
     ReadyPair {
@@ -1114,6 +1163,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "NetworkSettings",
         reason: "the proxy projection; the secret is `hasPassword`, never a field",
         fields: None,
+        emitter: route("/network"),
     },
     // HOST-080: the updater's plan, as `POST /skills/{name}/update/plan` answers it.
     ReadyPair {
@@ -1125,6 +1175,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Change",
         reason: "one file an update would touch, with the diff the pane opens",
         fields: None,
+        emitter: route("/skills/{name}/update/plan"),
     },
     ReadyPair {
         go_file: "internal/ext/skillupdate/skillupdate.go",
@@ -1135,6 +1186,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Plan",
         reason: "the whole plan the update pane shows before it applies",
         fields: None,
+        emitter: route("/skills/{name}/update/plan"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/surface_history.go",
@@ -1145,6 +1197,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SurfaceReplay",
         reason: "the surface replay the replay pane re-attaches from the wire-log read",
         fields: None,
+        emitter: route("/extensions/surfaces"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/wirelog.go",
@@ -1155,6 +1208,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "TrajectoryView",
         reason: "the trajectory read: frames plus the coverage that travels with them",
         fields: None,
+        emitter: route("/trajectory"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/history.go",
@@ -1165,6 +1219,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ToolOutputPage",
         reason: "one window onto one tool call's output, as the history carries it",
         fields: None,
+        emitter: route("/history/tool/{call}"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/history.go",
@@ -1175,6 +1230,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "HistoryToolCall",
         reason: "one call inside a history message",
         fields: None,
+        emitter: route("/history"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/history_page.go",
@@ -1185,6 +1241,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "HistoryPageResponse",
         reason: "one page of the session history listing",
         fields: None,
+        emitter: route("/history/page"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/history_page.go",
@@ -1195,6 +1252,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "HistoryPageToolContext",
         reason: "the tool context a history page carries",
         fields: None,
+        emitter: route("/history/page"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/device_registry.go",
@@ -1205,6 +1263,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "DeviceView",
         reason: "one paired device in the share pane's roster",
         fields: None,
+        emitter: route("/device"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/device_gate.go",
@@ -1215,6 +1274,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "DeviceSelf",
         reason: "the host's own device record on the pairing read",
         fields: None,
+        emitter: route("/device"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/context_window.go",
@@ -1225,6 +1285,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ContextView",
         reason: "the context-window fill the shell chrome reads",
         fields: None,
+        emitter: route("/context"),
     },
     ReadyPair {
         go_file: "internal/runtime/agent/context_breakdown.go",
@@ -1235,6 +1296,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ContextHolder",
         reason: "one message a context class is made of",
         fields: None,
+        emitter: route("/context"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/hub_tree.go",
@@ -1245,6 +1307,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "LegacySkipView",
         reason: "one 1.x session the import could not read",
         fields: None,
+        emitter: route("/tree/sessions/import-legacy"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/hub_tree.go",
@@ -1255,6 +1318,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "LegacyImportView",
         reason: "the import summary the hub pane shows",
         fields: None,
+        emitter: route("/tree/sessions/import-legacy"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/providers.go",
@@ -1265,6 +1329,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ProtocolView",
         reason: "one wire format a provider source may be saved as",
         fields: None,
+        emitter: route("/providers/protocols"),
     },
     ReadyPair {
         go_file: "internal/ext/theme/theme.go",
@@ -1275,6 +1340,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Background",
         reason: "the theme pack's background block",
         fields: None,
+        emitter: route("/themes"),
     },
     ReadyPair {
         go_file: "internal/ext/theme/theme.go",
@@ -1285,6 +1351,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SurfaceOpacities",
         reason: "the theme pack's surface opacity map",
         fields: None,
+        emitter: route("/themes"),
     },
     ReadyPair {
         go_file: "internal/ext/theme/theme.go",
@@ -1295,6 +1362,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SurfaceOpacity",
         reason: "one surface's opacity in the theme pack",
         fields: None,
+        emitter: route("/themes"),
     },
     ReadyPair {
         go_file: "internal/ext/theme/theme.go",
@@ -1305,6 +1373,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Sky",
         reason: "the theme pack's sky block",
         fields: None,
+        emitter: route("/themes"),
     },
     ReadyPair {
         go_file: "internal/ext/theme/theme.go",
@@ -1315,6 +1384,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Recipes",
         reason: "the theme pack's recipe list",
         fields: None,
+        emitter: route("/themes"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/appearance.go",
@@ -1325,6 +1395,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Appearance",
         reason: "the appearance read the studio shell renders",
         fields: None,
+        emitter: route("/appearance"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/appearance.go",
@@ -1335,6 +1406,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Wallpaper",
         reason: "the wallpaper block of the appearance read",
         fields: None,
+        emitter: route("/appearance/wallpaper"),
     },
     ReadyPair {
         go_file: "internal/state/agentpreset/catalog.go",
@@ -1345,6 +1417,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Catalog",
         reason: "the body GET /agent-presets answers",
         fields: None,
+        emitter: route("/agent-presets"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/hooks.go",
@@ -1355,6 +1428,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "HookEntry",
         reason: "one installed hook in the hook pane",
         fields: None,
+        emitter: route("/hooks"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/hooks.go",
@@ -1365,6 +1439,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "HookSource",
         reason: "one hook source the hook pane lists",
         fields: None,
+        emitter: route("/hooks"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/hooks.go",
@@ -1375,6 +1450,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "HookEventInfo",
         reason: "one hook event on the hook pane's list",
         fields: None,
+        emitter: route("/hooks"),
     },
     ReadyPair {
         go_file: "internal/ext/hook/edit.go",
@@ -1385,6 +1461,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "HookDryRun",
         reason: "the dry-run result the hook pane shows",
         fields: None,
+        emitter: route("/hooks/dry-run"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/appearance.go",
@@ -1395,6 +1472,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WallpaperLayer",
         reason: "one wallpaper layer in the appearance read",
         fields: None,
+        emitter: route("/appearance/wallpaper"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/catalog.go",
@@ -1405,6 +1483,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "DraftServer",
         reason: "the MCP add-draft the settings sheet fills in",
         fields: None,
+        emitter: route("/mcp/parse"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/provider_model_limits.go",
@@ -1415,6 +1494,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ModelLimitsView",
         reason: "the limits block of a model row",
         fields: None,
+        emitter: route("/providers"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/balance.go",
@@ -1425,6 +1505,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WalletLine",
         reason: "one currency's line on the balance read",
         fields: None,
+        emitter: route("/balance"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/balance.go",
@@ -1435,6 +1516,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WalletBody",
         reason: "the balance body the wallet pane renders",
         fields: None,
+        emitter: route("/balance"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/appearance.go",
@@ -1445,6 +1527,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Range",
         reason: "the width slider's bounds in the appearance read",
         fields: None,
+        emitter: route("/appearance"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/appearance.go",
@@ -1455,6 +1538,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "AudioTrack",
         reason: "one ambient track in the wallpaper block",
         fields: None,
+        emitter: route("/appearance/wallpaper"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/catalog.go",
@@ -1465,6 +1549,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "HeldView",
         reason: "one withheld tool on the MCP catalog's held list",
         fields: None,
+        emitter: route("/mcp"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/catalog.go",
@@ -1475,6 +1560,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "RiskView",
         reason: "one risk the add-draft confirmation names",
         fields: None,
+        emitter: route("/mcp/parse"),
     },
     ReadyPair {
         go_file: "internal/ext/plugin/install.go",
@@ -1485,6 +1571,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "InstallView",
         reason: "what the install did with a drafted server",
         fields: None,
+        emitter: route("/mcp/install"),
     },
     // The same price body is mirrored twice: `provider.ts:ModelRate` reads the
     // provenance pair too, while `model.ts:ModelPrice` carries only the four
@@ -1498,6 +1585,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ModelPriceView",
         reason: "model price; subset the model row quotes from",
         fields: Some(&["input", "output", "cacheHit", "currency"]),
+        emitter: route("/providers"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/provider_presets.go",
@@ -1508,6 +1596,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "PresetView",
         reason: "one curated source on the presets list",
         fields: None,
+        emitter: route("/providers/presets"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/provider_check.go",
@@ -1518,6 +1607,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "CheckView",
         reason: "what re-probing a saved source found",
         fields: None,
+        emitter: route("/providers/check"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/providers.go",
@@ -1528,6 +1618,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "RemovalView",
         reason: "what a removal moved or cleared",
         fields: None,
+        emitter: route("/providers/remove"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/provider_edit.go",
@@ -1538,6 +1629,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "EditBody",
         reason: "the whole edit the connection panel sends",
         fields: None,
+        emitter: route("/providers/edit"),
     },
     // The idle-archiving pane's read (HOST-084): `GET`/`POST /auto-archive`.
     ReadyPair {
@@ -1549,6 +1641,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "AutoArchiveSettings",
         reason: "the pane's four keys, all of which the shell reads and sends",
         fields: None,
+        emitter: route("/auto-archive"),
     },
     // The workspace-roots view (W4): the GET /workspace/roots read and the
     // edit answers over serve/src/workspace_roots.rs, whose view carries
@@ -1563,6 +1656,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WorkspaceRootsView",
         reason: "the workspace-roots read and edit answers",
         fields: None,
+        emitter: route("/workspace/roots"),
     },
     // The six machine-config settings panes (HOST-085). The kernel views are
     // the pane modules' `*View` structs in settings_panes.rs; the shell mirror
@@ -1576,6 +1670,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "PersonaView",
         reason: "the persona pane's five keys, presets included",
         fields: None,
+        emitter: route("/persona"),
     },
     ReadyPair {
         go_file: "internal/runtime/persona/presets.go",
@@ -1586,6 +1681,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "PersonaPresetView",
         reason: "the preset cards the persona page fills the editor from",
         fields: None,
+        emitter: route("/persona"),
     },
     ReadyPair {
         go_file: "internal/session/control/ask_timeout.go",
@@ -1596,6 +1692,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "AskTimeoutView",
         reason: "the ask-timeout pane's six keys, `invalid` sent only when set",
         fields: None,
+        emitter: route("/ask-timeout"),
     },
     ReadyPair {
         go_file: "internal/session/control/session_ref_settings.go",
@@ -1606,6 +1703,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SessionRefView",
         reason: "the session-reference pane's five keys",
         fields: None,
+        emitter: route("/session-ref-settings"),
     },
     ReadyPair {
         go_file: "internal/session/control/progress_watch_settings.go",
@@ -1616,6 +1714,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ProgressWatchView",
         reason: "the progress-watch pane's six keys, defaults resolved",
         fields: None,
+        emitter: route("/progress-watch"),
     },
     ReadyPair {
         go_file: "internal/session/control/feedback_level_notice.go",
@@ -1626,6 +1725,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "FeedbackNoticesView",
         reason: "the feedback-notices toggle's two keys",
         fields: None,
+        emitter: route("/feedback-level-notices"),
     },
     ReadyPair {
         go_file: "internal/session/control/changed_settings.go",
@@ -1636,6 +1736,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ChangedSettingsView",
         reason: "the changed-from-defaults list's two keys",
         fields: None,
+        emitter: route("/settings-changed"),
     },
     // The tool-boundary panes (HOST-086). Go's read is the registry catalogue
     // beside the user file's removals; this build answers the removals alone
@@ -1650,6 +1751,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ToolSettingsView",
         reason: "the tools pane's list and the file it reads",
         fields: None,
+        emitter: route("/tools"),
     },
     ReadyPair {
         go_file: "internal/session/control/tool_settings.go",
@@ -1660,6 +1762,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ToolSettingView",
         reason: "one removal row, the requirement fields sent only when set",
         fields: None,
+        emitter: route("/tools"),
     },
     ReadyPair {
         go_file: "internal/session/control/config_problem.go",
@@ -1670,6 +1773,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ConfigProblemView",
         reason: "the file the loader refused, mirrored field for field",
         fields: None,
+        emitter: route("/config/problem"),
     },
     // Go's repair handler sends a map literal (config_file.go:36-38), so the
     // go side is named after the handler, not a struct the tree declares.
@@ -1682,6 +1786,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ConfigRepairView",
         reason: "the backup the repair kept and the problem that is left",
         fields: None,
+        emitter: route("/config/repair"),
     },
     // The window/desktop config panes (HOST-088). The kernel views are the
     // `*View` structs in window_panes.rs; the shell mirrors in port.ts and
@@ -1695,6 +1800,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "TrayPrefsView",
         reason: "the tray pane's three keys, `live` the launch's own answer",
         fields: None,
+        emitter: route("/tray/prefs"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/notifications.go",
@@ -1705,6 +1811,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "NotifyPrefsView",
         reason: "the notification pane's seven switches and the phone half",
         fields: None,
+        emitter: route("/notifications"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/notifications.go",
@@ -1715,6 +1822,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "PhoneNotifyPrefsView",
         reason: "the phone half's four keys",
         fields: None,
+        emitter: route("/notifications"),
     },
     ReadyPair {
         go_file: "internal/session/control/observability_settings.go",
@@ -1725,6 +1833,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ObservabilitySettingsView",
         reason: "the trace-export pane's eight keys, `headerEnvSet` computed",
         fields: None,
+        emitter: route("/observability"),
     },
     ReadyPair {
         go_file: "internal/session/control/mods.go",
@@ -1735,6 +1844,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ModsSettingsView",
         reason: "the mods pane's five keys, `available` false until a runner exists",
         fields: None,
+        emitter: route("/mods/settings"),
     },
     ReadyPair {
         go_file: "internal/session/control/web_access_settings.go",
@@ -1745,6 +1855,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WebAccessView",
         reason: "the web-access pane's eleven keys, the catalogues computed",
         fields: None,
+        emitter: route("/web-access-settings"),
     },
     // The two POST bodies are `Partial<Pick<...>>` aliases on the shell side,
     // which the parser cannot read through, so each pair names the parent
@@ -1765,6 +1876,7 @@ pub(crate) const READY: &[ReadyPair] = &[
             "headerEnv",
             "serviceName",
         ]),
+        emitter: route("/observability"),
     },
     ReadyPair {
         go_file: "internal/session/control/web_access_settings.go",
@@ -1782,6 +1894,7 @@ pub(crate) const READY: &[ReadyPair] = &[
             "fetch_paid_allowed",
             "video_url_passthrough",
         ]),
+        emitter: route("/web-access-settings"),
     },
     // The cross-project move's answer (HOST-092): Go writes the two names as
     // an anonymous map in `moveSessionTo`; the shell's interface and the
@@ -1795,6 +1908,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "MoveToResult",
         reason: "the move's arrived path and whether the original went with it",
         fields: None,
+        emitter: route("/tree/sessions/move-to"),
     },
     // The naming route's answer (HOST-093): Go writes it as an anonymous struct
     // in `autoNameSession`; the shell's interface and the serve struct carry the
@@ -1808,6 +1922,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "AutoNameResult",
         reason: "the title the model gave the conversation",
         fields: None,
+        emitter: route("/tree/sessions/auto-name"),
     },
     // The workspace file surface (HOST-094): the read/save round trip, the ref the
     // preview pane sends, the descriptor it reads back, and the explorer listing.
@@ -1820,6 +1935,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WorkspaceFile",
         reason: "the file read/save round trip (GET/PUT /workspace/file)",
         fields: None,
+        emitter: route("/workspace/file"),
     },
     ReadyPair {
         go_file: "internal/base/workspacefile/file.go",
@@ -1830,6 +1946,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "FileRef",
         reason: "one workspace file: a slash path and an optional granted root",
         fields: None,
+        emitter: route("/workspace/file"),
     },
     ReadyPair {
         go_file: "internal/base/workspacefile/file.go",
@@ -1840,6 +1957,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "PreviewInfo",
         reason: "the preview descriptor behind GET /workspace/preview/info",
         fields: None,
+        emitter: route("/workspace/preview/info"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/workspace_listing.go",
@@ -1850,6 +1968,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WorkspaceListing",
         reason: "the explorer's two sorted lists (GET /workspace/files)",
         fields: None,
+        emitter: route("/workspace/files"),
     },
     // The schedules board answers, live on the serve surface since the
     // /schedules family mounted (serve/schedule_routes.rs); the Rust side is
@@ -1863,6 +1982,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ScheduleDraft",
         reason: "the draft body of POST /schedules/preview and /schedules",
         fields: None,
+        emitter: route("/schedules"),
     },
     ReadyPair {
         go_file: "internal/session/control/schedules.go",
@@ -1873,6 +1993,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ScheduleView",
         reason: "one schedule as the board and the creation answer render it",
         fields: None,
+        emitter: route("/schedules"),
     },
     ReadyPair {
         go_file: "internal/session/control/schedules.go",
@@ -1883,6 +2004,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ScheduleRunView",
         reason: "one fired run row of GET /schedules",
         fields: None,
+        emitter: route("/schedules/result"),
     },
     ReadyPair {
         go_file: "internal/session/control/schedules.go",
@@ -1893,6 +2015,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SchedulePolicyView",
         reason: "the policy figures the board renders",
         fields: None,
+        emitter: route("/schedules"),
     },
     ReadyPair {
         go_file: "internal/session/control/schedules.go",
@@ -1903,6 +2026,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ScheduleBoard",
         reason: "the GET /schedules answer and every mutation re-render",
         fields: None,
+        emitter: route("/schedules"),
     },
     ReadyPair {
         go_file: "internal/session/control/schedules.go",
@@ -1913,6 +2037,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ScheduleFolder",
         reason: "one trusted folder candidate of the board",
         fields: None,
+        emitter: route("/schedules"),
     },
     ReadyPair {
         go_file: "internal/session/control/schedules.go",
@@ -1923,6 +2048,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ScheduleCurrent",
         reason: "the current workspace with its trust decision",
         fields: None,
+        emitter: route("/schedules"),
     },
     ReadyPair {
         go_file: "internal/session/control/schedules.go",
@@ -1933,6 +2059,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SchedulePreview",
         reason: "the POST /schedules/preview answer, carrying the confirm token",
         fields: None,
+        emitter: route("/schedules/preview"),
     },
     ReadyPair {
         go_file: "internal/session/control/schedules.go",
@@ -1943,6 +2070,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "SchedulePendingView",
         reason: "a queued run the board lists",
         fields: None,
+        emitter: route("/schedules"),
     },
     ReadyPair {
         go_file: "internal/session/control/schedules.go",
@@ -1953,6 +2081,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ScheduleResultView",
         reason: "the GET /schedules/result answer",
         fields: None,
+        emitter: route("/schedules/result"),
     },
     // The branch, commit-file and change views are the element types the mounted
     // workspace git reads serialize, so each pair is a live response, not a
@@ -1966,6 +2095,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Branch",
         reason: "one local branch of the branch menu, from git's own refs",
         fields: None,
+        emitter: route("/workspace/branches"),
     },
     ReadyPair {
         go_file: "internal/platform/gitstatus/commitdetail.go",
@@ -1976,6 +2106,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "CommitFile",
         reason: "one path a commit changed, inside the commit-files listing",
         fields: None,
+        emitter: route("/git/commit"),
     },
     ReadyPair {
         go_file: "internal/platform/gitstatus/gitstatus.go",
@@ -1986,6 +2117,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "Change",
         reason: "one porcelain path with its numstat, inside the changes listing",
         fields: None,
+        emitter: route("/changes"),
     },
     // The five envelopes the serve git mount answers. Go writes the changes and
     // diff answers as anonymous structs inline in their handlers, so those two
@@ -1999,6 +2131,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ChangesView",
         reason: "the whole GET /changes answer: the repo flag plus the changed paths",
         fields: None,
+        emitter: route("/changes"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/changes.go",
@@ -2009,6 +2142,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ChangeDiffView",
         reason: "the whole diff answer of GET /changes/diff and GET /git/commit/diff",
         fields: None,
+        emitter: route("/changes/diff"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/changes.go",
@@ -2019,6 +2153,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WorkspaceGitView",
         reason: "the whole GET /workspace/git answer: identity, counts, refusal cause",
         fields: None,
+        emitter: route("/workspace/git"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/branch.go",
@@ -2029,6 +2164,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "BranchesView",
         reason: "the whole GET /workspace/branches answer: repo flag plus the branch list",
         fields: None,
+        emitter: route("/workspace/branches"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/git_commit_detail.go",
@@ -2039,6 +2175,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "CommitFilesView",
         reason: "the whole GET /git/commit answer: repo flag, files, truncation",
         fields: None,
+        emitter: route("/git/commit"),
     },
     ReadyPair {
         go_file: "internal/platform/terminal/terminal.go",
@@ -2049,6 +2186,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "TerminalInfo",
         reason: "one row of GET /terminals, from the pane registry",
         fields: None,
+        emitter: route("/terminals"),
     },
     ReadyPair {
         go_file: "internal/platform/terminal/shells.go",
@@ -2059,6 +2197,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ShellChoice",
         reason: "one interpreter of GET /terminals/shells",
         fields: None,
+        emitter: route("/terminals/shells"),
     },
     // The composer's chip interface is the three names it writes; the kernel's
     // body struct also accepts the two stored names the Go shape carried, so the
@@ -2072,6 +2211,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "ChipBody",
         reason: "POST /inbox/items: the chip's three sent names",
         fields: Some(&["name", "kind", "offset"]),
+        emitter: route("/inbox/items"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/todos.go",
@@ -2082,6 +2222,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "TodoItem",
         reason: "GET /todos row; step_id stays a model-visible identity",
         fields: Some(&["content", "status", "activeForm", "level"]),
+        emitter: route("/todos"),
     },
     ReadyPair {
         go_file: "internal/session/control/provider_health.go",
@@ -2092,6 +2233,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "HealthSettingsView",
         reason: "GET/POST /providers/health/settings is this pane's read-back verbatim",
         fields: None,
+        emitter: route("/providers/health/settings"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/terminals.go",
@@ -2102,6 +2244,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "TerminalFrame",
         reason: "the /terminals/{id}/stream SSE frame: kind, base64 payload, exit code",
         fields: None,
+        emitter: route("/terminals/{terminal}/stream"),
     },
     ReadyPair {
         go_file: "internal/platform/worktree/source.go",
@@ -2112,6 +2255,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WorktreeSource",
         reason: "one branch a delivery worktree can start from",
         fields: None,
+        emitter: route("/workspace/worktree-sources"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/workspace_source.go",
@@ -2122,6 +2266,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WorktreeSources",
         reason: "the isolation read behind GET /workspace/worktree-sources",
         fields: None,
+        emitter: route("/workspace/worktree-sources"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/workspace_source.go",
@@ -2132,6 +2277,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WorktreeSelection",
         reason: "the branch choice a switch body or a preparation carries",
         fields: None,
+        emitter: route("/workspace/prepare"),
     },
     ReadyPair {
         go_file: "internal/session/control/workspace_preparation.go",
@@ -2142,6 +2288,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "WorktreePreparation",
         reason: "one worktree attempt's status, polled by the setup flow",
         fields: None,
+        emitter: route("/workspace/prepare"),
     },
     // HOST-098: the storage pane's rows, mounted by `GET /storage`,
     // `POST /storage/plan` and `POST /storage/move`.
@@ -2154,6 +2301,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "StorageRoot",
         reason: "one surveyed root: measured bytes, whether it can move, and why not",
         fields: None,
+        emitter: route("/storage"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/storage.go",
@@ -2164,6 +2312,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "StorageMove",
         reason: "the move in flight, as the polled read reports it",
         fields: None,
+        emitter: route("/storage/move"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/storage.go",
@@ -2174,6 +2323,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "StorageRefusal",
         reason: "one objection to a move: the code a client branches on, the sentence it shows",
         fields: None,
+        emitter: route("/storage/plan"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/storage.go",
@@ -2184,6 +2334,7 @@ pub(crate) const READY: &[ReadyPair] = &[
         rust_type: "StoragePlan",
         reason: "what a move would cost, answered before any of it is done",
         fields: None,
+        emitter: route("/storage/plan"),
     },
 ];
 
@@ -2253,6 +2404,63 @@ pub(crate) const RETIRED: &[RetiredRow] = &[
 /// declared so the gate can say so explicitly; flip the row to [`READY`] when
 /// the Rust struct lands.
 pub(crate) const PENDING: &[PendingRow] = &[
+    // The shell drives `/peers*` through sse_boundary.ts, which serve does not
+    // mount, and no mounted body or frame answers with these shapes.
+    PendingRow {
+        go_file: "internal/session/control/peer_mail_send.go",
+        go_type: "PeerView",
+        ts_file: BOUNDARY,
+        ts_type: "PeerView",
+    },
+    PendingRow {
+        go_file: "internal/session/control/peer_mail_send.go",
+        go_type: "PeerReceipt",
+        ts_file: BOUNDARY,
+        ts_type: "PeerReceipt",
+    },
+    // `/rewind/undo` is unmounted the same way, and `available_undo` reaches no
+    // handler: only `RewindResult` rides a mounted answer.
+    PendingRow {
+        go_file: "internal/state/checkpoint/types.go",
+        go_type: "RewindUndo",
+        ts_file: SESSION,
+        ts_type: "RewindUndo",
+    },
+    // These five frame kinds are in the taxonomy and in serve's wire log, and no
+    // kernel module builds the payload: `Payload::{CompletionSummary, TodoProgress,
+    // ProgressWatch, WorkspaceLeaseEvent, GraphDelta}` appear only in contract/tests.
+    PendingRow {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "CompletionSummary",
+        ts_file: WIRE,
+        ts_type: "CompletionSummary",
+    },
+    PendingRow {
+        go_file: "internal/contract/eventwire/wire.go",
+        go_type: "TodoProgress",
+        ts_file: WIRE,
+        ts_type: "TodoProgress",
+    },
+    PendingRow {
+        go_file: "internal/contract/eventwire/progress_watch.go",
+        go_type: "ProgressWatch",
+        ts_file: WIRE,
+        ts_type: "ProgressWatch",
+    },
+    PendingRow {
+        go_file: "internal/contract/eventwire/workspace_lease.go",
+        go_type: "WorkspaceLease",
+        ts_file: LEASE,
+        ts_type: "WorkspaceLease",
+    },
+    // `state/execution.ts:73` applies a `graph_delta` frame; the graph the shell
+    // rebuilds comes from the mounted `/execution-graph` answer instead.
+    PendingRow {
+        go_file: "internal/contract/agentgraph/graph.go",
+        go_type: "Delta",
+        ts_file: WIRE,
+        ts_type: "GraphDelta",
+    },
     PendingRow {
         go_file: "internal/frontend/serve/side.go",
         go_type: "SideProgress",

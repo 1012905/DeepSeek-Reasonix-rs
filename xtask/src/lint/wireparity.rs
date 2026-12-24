@@ -14,14 +14,324 @@
 //!
 //! The scanner keeps no parser dependency: it reads the declaration's shape
 //! from the source text, the way the Go rule did.
+//!
+//! A READY row also names the surface that carries its bytes. Two declarations
+//! can agree field-for-field while nothing mounted ever sends them, so an
+//! unreachable surface is reported beside the shapes.
 
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 use super::Finding;
+use super::wireparity_table;
 
 pub const RULE: &str = "wire-parity";
+
+/// Where the kernel declares the frame kinds it emits, in iota order.
+const KIND_FILE: &str = "Core/crates/contract/src/event.rs";
+const KIND_MARKER: &str = "WIRE_NAMES";
+
+/// The modules that write frame kinds, each naming them in a `pub const` so the
+/// claim is a declaration rather than a search: a kind in the taxonomy that no
+/// producer names is a frame this tree can describe and never send.
+const KIND_WRITERS: [&str; 2] = [
+    "Core/crates/agent/src/sink.rs",
+    "Core/crates/ext/src/uihub.rs",
+];
+
+/// The surface a READY row claims carries its bytes to the shell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Emitter {
+    /// An HTTP route pattern, spelled as the kernel's `.route("…")` literal so
+    /// the claim resolves through the mounted inventory `cargo xtask ports`
+    /// reads. A family the composition root never merges cannot carry a row.
+    Route(&'static str),
+    /// An event-wire frame kind: the SSE stream's payload tag, which the ACP
+    /// surface projects as its notification for the same turn event.
+    Frame(&'static str),
+    /// A card assembled by hand rather than serialized from a route body: it
+    /// arrives under `frame`, and `site` is the kernel file shaping its bytes.
+    Card {
+        frame: &'static str,
+        site: &'static str,
+    },
+}
+
+impl Emitter {
+    /// The claim as the finding states it.
+    fn claim(&self) -> String {
+        match self {
+            Emitter::Route(pattern) => format!("route {pattern:?}"),
+            Emitter::Frame(kind) => format!("frame kind {kind:?}"),
+            Emitter::Card { frame, site } => {
+                format!("frame kind {frame:?} shaped at {site:?}")
+            }
+        }
+    }
+}
+
+/// Why a surface claim does not hold: three absences a reader must not have to
+/// tell apart from one another by their sentences.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SurfaceGap {
+    /// The pattern is not in the mounted inventory.
+    Unmounted(&'static str),
+    /// The kind is not one the kernel declares it emits.
+    UnknownKind(&'static str),
+    /// The kind is in the taxonomy and no producer module names it.
+    Unproduced(&'static str),
+    /// The named site never shapes the row's type.
+    NoShapeAtSite {
+        site: &'static str,
+        type_name: String,
+    },
+    /// The authority could not be read, so the claim is unproven, not false.
+    AuthorityUnavailable(&'static str),
+}
+
+fn locked<T>(slot: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    slot.lock().ok()
+}
+
+/// Routes the assembled router mounts, read through the same walk `cargo xtask
+/// ports` reads so the two gates cannot disagree about what is mounted. Cached
+/// per root: the table asks once per row and the walk reads every serve source.
+fn mounted_routes(root: &Path) -> Result<BTreeSet<String>, ()> {
+    static CACHE: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
+    let key = root.display().to_string();
+    if let Some(guard) = locked(&CACHE)
+        && let Some(routes) = guard.get(&key)
+    {
+        return Ok(routes.clone());
+    }
+    let routes = crate::ports::host_scan(root).map_err(|_| ())?.routes;
+    locked(&CACHE).ok_or(())?.insert(key, routes.clone());
+    Ok(routes)
+}
+
+/// The frame kinds the kernel declares, read out of its own bracket group so a
+/// commented-out or quoted copy cannot stand in for the declaration.
+fn frame_kinds(root: &Path) -> Result<BTreeSet<String>, ()> {
+    static CACHE: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
+    let key = root.display().to_string();
+    if let Some(guard) = locked(&CACHE)
+        && let Some(kinds) = guard.get(&key)
+    {
+        return Ok(kinds.clone());
+    }
+    let source = fs::read_to_string(root.join(KIND_FILE)).map_err(|_| ())?;
+    let group = declared_group(&source, KIND_MARKER).ok_or(())?;
+    let kinds: BTreeSet<String> = string_literals(&source[group.0..group.1])
+        .into_iter()
+        .collect();
+    if kinds.is_empty() {
+        return Err(());
+    }
+    locked(&CACHE).ok_or(())?.insert(key, kinds.clone());
+    Ok(kinds)
+}
+
+/// The frame kinds a kernel module declares it writes: the value of every
+/// `pub const …: &str = "…"` in the producer modules.
+fn written_kinds(root: &Path) -> Result<BTreeSet<String>, ()> {
+    let mut out = BTreeSet::new();
+    for file in KIND_WRITERS {
+        let source = fs::read_to_string(root.join(file)).map_err(|_| ())?;
+        for line in source.lines() {
+            let Some(rest) = line.trim_start().strip_prefix("pub const") else {
+                continue;
+            };
+            let Some((_, value)) = rest.split_once("= \"") else {
+                continue;
+            };
+            if let Some(end) = value.find('"') {
+                out.insert(value[..end].to_string());
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err(());
+    }
+    Ok(out)
+}
+
+/// The `[ … ]` group a `const NAME … = [ … ]` declares, as the byte range of its
+/// contents. A doc link or a read of the table is not its declaration, so only a
+/// `const` heading resolves the authority.
+fn declared_group(source: &str, name: &str) -> Option<(usize, usize)> {
+    let word = |ch: Option<char>| ch.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut at = 0;
+    while let Some(start) = find_word(source, name, at) {
+        at = start + name.len();
+        let left = source[..start].trim_end();
+        if !left.ends_with("const") || word(left[..left.len() - 5].chars().next_back()) {
+            continue;
+        }
+        let equals = source[at..].find('=')? + at;
+        let open = source[equals..].find('[')? + equals;
+        let mut depth = 0usize;
+        for (offset, ch) in source[open..].char_indices() {
+            match ch {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((open + 1, open + offset));
+                    }
+                }
+                _ => {}
+            }
+        }
+        return None;
+    }
+    None
+}
+
+/// A standalone identifier at or after `from`, matched outside any surrounding word.
+fn find_word(source: &str, want: &str, from: usize) -> Option<usize> {
+    let word = |ch: Option<char>| ch.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut at = from;
+    while let Some(found) = source[at..].find(want) {
+        let start = at + found;
+        let before = source[..start].chars().next_back();
+        let after = source[start + want.len()..].chars().next();
+        if !word(before) && !word(after) {
+            return Some(start);
+        }
+        at = start + 1;
+    }
+    None
+}
+
+/// The double-quoted literals in a slice, with the quotes removed.
+fn string_literals(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('"') {
+        rest = &rest[open + 1..];
+        let Some(close) = rest.find('"') else { break };
+        out.push(rest[..close].to_string());
+        rest = &rest[close + 1..];
+    }
+    out
+}
+
+/// Whether this source shapes `type_name`'s bytes: a struct literal, a generic
+/// occurrence, or an ascription. Declaring, importing or naming a type in prose is
+/// not handling what arrives as it, so those positions are excluded.
+fn shapes_type(source: &str, type_name: &str) -> bool {
+    const DECLARATIONS: [&str; 5] = ["struct", "enum", "union", "impl", "type"];
+    let word = |ch: Option<char>| ch.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") || trimmed.starts_with('*') {
+            continue;
+        }
+        let mut at = 0;
+        while let Some(found) = trimmed[at..].find(type_name) {
+            let start = at + found;
+            let left = trimmed[..start].trim_end();
+            let right = trimmed[start + type_name.len()..].trim_start();
+            at = start + type_name.len();
+            let keyword = left.rsplit(char::is_whitespace).next().unwrap_or("");
+            let path = left.ends_with('.') || left.ends_with("::");
+            let standalone =
+                !word(trimmed[..start].chars().next_back()) && !word(right.chars().next());
+            let built = right.starts_with('{') && !DECLARATIONS.contains(&keyword) && !path;
+            let marked = left.ends_with("<&")
+                || left.ends_with('<')
+                || left.ends_with(": &")
+                || (left.ends_with(':') && !path);
+            if standalone && (built || marked) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Judge one row's surface claim against the authorities. `None` means the claim
+/// holds: something mounted really carries these bytes.
+pub fn surface_gap(root: &Path, emitter: &Emitter, type_name: &str) -> Option<SurfaceGap> {
+    match emitter {
+        Emitter::Route(pattern) => match mounted_routes(root) {
+            Err(()) => Some(SurfaceGap::AuthorityUnavailable("mounted-route inventory")),
+            Ok(routes) if routes.contains(&crate::ports::canonical(pattern)) => None,
+            Ok(_) => Some(SurfaceGap::Unmounted(pattern)),
+        },
+        Emitter::Frame(kind) => kind_gap(root, kind),
+        Emitter::Card { frame, site } => {
+            if let Some(gap) = kind_gap(root, frame) {
+                return Some(gap);
+            }
+            match fs::read_to_string(root.join(site)) {
+                Err(_) => Some(SurfaceGap::AuthorityUnavailable(site)),
+                Ok(source) if shapes_type(&source, type_name) => None,
+                Ok(_) => Some(SurfaceGap::NoShapeAtSite {
+                    site,
+                    type_name: type_name.to_string(),
+                }),
+            }
+        }
+    }
+}
+
+fn kind_gap(root: &Path, kind: &'static str) -> Option<SurfaceGap> {
+    match frame_kinds(root) {
+        Err(()) => Some(SurfaceGap::AuthorityUnavailable("frame-kind taxonomy")),
+        Ok(kinds) if !kinds.contains(kind) => Some(SurfaceGap::UnknownKind(kind)),
+        Ok(_) => match written_kinds(root) {
+            Err(()) => Some(SurfaceGap::AuthorityUnavailable("frame-kind writers")),
+            Ok(written) if written.contains(kind) => None,
+            Ok(_) => Some(SurfaceGap::Unproduced(kind)),
+        },
+    }
+}
+
+/// The surface finding for one row, which is owed whether or not its shapes agree:
+/// an agreeing pair on an unmounted surface is the finding this gate exists to
+/// catch, and the shapes tell a reader nothing about it.
+fn surface_findings(root: &Path, pair: &PairView, emitter: &Emitter) -> Vec<Finding> {
+    let Some(gap) = surface_gap(root, emitter, pair.rust_type) else {
+        return Vec::new();
+    };
+    let message = match &gap {
+        SurfaceGap::Unmounted(pattern) => format!(
+            "{} claims {pattern:?}, which the assembled router does not mount: the pair's \
+             shapes agreeing is not a wire",
+            pair.rust_type
+        ),
+        SurfaceGap::UnknownKind(kind) => format!(
+            "{} claims frame kind {kind:?}, which the kernel's declared taxonomy does not \
+             list",
+            pair.rust_type
+        ),
+        SurfaceGap::Unproduced(kind) => format!(
+            "{} claims frame kind {kind:?}, which the taxonomy lists and no producer \
+             module names: a describable frame is not a sent one",
+            pair.rust_type
+        ),
+        SurfaceGap::NoShapeAtSite { site, type_name } => format!(
+            "{} claims a card shaped at {site:?}, which never handles {type_name} as a value",
+            pair.rust_type
+        ),
+        SurfaceGap::AuthorityUnavailable(authority) => format!(
+            "{} claims {} and {authority} cannot be read, so the claim is unproven",
+            pair.rust_type,
+            emitter.claim()
+        ),
+    };
+    vec![Finding {
+        file: pair.rust_file.to_string(),
+        line: 1,
+        rule: RULE,
+        message,
+        weight: 1,
+    }]
+}
 
 /// Wire view of one Rust struct: what it serializes and what it accepts.
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -483,9 +793,25 @@ pub struct PairView<'a> {
     pub fields: Option<&'a [&'static str]>,
 }
 
+/// The table row a pair was built from, so its surface claim is judged with its
+/// shapes. A pair no row carries is a scanner fixture with no surface to claim.
+fn row_for(pair: &PairView) -> Option<&'static wireparity_table::ReadyPair> {
+    wireparity_table::READY.iter().find(|row| {
+        row.go_file == pair.go_file
+            && row.go_type == pair.go_type
+            && row.ts_file == pair.ts_file
+            && row.ts_type == pair.ts_type
+            && row.rust_file == pair.rust_file
+            && row.rust_type == pair.rust_type
+    })
+}
+
 /// Run both directions for one resolved pair.
 pub fn compare_pair(root: &Path, pair: &PairView) -> Vec<Finding> {
     let mut out = Vec::new();
+    if let Some(row) = row_for(pair) {
+        out.extend(surface_findings(root, pair, &row.emitter));
+    }
     let rust_source = match fs::read_to_string(root.join(pair.rust_file)) {
         Ok(source) => source,
         Err(_) => {
@@ -1056,6 +1382,145 @@ export interface Outer extends Base {
             unread.is_empty(),
             "uncompared READY pairs:\n{}",
             unread.join("\n")
+        );
+    }
+
+    fn root() -> std::path::PathBuf {
+        crate::manifest::repo_root()
+    }
+
+    #[test]
+    fn a_route_outside_the_mounted_inventory_is_a_gap() {
+        let gap = surface_gap(
+            &root(),
+            &Emitter::Route("/history/nothing"),
+            "HistoryToolCall",
+        );
+        assert_eq!(gap, Some(SurfaceGap::Unmounted("/history/nothing")));
+    }
+
+    /// The claim resolves through the same walk `cargo xtask ports` reads, so the
+    /// two gates cannot disagree about what the composition root mounts.
+    #[test]
+    fn a_mounted_route_carries_its_row() {
+        assert_eq!(
+            surface_gap(
+                &root(),
+                &Emitter::Route("/history/tool/{call}"),
+                "ToolOutputPage"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_frame_kind_the_kernel_never_declares_is_a_gap() {
+        let gap = surface_gap(&root(), &Emitter::Frame("turn_finished"), "Tool");
+        assert_eq!(gap, Some(SurfaceGap::UnknownKind("turn_finished")));
+    }
+
+    #[test]
+    fn a_declared_frame_kind_carries_its_row() {
+        assert_eq!(
+            surface_gap(&root(), &Emitter::Frame("tool_result"), "Tool"),
+            None
+        );
+    }
+
+    /// A kind the taxonomy carries and no producer module names is describable but
+    /// unsent: the difference between a wire and a fixture.
+    #[test]
+    fn a_taxonomy_kind_no_producer_names_is_a_gap() {
+        let gap = surface_gap(&root(), &Emitter::Frame("graph_delta"), "Delta");
+        assert_eq!(gap, Some(SurfaceGap::Unproduced("graph_delta")));
+    }
+
+    #[test]
+    fn a_site_that_never_shapes_the_type_is_a_gap() {
+        let gap = surface_gap(
+            &root(),
+            &Emitter::Card {
+                frame: "tool_result",
+                site: KIND_FILE,
+            },
+            "NothingBuiltHere",
+        );
+        assert_eq!(
+            gap,
+            Some(SurfaceGap::NoShapeAtSite {
+                site: KIND_FILE,
+                type_name: "NothingBuiltHere".to_string(),
+            })
+        );
+    }
+
+    /// An unreadable authority is reported as unproven, never as a satisfied claim:
+    /// a gate that goes quiet when it cannot read is a gate that passes anything.
+    #[test]
+    fn an_unreadable_authority_stays_unproven() {
+        let gap = surface_gap(
+            &root(),
+            &Emitter::Card {
+                frame: "tool_result",
+                site: "Core/crates/contract/src/nowhere.rs",
+            },
+            "Tool",
+        );
+        assert_eq!(
+            gap,
+            Some(SurfaceGap::AuthorityUnavailable(
+                "Core/crates/contract/src/nowhere.rs"
+            ))
+        );
+    }
+
+    #[test]
+    fn shaping_a_type_is_reading_it_as_a_value() {
+        let source = r#"
+pub struct Spec {
+    pub body: Vec<Node>,
+}
+impl Spec {
+    fn one() -> Spec {
+        Spec { body: Vec::new() }
+    }
+}
+fn keep(spec: &Spec) -> Result<Spec, String> { Ok(Spec::default()) }
+use crate::other::Spec;
+// Spec appears in prose only.
+"#;
+        assert!(shapes_type(source, "Spec"));
+        assert!(!shapes_type("pub struct Spec {\n}", "Spec"));
+        assert!(!shapes_type("pub enum Spec {}\nimpl Spec {}", "Spec"));
+        assert!(!shapes_type("use crate::other::Spec;\n", "Spec"));
+        assert!(!shapes_type(
+            "// Spec never appears outside prose.\n",
+            "Spec"
+        ));
+    }
+
+    /// The name table is read from its declaration: a doc link earlier in the file
+    /// must not become the group the taxonomy is taken from.
+    #[test]
+    fn the_group_read_is_the_declaration_not_the_first_mention() {
+        let source = "/// See [`NAMES`] for the table.\npub const NAMES: [&str; 2] = [\n\"a\",\n\"b\",\n];\n";
+        let group = declared_group(source, "NAMES").expect("the const group resolves");
+        assert_eq!(string_literals(&source[group.0..group.1]), ["a", "b"]);
+    }
+
+    #[test]
+    fn every_ready_row_names_a_live_surface() {
+        let unproven: Vec<String> = wireparity_table::READY
+            .iter()
+            .filter_map(|row| {
+                surface_gap(&root(), &row.emitter, row.rust_type)
+                    .map(|gap| format!("{}:{} → {gap:?}", row.rust_file, row.rust_type))
+            })
+            .collect();
+        assert!(
+            unproven.is_empty(),
+            "READY rows with no mounted emitter:\n{}",
+            unproven.join("\n")
         );
     }
 }
