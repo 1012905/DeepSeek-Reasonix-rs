@@ -773,7 +773,7 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/memory/proactive",
     },
-    // turn command verbs (routes.go:29, 46-47, 63)
+    // turn command verbs (routes.go:29, 46-47, 63, 71-72, 82)
     CensusEntry {
         family: "commands",
         methods: &["POST"],
@@ -808,6 +808,21 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "commands",
         methods: &["POST"],
         path: "/rewind/prepare",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/rewind/file/prepare",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/rewind/file/commit",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/resume",
     },
     // running tool-call stop (tool_calls.go:6)
     CensusEntry {
@@ -1345,14 +1360,14 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: thirty-six families, two hundred
-        // twenty-four mounted templates, each number the sum of the vec below.
-        // New families land here as their runtime slices do.
+        // twenty-seven mounted templates, each number the sum of the vec
+        // below. New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("auto_archive", 1),
                 ("boundary", 9),
-                ("commands", 7),
+                ("commands", 10),
                 ("events", 2),
                 ("feedback", 7),
                 ("git", 6),
@@ -1514,6 +1529,24 @@ mod tests {
                 crate::commands::command_routes(None),
                 Method::GET,
                 "/rewind/prepare",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/rewind/file/prepare",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/rewind/file/commit",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::GET,
+                "/resume",
             ),
             (
                 "tool_calls",
