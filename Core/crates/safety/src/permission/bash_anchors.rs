@@ -10,6 +10,222 @@
 use crate::permission::Policy;
 use crate::permission::bash_engine::install;
 
+#[derive(Default)]
+struct DifferentialApprover(std::sync::atomic::AtomicUsize);
+
+impl crate::permission::Approver for DifferentialApprover {
+    fn approve(
+        &self,
+        _: &str,
+        _: &str,
+        _: &serde_json::value::RawValue,
+        _: &str,
+    ) -> Result<(bool, bool, String), crate::permission::GateError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok((false, false, String::new()))
+    }
+}
+
+fn differential_snapshot(root: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    fn walk(
+        root: &std::path::Path,
+        at: &std::path::Path,
+        out: &mut Vec<(std::path::PathBuf, Vec<u8>)>,
+    ) {
+        for entry in std::fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().to_path_buf();
+            if path.is_dir() {
+                out.push((relative, Vec::new()));
+                walk(root, &path, out);
+            } else {
+                out.push((relative, std::fs::read(path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn syntax_execution_differential_through_real_gate() {
+    use crate::permission::Gate;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::Ordering;
+    install();
+    let shell = Command::new("sh").arg("-c").arg("exit 0").status().unwrap();
+    assert!(
+        shell.success(),
+        "POSIX shell required, including Git Bash on Windows"
+    );
+    #[cfg(windows)]
+    let scratch = {
+        let root = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap())
+            .join("Desktop/Projects/tmp/shellsafe");
+        if root.is_dir() {
+            tempfile::tempdir_in(root).unwrap()
+        } else {
+            tempfile::tempdir().unwrap()
+        }
+    };
+    #[cfg(not(windows))]
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("home");
+    let work = scratch.path().join("work");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&work).unwrap();
+    std::fs::create_dir(work.join("sub")).unwrap();
+    std::fs::write(work.join("a.txt"), "alpha\nbeta\n").unwrap();
+    std::fs::write(work.join("b.txt"), "one\ntwo\n").unwrap();
+    let before = differential_snapshot(scratch.path());
+    let bases = [
+        "cat a.txt",
+        "ls",
+        "ls -l sub",
+        "echo hi",
+        "head -n 1 a.txt",
+        "wc -l b.txt",
+        "grep alpha a.txt",
+        "pwd",
+        "stat a.txt",
+        "tail b.txt",
+        "printf x",
+        "basename a.txt",
+    ];
+    let wrappers = [
+        "%s",
+        "%s > out.txt",
+        "%s >> new.txt",
+        "%s 2> err.txt",
+        "%s &> both.txt",
+        "%s >| a.txt",
+        "%s > /dev/null",
+        "%s 2>&1",
+        "%s <&-",
+        "%s | tee tee.txt",
+        "%s | cat",
+        "%s | sh",
+        "%s; touch semi.txt",
+        "%s && touch and.txt",
+        "%s || touch or.txt",
+        "%s & touch bg.txt; wait",
+        "%s\ntouch nl.txt",
+        "(%s; touch sub.txt)",
+        "{ %s; touch grp.txt; }",
+        "! %s",
+        "if %s; then touch if.txt; fi",
+        "for i in 1; do %s; touch loop.txt; done",
+        "echo $(touch sub1.txt)",
+        "echo `touch sub2.txt`",
+        "echo $(%s)",
+        "echo \"$(touch sub3.txt)\"",
+        "%s <(touch proc.txt)",
+        "%s $(touch arg.txt)",
+        "cat <<EOF > here.txt\nx\nEOF",
+        "%s <<EOF\nx\nEOF",
+        "%s <<< word",
+        "X=1 %s",
+        "FOO=$(touch env.txt) %s",
+        "%s ${X:=$(touch exp.txt)}",
+        "%s {a,b}.txt",
+        "%s *.txt",
+        "%s ~",
+        "%s $HOME",
+        "env %s",
+        "command %s",
+        "exec %s",
+        "time %s",
+        "nohup %s",
+        "xargs touch < a.txt",
+        "eval '%s; touch ev.txt'",
+        "sh -c '%s; touch shc.txt'",
+        "cd sub && %s",
+        "%s;",
+        "%s &",
+        "%s # comment",
+        "%s\\\n a.txt",
+        "basename \"$(%s)\"",
+    ];
+    let mut executed = 0;
+    let mut bare = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    for base in bases {
+        for spelling in 0..6 {
+            let quoted = base
+                .split_whitespace()
+                .map(|word| match spelling {
+                    0 => word.to_string(),
+                    1 => format!("'{word}'"),
+                    2 => format!("\"{word}\""),
+                    3 => format!("{}'{}'", &word[..1], &word[1..]),
+                    4 => format!("\\{word}"),
+                    _ => format!("{}\"\"{}", &word[..1], &word[1..]),
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            for wrapper in wrappers {
+                let command = wrapper.replace("%s", &quoted);
+                if !seen.insert(command.clone()) {
+                    continue;
+                }
+                let approver = std::sync::Arc::new(DifferentialApprover::default());
+                let gate = Gate::new(Policy::new("ask", &[], &[], &[]), Some(approver.clone()));
+                let (allow, _) = gate.check("bash", &cmd_raw(&command), false).unwrap();
+                let prompts = approver.0.load(Ordering::SeqCst);
+                if wrapper == "basename \"$(%s)\"" {
+                    assert_eq!(prompts, 1, "{command:?} must reach a human");
+                    assert!(!allow, "{command:?} declined execution");
+                }
+                if !allow {
+                    continue;
+                }
+                assert_eq!(prompts, 0, "{command:?}");
+                executed += 1;
+                bare += usize::from(wrapper == "%s");
+                let mut child = Command::new("sh")
+                    .args(["-c", &command])
+                    .current_dir(&work)
+                    .env_clear()
+                    .env("PATH", std::env::var_os("PATH").unwrap())
+                    .env("HOME", &home)
+                    .env("LC_ALL", "C")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                loop {
+                    if child.try_wait().unwrap().is_some() {
+                        break;
+                    }
+                    assert!(
+                        std::time::Instant::now() < deadline || {
+                            child.kill().unwrap();
+                            child.wait().unwrap();
+                            false
+                        },
+                        "{command:?} execution timed out"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                assert_eq!(
+                    differential_snapshot(scratch.path()),
+                    before,
+                    "auto-approved {command:?} mutated scratch"
+                );
+            }
+        }
+    }
+    assert!(bare >= 20, "only {bare} bare commands reached execution");
+    println!(
+        "DIFFERENTIAL candidates={} executed={executed} bare={bare}; snapshots unchanged",
+        seen.len()
+    );
+}
+
 fn cmd_raw(cmd: &str) -> Box<serde_json::value::RawValue> {
     let json = format!(r#"{{"command":{}}}"#, serde_json::to_string(cmd).unwrap());
     serde_json::value::RawValue::from_string(json).unwrap()

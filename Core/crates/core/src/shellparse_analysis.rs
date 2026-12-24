@@ -828,6 +828,40 @@ pub fn program_name(word: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn substitution_structure_preserves_quote_context_and_inner_statement() {
+        let unquoted = parse("ls $(cat //evil/x)").unwrap();
+        let quoted = parse(r#"ls "$(cat //evil/x)""#).unwrap();
+        let WordPart::CmdSubst(inner) = &unquoted.stmts[0].words[1][0] else {
+            panic!("unquoted substitution identity");
+        };
+        assert_eq!(
+            quoted.stmts[0].words[1],
+            vec![WordPart::DblQuoted(vec![WordPart::CmdSubst(inner.clone())])]
+        );
+        let statement = parse(inner).unwrap();
+        assert_eq!(statement.stmts.len(), 1);
+        assert_eq!(
+            static_word(&statement.stmts[0].words[0]).as_deref(),
+            Some("cat")
+        );
+        assert_eq!(
+            static_word(&statement.stmts[0].words[1]).as_deref(),
+            Some("//evil/x")
+        );
+        let words = all_words(&lift(r#"ls "$(cat //evil/x)""#).unwrap()).unwrap();
+        assert!(
+            words
+                .iter()
+                .any(|word| static_word(word).as_deref() == Some("//evil/x"))
+        );
+        let backquote = parse(r#"ls "`date`""#).unwrap();
+        assert_eq!(
+            backquote.stmts[0].words[1],
+            vec![WordPart::DblQuoted(vec![WordPart::Expansion])]
+        );
+    }
+
     /// The reference reaches a substitution's parts through `syntax.Walk`
     /// (bash.go:228-231), so quoting a substitution does not hide it.
     #[test]
