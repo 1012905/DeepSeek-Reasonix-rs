@@ -306,6 +306,21 @@ impl Manager {
             self.grants.push((tool.to_owned(), subject.to_owned()));
         }
     }
+
+    /// What this session was allowed on a prompt, as the rules they stand for,
+    /// sorted so a reader sees the same order twice (Go: `sessionGrants`).
+    fn session_grants(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .grants
+            .iter()
+            .map(|(tool, subject)| {
+                reasonix_safety::permission::session_grant_rule_for_scope(tool, subject)
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
 }
 
 fn random_prefix() -> String {
@@ -581,6 +596,16 @@ impl ApprovalBroker {
     pub fn pending_prompts(&self) -> PendingPrompts {
         let _emitting = self.prompt_emit.lock().unwrap_or_else(|e| e.into_inner());
         self.snapshot_prompts()
+    }
+
+    /// What a prompt allowed for this session alone, as rule strings. Nothing
+    /// wrote these down, so a reader holding only the config file sees less
+    /// than the agent may currently do (Go: `Controller.PermissionRules`).
+    pub fn session_grants(&self) -> Vec<String> {
+        self.manager
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_grants()
     }
 
     /// Subscribes a client and reads the pending prompts as one handoff (Go
