@@ -480,11 +480,11 @@ pub mod legacy_names;
 pub use agentstate::{
     AWAIT_USER_DESCRIPTION, AWAIT_USER_NEED_LIMIT, AWAIT_USER_TOOL_NAME, AwaitTarget,
     AwaitUserError, AwaitUserHost, AwaitUserTool, CODE_IMAGE_TOO_LARGE, CODE_IMAGE_UNFIT,
-    CODE_IMAGE_UNSUPPORTED, ReadOnlyBashBlocker, ReadOnlyBashClassifier, ReadOnlyBashTool,
-    VIEW_IMAGE_DESCRIPTION, VIEW_IMAGE_MAX_BYTES, VIEW_IMAGE_TOOL_NAME, ViewImageAsset,
-    ViewImageHost, ViewImageTool, data_url, mime_supported, readonly_bash_description,
-    readonly_block_reason, render_image, render_recorded, resolve_await_target, too_large_refusal,
-    unfit_refusal, unsupported_refusal, validate_need,
+    CODE_IMAGE_UNSUPPORTED, PermissionReadOnlyBash, ReadOnlyBashBlocker, ReadOnlyBashClassifier,
+    ReadOnlyBashTool, VIEW_IMAGE_DESCRIPTION, VIEW_IMAGE_MAX_BYTES, VIEW_IMAGE_TOOL_NAME,
+    ViewImageAsset, ViewImageHost, ViewImageTool, data_url, mime_supported,
+    readonly_bash_description, readonly_block_reason, render_image, render_recorded,
+    resolve_await_target, too_large_refusal, unfit_refusal, unsupported_refusal, validate_need,
 };
 pub use conditional::{
     BilledSink, CODE_FETCH_ALL_FAILED, CODE_FETCH_INTERNAL_ADDRESS, CODE_FETCH_PAID_NEEDS_CONSENT,

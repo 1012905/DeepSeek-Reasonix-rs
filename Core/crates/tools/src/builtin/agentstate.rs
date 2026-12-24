@@ -556,11 +556,54 @@ pub fn readonly_block_reason(blocker: ReadOnlyBashBlocker) -> String {
     format!("{LEAD}{detail}{REMEDY}")
 }
 
-/// The classifier seam: `None` means the command is read-only; a blocker
-/// names what disqualified it. The real permission classifier is owned by the
-/// safety slice; this card consumes its verdict.
+/// The classifier seam: `None` means the call is a proven read; a blocker
+/// names what disqualified it. The verdict is the whole call, not the subject
+/// alone, because Go's `BashCommandIsReadOnly` also refuses a backgrounded or
+/// process-preserving run (`readonly_bash.go:31`).
 pub trait ReadOnlyBashClassifier: Send + Sync {
-    fn blocker(&self, command: &str) -> Option<ReadOnlyBashBlocker>;
+    /// Why this bash call is not a proven read, from the host's own policy.
+    fn blocker(&self, args: &Value) -> Option<ReadOnlyBashBlocker>;
+}
+
+/// The classifier over the permission layer's verdict (`reasonix-safety`), the
+/// same engine the approval gate consults, so the sub-agent wrapper can never
+/// prove a command read-only that its parent's turn would have to ask about.
+#[derive(Default)]
+pub struct PermissionReadOnlyBash;
+
+impl PermissionReadOnlyBash {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl ReadOnlyBashClassifier for PermissionReadOnlyBash {
+    fn blocker(&self, args: &Value) -> Option<ReadOnlyBashBlocker> {
+        use reasonix_safety::permission::BashApprovalBlocker;
+        let Ok(raw) = serde_json::value::RawValue::from_string(args.to_string()) else {
+            return Some(ReadOnlyBashBlocker::Default);
+        };
+        if reasonix_safety::permission::bash_command_is_read_only(&raw) {
+            return None;
+        }
+        let command = args
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        // The reason is the shape the engine saw; a command it reads but does
+        // not prove is the default case, exactly as Go's switch ends.
+        Some(
+            match reasonix_safety::permission::gate::bash_subject_approval_blocker(command) {
+                BashApprovalBlocker::InlineCode => ReadOnlyBashBlocker::InlineCode,
+                BashApprovalBlocker::NestedExecution => ReadOnlyBashBlocker::NestedExecution,
+                BashApprovalBlocker::DynamicName => ReadOnlyBashBlocker::DynamicName,
+                BashApprovalBlocker::IndirectExecution => ReadOnlyBashBlocker::IndirectExecution,
+                BashApprovalBlocker::HereDocBody => ReadOnlyBashBlocker::HereDocBody,
+                BashApprovalBlocker::Unparsable => ReadOnlyBashBlocker::Unparsable,
+                BashApprovalBlocker::None => ReadOnlyBashBlocker::Default,
+            },
+        )
+    }
 }
 
 /// The read-only bash wrapper card registered inside sub-agent boundaries.
@@ -603,18 +646,12 @@ impl Tool for ReadOnlyBashTool {
     }
 
     fn execute(&self, ctx: &CallContext, args: &Value) -> ToolResult {
-        let command = args
-            .get("command")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
         let Some(classifier) = &self.classifier else {
             return Err(invalid_err(
                 "read-only bash classifier seam is not wired in this slice",
             ));
         };
-        if let Some(blocker) = classifier.blocker(&command) {
+        if let Some(blocker) = classifier.blocker(args) {
             return Err(Box::new(crate::refusal::blocked(readonly_block_reason(
                 blocker,
             ))));
