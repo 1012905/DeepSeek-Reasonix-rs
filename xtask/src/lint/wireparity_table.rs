@@ -2755,6 +2755,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: SESSION,
         ts_type: "HistoryMessage",
     },
+    // The `/share` family is not merged into the router, so no row here names a
+    // live carrier; `ShareStatus` additionally sends `cloudDevices` and
+    // `cloudRemote`, which the mirror cannot read without a declared subset.
     PendingRow {
         go_file: "internal/frontend/serve/device_share.go",
         go_type: "ShareStatus",
