@@ -243,6 +243,32 @@ pub enum SubsystemError {
     Unsupported { name: String },
 }
 
+/// Why a pooled attach did not end in a usable connection. The dial's own class
+/// travels inside `Dial`, so a caller still tells an elapsed timeout from a
+/// refused host key; the other three say the pool, not the machine, answered.
+// Go: attach/attach.go:270 (Attach's error set) plus remote.ErrNotConnected.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PoolError {
+    /// The caller stopped waiting. Go returns `ctx.Err()` from the same place.
+    #[error("attach {host}: the caller stopped waiting")]
+    Cancelled { host: String },
+    /// The pool was closed, so nothing further is dialled through it.
+    #[error("attach {host}: the connection pool is closed")]
+    Closed { host: String },
+    /// The dial failed. A pooled failure is never cached past its waiters, so
+    /// the next attach asks again.
+    #[error("attach {host}: {source}")]
+    Dial {
+        host: String,
+        #[source]
+        source: Box<DialError>,
+    },
+    /// The session behind the entry speaks no SSH, so no channel can be opened
+    /// on it: the question the caller wanted answered was never asked.
+    #[error("attach {host}: this session lends no SSH handle")]
+    NoHandle { host: String },
+}
+
 /// Why a dial did not end in an authenticated session. Jump failures carry
 /// their hop index and label; host-key refusals keep their own identity.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

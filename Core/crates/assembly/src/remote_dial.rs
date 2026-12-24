@@ -10,15 +10,17 @@
 //! refusal codes are the reference's so a surface never gets two names for one
 //! failure.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use reasonix_remote::auth::{AuthOptions, SecretResolver};
-use reasonix_remote::connector::RusshConnector;
+use reasonix_remote::connector::{HostKeyHandler, RusshConnector};
 use reasonix_remote::dial::{Connector, DEFAULT_DIAL_TIMEOUT, EstablishedChain, dial_ssh};
-use reasonix_remote::error::{DialError, HostKeyError, ResolveError};
+use reasonix_remote::error::{DialError, HostKeyError, PoolError, ResolveError};
+use reasonix_remote::exec::{Cancel, SshRunner};
 use reasonix_remote::host::{ResolvedHost, resolve_host, resolve_jump_hosts};
 use reasonix_remote::knownhosts::HostKeyPolicy;
+use reasonix_remote::pool::{Lease, Pool};
 use reasonix_remote::sshconfig::{SshConfigSource, load_user_ssh_config};
 
 use reasonix_serve::boot::Config;
@@ -106,6 +108,49 @@ impl RemoteRefusal {
     }
 }
 
+/// Why an attach did not end on a pooled connection. A dial keeps the transport's
+/// own class through the projection `connect` already uses, so one failure never
+/// has two names; the last three arms say the pool answered, not the machine.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AttachError {
+    #[error(transparent)]
+    Resolve(RemoteRefusal),
+    #[error(transparent)]
+    Dial(RemoteRefusal),
+    #[error("remote.cancelled: {name} was still being attached when the caller stopped waiting")]
+    Cancelled { name: String },
+    #[error("remote.pool_closed: this launch stopped attaching {name}")]
+    PoolClosed { name: String },
+    #[error("remote.no_handle: {name} lends no ssh session to open a channel on")]
+    NoHandle { name: String },
+}
+
+impl AttachError {
+    /// The dotted code a surface tells this failure apart by.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Resolve(source) | Self::Dial(source) => source.code(),
+            Self::Cancelled { .. } => "remote.cancelled",
+            Self::PoolClosed { .. } => "remote.pool_closed",
+            Self::NoHandle { .. } => "remote.no_handle",
+        }
+    }
+
+    /// The machine the failure is reported against.
+    pub fn host(&self) -> &str {
+        match self {
+            Self::Resolve(source) | Self::Dial(source) => source.host(),
+            Self::Cancelled { name } | Self::PoolClosed { name } | Self::NoHandle { name } => name,
+        }
+    }
+}
+
+impl From<RemoteRefusal> for AttachError {
+    fn from(source: RemoteRefusal) -> Self {
+        Self::Resolve(source)
+    }
+}
+
 /// One machine as this launch resolved it: what a pane lists, and what a dial
 /// walked. Plain data, so a frontend renders it without naming the transport.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +216,57 @@ impl RemoteLink {
     }
 }
 
+/// One machine this launch is attached to, held for as long as the caller does.
+/// Dropping this releases the hold and leaves the connection pooled, so the next
+/// attach on that identity costs no dial; that linger is the whole point and the
+/// reason this is not `RemoteLink`.
+pub struct RemoteAttach {
+    plan: RemotePlan,
+    lease: Lease,
+}
+
+impl std::fmt::Debug for RemoteAttach {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteAttach")
+            .field("plan", &self.plan)
+            .field("generation", &self.lease.generation())
+            .finish_non_exhaustive()
+    }
+}
+
+impl RemoteAttach {
+    /// The machine this attach is holding, as this launch resolved it.
+    pub fn plan(&self) -> &RemotePlan {
+        &self.plan
+    }
+
+    /// Intermediary hops standing between this machine and the target.
+    pub fn hops(&self) -> usize {
+        self.lease.hops()
+    }
+
+    /// Which connect produced this connection. A caller caching a channel needs
+    /// it to tell the live connection from one the pool has already replaced.
+    pub fn generation(&self) -> u64 {
+        self.lease.generation()
+    }
+
+    /// Reports this connection unusable, so the next attach dials a fresh one.
+    /// Whoever opened a channel is the only one who learns it would not open.
+    pub fn mark_dead(&self) {
+        self.lease.mark_dead();
+    }
+
+    /// The pooled connection's own runner, for the kernel-side seams that open
+    /// channels the seam does not name — the far-side volume and the install
+    /// probe. A frontend takes a volume over this rather than a transport.
+    pub fn runner(&self) -> Result<SshRunner<'_, HostKeyHandler>, AttachError> {
+        self.lease
+            .runner()
+            .map_err(|error| attach_refusal(&self.plan.name, error))
+    }
+}
+
 /// The machines this launch can reach over SSH, and the transport that reaches
 /// them. One per launch, shared by whoever mounts it.
 pub struct RemoteDial {
@@ -180,6 +276,9 @@ pub struct RemoteDial {
     host_keys: HostKeyPolicy,
     connector: Arc<dyn Connector>,
     timeout: Duration,
+    /// The attach pool, made on first use so a launch that never goes remote
+    /// holds no table. One per launch is what makes a second pane free.
+    pool: OnceLock<Arc<Pool>>,
 }
 
 impl std::fmt::Debug for RemoteDial {
@@ -223,6 +322,7 @@ impl RemoteDial {
             host_keys,
             connector,
             timeout: DEFAULT_DIAL_TIMEOUT,
+            pool: OnceLock::new(),
         }
     }
 
@@ -258,6 +358,49 @@ impl RemoteDial {
         .await
         .map_err(|error| dial_refusal(&plan.name, error))?;
         Ok(RemoteLink { plan, chain })
+    }
+
+    /// Attaches the machine through the launch's pool: one connection per resolved
+    /// identity, a dead one replaced on the next call, and nothing torn down while
+    /// a holder stands on it. `cancel` bounds this caller's wait and never the
+    /// connection it may produce.
+    // Go: attach/attach.go:270 Pool.Attach.
+    pub async fn attach(&self, name: &str, cancel: &Cancel) -> Result<RemoteAttach, AttachError> {
+        let (host, hops) = self.walk(name)?;
+        let plan = RemotePlan::of(&host, &hops);
+        let auth = self.auth_for(&host);
+        let lease = self
+            .pool()
+            .acquire(&host, &hops, &auth, cancel)
+            .await
+            .map_err(|error| attach_refusal(name, error))?;
+        Ok(RemoteAttach { plan, lease })
+    }
+
+    /// How many connections this launch has attached, idle or in use.
+    pub fn pooled(&self) -> usize {
+        self.pool.get().map_or(0, |pool| pool.len())
+    }
+
+    /// Closes every connection no holder keeps and whose linger elapsed, and
+    /// every quarantined one. A pane reading [`RemoteDial::pooled`] runs this
+    /// first, so the count is what is attached rather than what is lingering.
+    pub async fn flush(&self) -> usize {
+        match self.pool.get() {
+            Some(pool) => pool.flush().await,
+            None => 0,
+        }
+    }
+
+    /// The launch's table of established connections, made on first use. Built
+    /// lazily so the pool lives exactly as long as the first attach does.
+    fn pool(&self) -> Arc<Pool> {
+        Arc::clone(self.pool.get_or_init(|| {
+            Arc::new(
+                Pool::new(Arc::clone(&self.connector), self.host_keys.clone())
+                    .with_dial_timeout(self.timeout),
+            )
+        }))
     }
 
     /// Resolves the target and its hops, refusing a machine the book turned off
@@ -323,6 +466,24 @@ fn resolve_refusal(name: &str, error: ResolveError) -> RemoteRefusal {
             name: name.to_owned(),
             detail: other.to_string(),
         },
+    }
+}
+
+/// Projects the pool's answer onto the seam. The dial's own class goes through
+/// the same mapper `connect` uses; only the three pool answers get codes of their
+/// own, because only the pool can say them.
+fn attach_refusal(name: &str, error: PoolError) -> AttachError {
+    match error {
+        PoolError::Cancelled { .. } => AttachError::Cancelled {
+            name: name.to_owned(),
+        },
+        PoolError::Closed { .. } => AttachError::PoolClosed {
+            name: name.to_owned(),
+        },
+        PoolError::NoHandle { .. } => AttachError::NoHandle {
+            name: name.to_owned(),
+        },
+        PoolError::Dial { source, .. } => AttachError::Dial(dial_refusal(name, *source)),
     }
 }
 

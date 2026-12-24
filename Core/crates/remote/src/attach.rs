@@ -1,8 +1,7 @@
 //! The browse projection: one directory on a far machine, in that machine's own
-//! spelling. Go's `attach` package pairs this with a connection pool that dials,
-//! supervises and releases a client; the pool is not ported, so what lives here
-//! is the half that needs no connection to own — the answer a picker renders and
-//! the rule that turns a volume's listing into it.
+//! spelling. [`crate::pool`] owns the connection this projection runs over; what
+//! lives here is the half that needs no socket to own — the answer a picker renders
+//! and the rule that turns a volume's listing into it.
 
 use crate::error::ExecError;
 use crate::exec::Cancel;

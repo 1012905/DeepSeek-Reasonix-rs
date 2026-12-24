@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use reasonix_assembly::remote_dial::{RemoteDial, RemoteRefusal};
+use reasonix_assembly::remote_dial::{AttachError, RemoteDial, RemoteRefusal};
 use reasonix_remote::auth::AuthOptions;
 use reasonix_remote::dial::{
     CloseFuture, ConnectFuture, Connector, EstablishedSession, HopTransport, OpenStreamFuture,
@@ -20,6 +20,7 @@ use reasonix_remote::dial::{
 use reasonix_remote::error::{
     AuthError, DialError, HostKeyError, HostKeyMismatch, HostKeyRejected, KnownHostLocation,
 };
+use reasonix_remote::exec::Cancel;
 use reasonix_remote::host::ResolvedHost;
 use reasonix_remote::knownhosts::HostKeyPolicy;
 use reasonix_remote::sshconfig::load_user_ssh_config_from;
@@ -413,4 +414,107 @@ async fn a_failed_dial_keeps_the_references_refusal_code() {
         .expect_err("a machine that never answers is refused");
     assert_eq!(refusal.code(), "remote.unreachable");
     assert_eq!(refusal.host(), "root@10.0.0.7");
+}
+
+/// The seam's attach arm at its final boundary: a launch holds one connection per
+/// resolved identity, and every answer the pool gives arrives as a code. The stub
+/// session lends no SSH handle, which is what the runner arm reports with.
+#[tokio::test]
+async fn the_seam_lends_one_connection_per_identity() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let transport = Transport::new(None);
+    let dial = seam(dir.path(), transport.clone());
+    let cancel = Cancel::new();
+
+    let first = dial.attach("box", &cancel).await.expect("attach the box");
+    let paid = transport.calls().len();
+    assert_eq!(paid, 2, "one call per hop, then the target");
+    assert_eq!(first.hops(), 1);
+    assert_eq!(first.generation(), 1);
+    assert_eq!(dial.pooled(), 1);
+
+    let second = dial.attach("box", &cancel).await.expect("reuse");
+    assert_eq!(
+        transport.calls().len(),
+        paid,
+        "the second attach dialled nothing"
+    );
+    assert_eq!(second.generation(), first.generation());
+    let error = second.runner().expect_err("this transport lends no handle");
+    assert!(matches!(error, AttachError::NoHandle { .. }));
+    assert_eq!(error.code(), "remote.no_handle");
+    assert_eq!(error.host(), "box");
+
+    // A caller that stopped waiting is the pool's answer, not the machine's, and
+    // it neither dials nor closes what another holder still stands on.
+    let gone = Cancel::new();
+    gone.cancel();
+    let stopped = dial
+        .attach("jump", &gone)
+        .await
+        .expect_err("the caller is done waiting");
+    assert_eq!(stopped.code(), "remote.cancelled");
+    assert_eq!(stopped.host(), "jump");
+    assert_eq!(
+        transport.calls().len(),
+        paid,
+        "no dial for a stopped caller"
+    );
+    assert_eq!(transport.closed(), 0, "the live link is untouched");
+
+    // A holder that reports its connection dead is answered by a replacement: the
+    // corpse is torn down once nobody holds it, and the next attach numbers the
+    // connect it had to make.
+    second.mark_dead();
+    drop(first);
+    drop(second);
+    assert_eq!(dial.flush().await, 1, "an unheld quarantine closes");
+    assert_eq!(transport.closed(), 2, "the target and its hop both closed");
+    assert_eq!(dial.pooled(), 0);
+    let again = dial
+        .attach("box", &cancel)
+        .await
+        .expect("the next attach re-dials");
+    assert_eq!(
+        transport.calls().len(),
+        paid + 2,
+        "the closed identity walked the chain anew"
+    );
+    assert_eq!(dial.pooled(), 1, "and left exactly one connection behind");
+    assert_eq!(again.hops(), 1);
+    drop(again);
+}
+
+/// A dial that failed is not a connection and is not remembered as one: the
+/// transport's own class travels through the pool, and the next attach asks again.
+#[tokio::test]
+async fn an_attach_failure_keeps_the_dial_class_and_is_not_cached() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let transport = Transport::new(Some((
+        2,
+        DialError::Timeout {
+            host: "root@10.0.0.7".to_owned(),
+        },
+    )));
+    let dial = seam(dir.path(), transport.clone());
+    let cancel = Cancel::new();
+
+    let error = dial
+        .attach("box", &cancel)
+        .await
+        .expect_err("a silent target cannot be attached");
+    assert_eq!(error.code(), "remote.unreachable");
+    assert_eq!(dial.pooled(), 0, "a failed dial pools nothing");
+
+    let retry = dial
+        .attach("box", &cancel)
+        .await
+        .expect("the next attach asks again");
+    assert_eq!(retry.generation(), 1);
+    assert_eq!(
+        transport.calls().len(),
+        4,
+        "the retry walked the chain anew"
+    );
+    drop(retry);
 }
