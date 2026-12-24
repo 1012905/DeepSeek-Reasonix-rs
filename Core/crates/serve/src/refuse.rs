@@ -63,6 +63,9 @@ pub const SESSION_PATH_UNREADABLE: &str = "session.path_unreadable";
 pub const SESSION_UNKNOWN: &str = "session.unknown";
 pub const SESSION_REPLAY_LIMIT: &str = "session.replay_limit";
 pub const SESSION_OUTSIDE: &str = "session.outside_dir";
+/// A transcript the sweep has marked and not finished (Go resume.go:94-97);
+/// re-opening one under a half-done erase would resurrect what the delete owns.
+pub const SESSION_PENDING_CLEANUP: &str = "session.pending_cleanup";
 pub const SESSION_ACTIVE: &str = "busy.session_active";
 pub const SWITCH_MODEL: &str = "busy.switch_model";
 /// An effort change while active work holds the runtime (`effort_switch.go`).

@@ -14,14 +14,17 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
 use reasonix_session::rewind::{RewindCommitRefusal, RewindPrepareRefusal};
-use reasonix_session::turns::TurnController;
-use reasonix_state::checkpoint::{RewindPlan, RewindScope};
+use reasonix_session::turns::{ResumeTranscriptError, TurnController};
+use reasonix_state::checkpoint::{ConflictResolution, RewindPlan, RewindScope};
+use reasonix_state::sessionstore::eventlog::replay::ReplayError;
+use reasonix_state::sessionstore::session::LoadError;
 
 use crate::refuse::{Reason, refuse_response};
 
-/// The per-runtime command verbs (Go routes.go:29, 46-47, 63), mounted under
-/// a runtime's prefix by the hub router's dispatch. The controller is `None`
-/// for a host-adopted runtime whose write side is the host's own.
+/// The per-runtime command verbs (Go routes.go:29, 46-47, 63, 71-72, 82),
+/// mounted under a runtime's prefix by the hub router's dispatch. The
+/// controller is `None` for a host-adopted runtime whose write side is the
+/// host's own.
 pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router {
     axum::Router::new()
         .route(
@@ -51,6 +54,18 @@ pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router 
         .route(
             "/rewind/prepare",
             axum::routing::post(runtime_rewind_prepare).fallback(wrong_method),
+        )
+        .route(
+            "/resume",
+            axum::routing::post(runtime_resume).fallback(wrong_method),
+        )
+        .route(
+            "/rewind/file/prepare",
+            axum::routing::post(runtime_file_revert_prepare).fallback(wrong_method),
+        )
+        .route(
+            "/rewind/file/commit",
+            axum::routing::post(runtime_file_revert_commit).fallback(wrong_method),
         )
         .with_state(ctrl)
 }
@@ -122,6 +137,29 @@ struct RewindCommitBody {
 struct RewindPrepareBody {
     turn: Option<i64>,
     scope: String,
+}
+
+/// POST /resume's body (serve `resume.go:30`): the transcript to load.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ResumeBody {
+    path: String,
+}
+
+/// POST /rewind/file/prepare's body (serve `rewind.go:96`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FileRevertPrepareBody {
+    path: String,
+}
+
+/// POST /rewind/file/commit's body (serve `rewind.go:114-116`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FileRevertCommitBody {
+    #[serde(rename = "planId")]
+    plan_id: String,
+    resolution: String,
 }
 
 /// Go `rewindScope` (rewind.go:18-26): an unknown or absent name means `both`,
@@ -389,6 +427,233 @@ pub(crate) async fn runtime_rewind_prepare(
             })
         }
         Err(refusal) => rewind_prepare_refusal(refusal),
+    }
+}
+
+/// Go `s.resume` + `sessionFileInDir` + `resumeInto` (routes.go:82,
+/// resume.go:28-141): the transcript swap answering 204. Go's lease rebind,
+/// branch settings, and model adoption have no counterpart in this build, and
+/// the pin keeps the request's spelling (the save key folds spellings).
+pub(crate) async fn runtime_resume(
+    State(ctrl): State<Option<Arc<TurnController>>>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let Some(ctrl) = ctrl else {
+        return not_in_this_build("session resume is not part of this build");
+    };
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return crate::refuse::missing_field("path"),
+    };
+    let body: ResumeBody = match parse_body(&raw) {
+        Some(body) => body,
+        None => return crate::refuse::missing_field("path"),
+    };
+    let path = body.path.trim();
+    if path.is_empty() {
+        return crate::refuse::missing_field("path");
+    }
+    // Go resume.go:47-49 answers `session.disabled` for an empty dir; no
+    // hub-opened runtime reaches one here, so the nearest owned identity says.
+    let dir = ctrl
+        .session_dir_cell()
+        .lock()
+        .expect("session dir lock")
+        .clone();
+    if dir.is_empty() {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                crate::refuse::SESSION_BAD_PATH,
+                "this runtime has no session directory",
+            ),
+        );
+    }
+    let abs = match std::path::absolute(std::path::Path::new(path)) {
+        Ok(abs) => abs,
+        Err(_) => return bad_session_path(),
+    };
+    if !abs
+        .file_name()
+        .is_some_and(reasonix_state::store::naming::is_session_transcript_name)
+    {
+        return bad_session_path();
+    }
+    let real = match std::fs::canonicalize(&abs) {
+        Ok(real) => real,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return refuse_response(
+                StatusCode::NOT_FOUND,
+                &Reason::new(
+                    crate::refuse::SESSION_UNKNOWN,
+                    "the transcript the list offered is no longer on disk",
+                ),
+            );
+        }
+        Err(err) => return path_unreadable(&err),
+    };
+    // Go resume.go:73-84: the session dir being gone reads as an escape, and
+    // a target equal to it is one too.
+    let real_dir = match std::fs::canonicalize(std::path::Path::new(&dir)) {
+        Ok(real) => real,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return outside_session_dir(),
+        Err(err) => return path_unreadable(&err),
+    };
+    if real == real_dir || !real.starts_with(&real_dir) {
+        return outside_session_dir();
+    }
+    if reasonix_state::sessionstore::session::is_cleanup_pending(&real.to_string_lossy()) {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                crate::refuse::SESSION_PENDING_CLEANUP,
+                "session is pending cleanup",
+            ),
+        );
+    }
+    // Go gates the swap inside the rotation claim; this build has no rotation
+    // state, so the admission flag is read unheld and a racing admit is not
+    // excluded — the same boundary the /new stub refuses to cross.
+    if ctrl.running() {
+        return refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                crate::refuse::SESSION_RUNNING,
+                "this conversation is running; stop it first",
+            ),
+        );
+    }
+    // Go resume.go:105-109: save the outgoing transcript first; a failure
+    // warns there and swaps anyway.
+    let _ = ctrl.snapshot();
+    match ctrl.resume_transcript(path) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => resume_load_refusal(err),
+    }
+}
+
+/// Go resume.go:53-56 (the transcript-name gate) and its abs failure.
+fn bad_session_path() -> Response {
+    refuse_response(
+        StatusCode::BAD_REQUEST,
+        &Reason::new(crate::refuse::SESSION_BAD_PATH, "invalid session path"),
+    )
+}
+
+/// Go resume.go:82-84: the confinement answer carries no target detail.
+fn outside_session_dir() -> Response {
+    refuse_response(
+        StatusCode::FORBIDDEN,
+        &Reason::new(crate::refuse::SESSION_OUTSIDE, "path outside session dir"),
+    )
+}
+
+/// Go `pathUnresolved` (resume.go:184-190), the arm that is not "gone": the
+/// store's own account names the failed syscall, so it rides the params.
+fn path_unreadable(err: &std::io::Error) -> Response {
+    refuse_response(
+        StatusCode::BAD_REQUEST,
+        &Reason::new(
+            crate::refuse::SESSION_PATH_UNREADABLE,
+            "could not resolve the transcript path",
+        )
+        .with_param("detail", err.to_string()),
+    )
+}
+
+/// Go resume.go:123-126: an over-limit replay is its own 413; any other load
+/// failure shares the open side's `session.open_failed` projection (the
+/// `{path, detail}` params the pane renders).
+fn resume_load_refusal(err: ResumeTranscriptError) -> Response {
+    let ResumeTranscriptError::Load { path, source } = &err;
+    if matches!(source, LoadError::Replay(ReplayError::Limit(_))) {
+        return refuse_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &Reason::new(
+                crate::refuse::SESSION_REPLAY_LIMIT,
+                "the transcript cannot be replayed whole",
+            )
+            .with_param("path", path.clone()),
+        );
+    }
+    refuse_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &Reason::new(
+            crate::refuse::SESSION_OPEN_FAILED,
+            "could not resume transcript",
+        )
+        .with_param("path", path.clone())
+        .with_param("detail", source.to_string()),
+    )
+}
+
+/// Go `s.fileRevertPrepare` (routes.go:71, rewind.go:94-107): the bare plan.
+/// The `requiresConfirmation` key belongs to the turn-scoped envelope, so no
+/// wrapper rides here.
+pub(crate) async fn runtime_file_revert_prepare(
+    State(ctrl): State<Option<Arc<TurnController>>>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let Some(ctrl) = ctrl else {
+        return not_in_this_build("rewind orchestration is not part of this build");
+    };
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return crate::refuse::missing_field("path"),
+    };
+    let body: FileRevertPrepareBody = match parse_body(&raw) {
+        Some(body) => body,
+        None => return crate::refuse::missing_field("path"),
+    };
+    let path = body.path.trim();
+    if path.is_empty() {
+        return crate::refuse::missing_field("path");
+    }
+    // Go has no running gate here and no identity for the missing store (its
+    // writeErr is plain-text 500); the preview's typed arm says the same fact.
+    match ctrl.prepare_file_revert(path) {
+        Some(plan) => crate::router::write_json(&plan),
+        None => rewind_prepare_refusal(RewindPrepareRefusal::CheckpointsUnavailable),
+    }
+}
+
+/// Go `s.fileRevertCommit` (routes.go:72, rewind.go:112-134). Go's store
+/// errors reach a plain-text 500; each refusal this build names rides the
+/// typed plan ladder shared with `/rewind/commit`.
+pub(crate) async fn runtime_file_revert_commit(
+    State(ctrl): State<Option<Arc<TurnController>>>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let Some(ctrl) = ctrl else {
+        return not_in_this_build("rewind orchestration is not part of this build");
+    };
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return crate::refuse::missing_field("planId"),
+    };
+    let body: FileRevertCommitBody = match parse_body(&raw) {
+        Some(body) => body,
+        None => return crate::refuse::missing_field("planId"),
+    };
+    if body.plan_id.trim().is_empty() {
+        return crate::refuse::missing_field("planId");
+    }
+    // Go rewind.go:122-125: the two names are the whole accepted set, and an
+    // absent resolution is the store's default rather than a refusal.
+    let resolution = match body.resolution.trim() {
+        "" => ConflictResolution::default(),
+        "keep_current" => ConflictResolution::KeepCurrent,
+        "overwrite_checkpoint" => ConflictResolution::OverwriteCheckpoint,
+        _ => {
+            return crate::refuse::bad_value(
+                "resolution",
+                &["keep_current", "overwrite_checkpoint"],
+            );
+        }
+    };
+    match ctrl.commit_file_revert(body.plan_id.trim(), resolution) {
+        Ok(result) => crate::router::write_json(&result),
+        Err(refusal) => rewind_refusal(refusal),
     }
 }
 

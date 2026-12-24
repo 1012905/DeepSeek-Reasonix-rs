@@ -205,6 +205,10 @@ mod tests {
         "/answer",
         "/rewind/commit",
         "/rewind/prepare",
+        "/rewind/file/prepare",
+        "/rewind/file/commit",
+        // The transcript swap (routes.go:82).
+        "/resume",
         // The running tool-call stop (tool_calls.go).
         "/tool-calls/{call}/cancel",
         "/status",
