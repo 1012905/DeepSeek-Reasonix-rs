@@ -12,18 +12,26 @@
 //! wrote, not in a payload. Only the export answers 200, with the
 //! `{name, content}` the shell's save dialog is handed.
 
+use std::sync::Arc;
+
+use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use axum::routing::post;
 use serde::Deserialize;
 
+use reasonix_session::controller::Controller as _;
+use reasonix_session::hub::Hub;
 use reasonix_session::model::{SessionMoveToRefusal, SessionTreeRefusal};
+use reasonix_session::turns::TurnController;
+use reasonix_state::sessionstore::session::canonical_session_path;
 
 use crate::refuse::{
-    PRESET_WORKSPACE_BOUND, Reason, RefuseError, SESSION_BAD_PATH, SESSION_HELD_BY,
-    SESSION_MOVE_HELD, SESSION_MOVE_HELD_BY, SESSION_MOVE_OPEN, SESSION_OUTSIDE_WORKSPACE,
-    SESSION_RUNNING, SESSION_SAME_PROJECT, SESSION_STILL_WRITING, SESSION_TITLE_FAILED,
-    SESSION_TITLE_NO_MESSAGE, SESSION_TITLE_NO_TEXT, SESSION_TITLE_REFUSED,
+    PRESET_WORKSPACE_BOUND, Reason, RefuseError, SESSION_ACTIVE, SESSION_BAD_NAME,
+    SESSION_BAD_PATH, SESSION_HELD_BY, SESSION_MOVE_HELD, SESSION_MOVE_HELD_BY, SESSION_MOVE_OPEN,
+    SESSION_OUTSIDE_WORKSPACE, SESSION_RUNNING, SESSION_SAME_PROJECT, SESSION_STILL_WRITING,
+    SESSION_TITLE_FAILED, SESSION_TITLE_NO_MESSAGE, SESSION_TITLE_NO_TEXT, SESSION_TITLE_REFUSED,
     SESSION_TITLE_SAVE_FAILED, SESSION_TITLE_THOUGHT_ONLY, SESSION_TITLE_TIMEOUT,
     SESSION_TITLE_UNAVAILABLE, SESSION_UNREADABLE, WORKSPACE_UNKNOWN, read_lenient,
     read_lenient_bounded, refuse_response, write_err,
@@ -180,6 +188,101 @@ pub(crate) async fn remove_session(State(state): State<RouterState>, request: Re
         .await
         .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
     tree_refusal(outcome)
+}
+
+/// What the runtime-side erase needs: the hub seam that performs the ordered
+/// delete, and the open controller naming the directory a bare session name is
+/// joined to (Go `s.ctl().SessionDir()`).
+#[derive(Clone)]
+pub(crate) struct DeleteTarget {
+    pub(crate) hub: Arc<Hub>,
+    pub(crate) ctrl: Option<Arc<TurnController>>,
+}
+
+/// Go registered `POST /delete-session` on the bare per-`Server` mux
+/// (`routes.go:128`), so it rides the runtime's own router like `/sessions`.
+pub(crate) fn delete_session_routes(target: DeleteTarget) -> Router {
+    Router::new()
+        .route(
+            "/delete-session",
+            post(delete_session).fallback(wrong_method),
+        )
+        .with_state(target)
+}
+
+async fn wrong_method() -> Response {
+    crate::refuse::method_not_allowed()
+}
+
+/// `POST /delete-session` body: the name `/sessions` reported, not a path.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct DeleteBody {
+    name: String,
+}
+
+/// Go `deleteSession` (serve.go:810-868): the name is joined to the directory
+/// this runtime saves in, which is what keeps one from reaching another folder,
+/// and the transcript this pane holds open is refused rather than closed. The
+/// erase itself is the mounted `/tree/sessions/remove` seam, so its refusal
+/// ladder is that route's. Go's `session.disabled` arm has no counterpart: an
+/// empty session directory leaves the joined name relative, and the seam refuses
+/// a relative spelling before it unlinks anything.
+pub(crate) async fn delete_session(
+    State(target): State<DeleteTarget>,
+    request: Request,
+) -> Response {
+    let Some(ctrl) = target.ctrl.clone() else {
+        return crate::refuse::http_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "runtime state is not part of this build",
+        );
+    };
+    let body: DeleteBody = match read_lenient(request).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let name = body.name.trim();
+    if name.is_empty() {
+        return crate::refuse::missing_field("name");
+    }
+    if name == "." || name == ".." || name.contains(['/', '\\']) {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(SESSION_BAD_NAME, "a session name cannot be a path"),
+        );
+    }
+    let transcript = std::path::Path::new(&ctrl.session_dir())
+        .join(format!("{name}.jsonl"))
+        .to_string_lossy()
+        .into_owned();
+    let hub = target.hub;
+    let open = ctrl.session_path();
+    let outcome = tokio::task::spawn_blocking(move || {
+        // The seam's own identity, so a transcript a resume stored under another
+        // spelling still reads as the open one: a miss here would close this
+        // pane and erase the file it is writing.
+        if canonical_session_path(&transcript) == canonical_session_path(&open) {
+            return Delete::Open;
+        }
+        Delete::Seam(hub.remove_session(&transcript))
+    })
+    .await
+    .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    match outcome {
+        Delete::Open => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(SESSION_ACTIVE, "this session is the one open here"),
+        ),
+        Delete::Seam(outcome) => tree_refusal(outcome),
+    }
+}
+
+/// The erase's two outcomes: the transcript this runtime has open, refused in
+/// this handler, or whatever the hub seam decided.
+enum Delete {
+    Open,
+    Seam(Result<(), SessionTreeRefusal>),
 }
 
 /// Go `moveSession`: the direction is judged before the path, exactly as Go

@@ -1,9 +1,10 @@
 //! The kernel read models the desktop's panes poll (Go `serve/todos.go`,
-//! `serve/context_window.go`, `serve/executiongraph.go`): the canonical task
-//! list, the context gauge with its breakdown, and the execution-graph
-//! bootstrap the shell resumes its delta stream from. `/context` answers a
-//! weak-ETag-cached body (Go `writeJSONCached`), so a reconnecting client does
-//! not refetch an unchanged gauge.
+//! `serve/context_window.go`, `serve/executiongraph.go`, and the `checkpoints`
+//! arm of `serve.go`): the canonical task list, the context gauge with its
+//! breakdown, the rewind picker's list, and the execution-graph bootstrap the
+//! shell resumes its delta stream from. `/context` answers a weak-ETag-cached
+//! body (Go `writeJSONCached`), so a reconnecting client does not refetch an
+//! unchanged gauge.
 //!
 //! `/context/window` is the write slice: the declared window is saved against
 //! the model's override in the user config. Go then rebuilds the runtime in
@@ -62,6 +63,10 @@ pub(crate) fn readmodel_routes(
         .route(
             "/execution-graph",
             get(runtime_execution_graph).fallback(wrong_method),
+        )
+        .route(
+            "/checkpoints",
+            get(runtime_checkpoints).fallback(wrong_method),
         )
         .route(
             "/adjudications",
@@ -196,6 +201,46 @@ async fn runtime_execution_graph(
 #[serde(default)]
 struct ContextWindowBody {
     window: i64,
+}
+
+/// One row of the rewind picker (Go `checkpoints`' anonymous `cp`,
+/// serve.go:671-677): the snapshot's identity, never the store's coverage
+/// detail, which the plan preview answers on its own.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckpointRow {
+    turn: i64,
+    prompt: String,
+    files: usize,
+    msg_index: i64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    fork_copied: bool,
+}
+
+/// `GET /checkpoints`: the list the rewind card is built from. A runtime with no
+/// store is Go's empty list rather than a refusal, because an uncheckpointed
+/// session is the ordinary state of a fresh one.
+async fn runtime_checkpoints(State(state): State<ReadModelState>) -> Response {
+    let Some(ctrl) = state.ctrl else {
+        return no_controller();
+    };
+    let rows: Vec<CheckpointRow> = ctrl
+        .checkpoint_store()
+        .map(|store| {
+            store
+                .list()
+                .into_iter()
+                .map(|meta| CheckpointRow {
+                    turn: meta.turn,
+                    prompt: meta.prompt,
+                    files: meta.rewind_files,
+                    msg_index: meta.msg_index,
+                    fork_copied: meta.fork_copied,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    crate::router::write_json(&rows)
 }
 
 /// `POST /context/window`: declare the window for the model this session runs

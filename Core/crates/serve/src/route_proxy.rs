@@ -174,6 +174,8 @@ mod tests {
         "/terminals/{terminal}/stream",
         "/sessions",
         "/sessions/viewed",
+        // The runtime-side erase of a listed conversation (routes.go:128).
+        "/delete-session",
         "/workspace-trust",
         "/workspace/roots",
         "/workspace/roots/remove",
@@ -210,6 +212,8 @@ mod tests {
         "/context",
         "/context/window",
         "/execution-graph",
+        // The rewind picker's checkpoint list (routes.go:86).
+        "/checkpoints",
         "/balance",
         "/adjudications",
         "/display-currency",

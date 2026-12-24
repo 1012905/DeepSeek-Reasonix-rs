@@ -1108,8 +1108,14 @@ fn sessions_routes(
             "/sessions",
             get(runtime_sessions).fallback(method_not_allowed_response),
         )
-        .with_state((hub, root, title))
-        .merge(session_viewed_routes(ctrl))
+        .with_state((hub.clone(), root, title))
+        .merge(session_viewed_routes(ctrl.clone()))
+        // Go `deleteSession` (`routes.go:128`): the name is joined to this
+        // runtime's own session directory, so it rides the controller beside the
+        // listing it was taken from while the erase is the hub's `/tree` seam.
+        .merge(crate::session_flags::delete_session_routes(
+            crate::session_flags::DeleteTarget { hub, ctrl },
+        ))
 }
 
 /// Go `registerSessionViewedRoutes` (`session_viewed.go:7`): the mark needs the
