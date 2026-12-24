@@ -209,7 +209,6 @@ function clientCodes() {
 // one it drops — and re-checked below, so this list cannot absorb a new wrong literal.
 const PORT_PENDING = [
   "browser.open_failed",
-  "feedback.invalid",
   "history.pagination_unsupported",
   "market.filter_unsupported",
   "provider.saved_model_unlisted",
