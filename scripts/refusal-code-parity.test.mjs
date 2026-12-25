@@ -208,7 +208,6 @@ function clientCodes() {
 // way `wireparity_table.rs` records `PENDING` rows — an exclusion the gate can see, not
 // one it drops — and re-checked below, so this list cannot absorb a new wrong literal.
 const PORT_PENDING = [
-  "browser.open_failed",
   "history.pagination_unsupported",
   "market.filter_unsupported",
   "provider.saved_model_unlisted",

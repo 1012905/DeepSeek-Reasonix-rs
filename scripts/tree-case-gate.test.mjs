@@ -49,32 +49,51 @@ for (const file of tracked) {
 }
 const inIndex = (rel) => tracked.includes(rel.replace(/\/$/, "")) || dirs.has(rel.replace(/\/$/, ""));
 
-// Quoted text rather than a resolved path, kept lowercase on purpose. Exempted by
-// line, never by file, so a new literal in the same file is still a finding. Each
-// entry is re-checked below, so a stale exemption cannot quietly widen the hole.
+// The lowercase product roots, spelled apart from their path: this file is itself a
+// runnable file, so a literal `${root}/…` written here would need an exemption.
+const LOW = { core: "core", gui: "gui" };
+
+// Quoted text rather than a resolved path, kept lowercase on purpose. Exempted by the
+// guarded line's own text and the exact token it excuses, never by file and never by
+// line number: a file pin deletes the guard, a line pin rots on an unrelated edit.
 const PROSE = [
   {
     file: "scripts/markdown-refs.test.mjs",
-    lines: [52, 53, 68, 69],
+    path: `${LOW.core}/crates/serve/src/router.rs`,
+    says: "Layer order stack at",
     why: "input fixture quoting a frozen docs/parity/LEDGER.md row; markdownRefs parses #n refs and never opens the path",
   },
   {
+    file: "scripts/markdown-refs.test.mjs",
+    path: `${LOW.core}/crates/tools/src/builtin/readfile.rs`,
+    says: "Go fileviews.go:65-95",
+    why: "that fixture's second citation, quoted identically in the input and the expected render",
+  },
+  {
     file: "xtask/src/ledger.rs",
-    lines: [863],
+    path: `${LOW.core}/crates/x.rs`,
+    says: "done_row(",
     why: "the wrong-case input of the anchor case-drift test; its whole job is to be flagged by check_anchors, which resolves it against a synthetic tracked set and never opens it",
   },
   {
     file: "xtask/src/lint/rules.rs",
-    lines: [1230],
+    path: `${LOW.core}/crates`,
+    says: "Filesystem resolution is unusable here",
     why: "/// prose quoting a `test -e` probe to explain the NTFS case-fold that makes the filesystem an unusable oracle; a doc comment is never opened",
   },
   {
     file: "xtask/src/lint/rules.rs",
-    lines: [1356],
+    path: `${LOW.core}/crates/serve/src/auth.rs`,
+    says: "` and `CORE/",
     why: "the wrong-case input of the #461 regression test; its whole job is to be flagged by dead_line_ref_findings, which parses it against a synthetic tracked set and never opens it",
   },
 ];
-const exempt = (hit) => PROSE.some((p) => p.file === hit.rel && p.lines.includes(hit.at));
+// A pin holds only while that exact unresolved token is quoted inside that marker
+// text, so a new lowercase literal in the same file — or the same path in real code —
+// stays a finding.
+const exempts = (prose, hit) =>
+  hit.rel === prose.file && hit.token === prose.path && hit.line.includes(prose.says);
+const exempt = (hit) => PROSE.some((prose) => exempts(prose, hit));
 
 function unresolved(rel, line) {
   // `\/` and `\.` appear when a path is written as a JS regex assertion; without
@@ -138,20 +157,19 @@ test("the runnable universe holds the files that actually open a path", () => {
 // The fixtures are concatenated, because a literal lowercase path written here
 // would itself be a finding the suite would have to exempt.
 test("a relative literal is joined against the file's own directory", () => {
-  const low = { gui: "gui", core: "core" };
-  const fromScripts = `const p = "../${low.gui}/desktop-tauri/package.json";`;
+  const fromScripts = `const p = "../${LOW.gui}/desktop-tauri/package.json";`;
   assert.deepEqual(
     unresolved("scripts/ci-automation.test.mjs", fromScripts).map((h) => h.token),
-    [`${low.gui}/desktop-tauri/package.json`],
+    [`${LOW.gui}/desktop-tauri/package.json`],
     "a ../ path from scripts/ must resolve into the tree before it is judged",
   );
-  const fromRunner = `join(root, "../../../${low.core}/crates/cli")`;
+  const fromRunner = `join(root, "../../../${LOW.core}/crates/cli")`;
   assert.deepEqual(
     unresolved("GUI/desktop-tauri/tools/build-host.mjs", fromRunner).map((h) => h.token),
-    [`${low.core}/crates/cli`],
+    [`${LOW.core}/crates/cli`],
     "a deep ../ path from a nested runner must resolve into the tree",
   );
-  assert.deepEqual(unresolved("Makefile", `rm -rf ../${low.core}/target`), [], "a path leaving the repo is not ours to judge");
+  assert.deepEqual(unresolved("Makefile", `rm -rf ../${LOW.core}/target`), [], "a path leaving the repo is not ours to judge");
   assert.deepEqual(unresolved("GUI/desktop-tauri/package.json", '"../GUI/desktop-tauri/dist"'), []);
 });
 
@@ -169,12 +187,18 @@ test("every path literal in a runnable file resolves at the case the index carri
 test("a quoted-prose exemption is deleted once it stops being used", () => {
   assert.ok(tracked.length > 1000, "git ls-files returned nothing to check against");
   for (const prose of PROSE) {
-    for (const at of prose.lines) {
-      assert.ok(
-        findings.some((hit) => hit.rel === prose.file && hit.at === at),
-        `${prose.file}:${at} no longer holds a lowercase path literal, so drop that exemption (${prose.why})`,
-      );
-    }
     assert.ok(tracked.includes(prose.file), `${prose.file} named by an exemption is not in the index`);
+    assert.ok(
+      findings.some((hit) => exempts(prose, hit)),
+      `${prose.file} no longer quotes ${prose.path} inside "${prose.says}", so drop that exemption (${prose.why})`,
+    );
   }
+  // The key is the quoted prose, never the path alone: the same lowercase token in a
+  // line that opens it stays a finding, so no pin can grow into a file-level exemption.
+  const pin = PROSE.find((prose) => prose.file === "xtask/src/ledger.rs");
+  assert.ok(pin, "the ledger case-drift fixture lost its pin");
+  assert.ok(
+    !exempt({ rel: pin.file, at: 1, token: pin.path, line: `fs::read_to_string("${pin.path}")` }),
+    "a pin excused a line carrying no marker text",
+  );
 });
