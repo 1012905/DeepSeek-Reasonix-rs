@@ -25,10 +25,11 @@ use crate::reach::host_reach;
 use crate::refuse::{
     BROWSER_TOOLS_EDITING_DISABLED, CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED,
     MCP_EDITING_DISABLED, MODS_EDITING_DISABLED, OBSERVABILITY_EDITING_DISABLED,
-    PLAN_APPROVAL_EDITING_DISABLED, PRESENT_FILES_EDITING_DISABLED, PROVIDER_EDITING_DISABLED,
-    Reason, SCHEDULE_EDITING_DISABLED, SHELL_EDITING_DISABLED, STORAGE_MOVING_DISABLED,
-    SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED,
-    WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED, refuse_response,
+    PEER_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED, PRESENT_FILES_EDITING_DISABLED,
+    PROVIDER_EDITING_DISABLED, Reason, SCHEDULE_EDITING_DISABLED, SHELL_EDITING_DISABLED,
+    STORAGE_MOVING_DISABLED, SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED,
+    WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED,
+    refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -152,6 +153,8 @@ const WORKSPACE_ROOTS_DISABLED_MSG: &str = "workspace folder editing is not enab
 const SCHEDULES_DISABLED_MSG: &str = "scheduled runs are not editable by this client";
 const STORAGE_MOVE_DISABLED: &str = "moving data is not enabled on this server";
 const SHELL_EDITING_MSG: &str = "shell editing is not enabled on this server";
+const PEER_MESSAGES_DISABLED_MSG: &str =
+    "messages between sessions are not enabled for this client";
 
 const fn gated(
     path: &'static str,
@@ -408,6 +411,15 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         SHELL_EDITING_DISABLED,
         SHELL_EDITING_MSG,
+    ),
+    // peers.go:44-47: turning messaging on opens this machine to its other
+    // sessions, so a networked client does not decide it. The read (peers.go:36)
+    // is ungated on both sides, as it is there.
+    gated(
+        "/peers/settings",
+        GrantField::ProviderEdit,
+        PEER_EDITING_DISABLED,
+        PEER_MESSAGES_DISABLED_MSG,
     ),
 ];
 

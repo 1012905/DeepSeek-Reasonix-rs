@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use reasonix_config::Config;
 use reasonix_config::MutatorError;
 use reasonix_config::RootEnv;
+use reasonix_config::delta::PartialPeers;
 use reasonix_config::root_load::{LoadForRootOptions, load_for_root};
 use reasonix_platform::folder_picker::{self, FolderPickerError, Picked};
 use reasonix_safety::sandbox::shell::{Shell as HostShell, ShellKind as HostShellKind};
@@ -111,6 +112,12 @@ pub(crate) fn boundary_routes() -> Router<RouterState> {
         .route(
             "/host/pick-folder",
             post(pick_local_folder).fallback(wrong_method),
+        )
+        .route(
+            "/peers/settings",
+            get(read_peers_settings)
+                .post(save_peers_settings)
+                .fallback(wrong_method),
         )
 }
 
@@ -1066,5 +1073,127 @@ mod tests {
                 folder_picker::available()
             )
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /peers/settings (Go peers.go:32-33, peersSettings :36-38, savePeersSettings :43-67)
+// ---------------------------------------------------------------------------
+
+/// Go's cap on this body (`peers.go:56`): the released-project list is the one
+/// setting the pane edits whole, so it is read wider than a single-flag pane.
+const PEER_BODY_LIMIT: usize = 64 << 10;
+
+/// Go `control.PeerReleased` (`peer_settings.go:33-36`): the name is what the
+/// pane shows beside the path it saves, derived from the path on every read.
+#[derive(Serialize)]
+struct PeerProjectView {
+    name: String,
+    path: String,
+}
+
+/// Go `control.PeersSettings` (`peer_settings.go:41-56`): the six fields the pane
+/// edits, then the four that say where they live and when they take effect. The
+/// names are snake_case because that is the encoding Go's struct tags emit.
+#[derive(Serialize)]
+struct PeersSettingsView {
+    enabled: bool,
+    dispatch: bool,
+    release_projects: Vec<PeerProjectView>,
+    max_dispatch_depth: i64,
+    max_dispatched_sessions: i64,
+    open_nested: bool,
+    path: String,
+    applies: &'static str,
+    pending: bool,
+    available: bool,
+}
+
+/// Go `peersSettingsFrom` (`peer_settings.go:84-99`): messaging off folds into
+/// `dispatch`, and a hand-written negative ceiling reads as no ceiling rather
+/// than as a negative chain. `available` is Go's "a peer spool exists" — no
+/// assembly in this build binds one, so the switches are inert and nothing is
+/// running that could differ from the file, which is what `pending` compares.
+fn peers_settings_view(config: &Config, path: &Path) -> PeersSettingsView {
+    let peers = &config.peers;
+    PeersSettingsView {
+        enabled: peers.enabled,
+        dispatch: peers.enabled && peers.dispatch,
+        release_projects: peers
+            .release_projects
+            .iter()
+            .map(|project| PeerProjectView {
+                name: reasonix_core::filepath::base(project),
+                path: project.clone(),
+            })
+            .collect(),
+        max_dispatch_depth: peers.max_dispatch_depth.max(0),
+        max_dispatched_sessions: peers.max_dispatched_sessions.max(0),
+        open_nested: peers.open_nested,
+        path: path.to_string_lossy().into_owned(),
+        applies: "next_turn",
+        pending: false,
+        available: false,
+    }
+}
+
+/// Go `peersSettings` (`peers.go:36-38`): the read takes no grant check on either
+/// side, so a window that cannot write still sees what it would change.
+async fn read_peers_settings(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&peers_settings_view(&Config::load_for_edit(path), path))
+}
+
+/// Go `savePeersSettings` (`peers.go:43-67`) with the two judgements of
+/// `control.SavePeersSettings` (`peer_settings.go:105-123`) moved here, because
+/// that is where Go's `refusePeer` (`peers.go:155-158`) reads them from: a
+/// mutator that only stores cannot answer which of the two the caller broke.
+async fn save_peers_settings(State(state): State<RouterState>, request: Request) -> Response {
+    let body: PartialPeers = match read_lenient_bounded(request, PEER_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if body.enabled.is_none()
+        && body.dispatch.is_none()
+        && body.release_projects.is_none()
+        && body.max_dispatch_depth.is_none()
+        && body.max_dispatched_sessions.is_none()
+        && body.open_nested.is_none()
+    {
+        return refuse::bad_body();
+    }
+    // Go's mutator walks the list before it reads a ceiling, so the project code
+    // answers a body that breaks both.
+    if let Some(projects) = &body.release_projects
+        && !projects
+            .iter()
+            .all(|project| reasonix_core::filepath::is_abs(project))
+    {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                refuse::PEER_INVALID_PROJECT,
+                "a released project must be an absolute folder path",
+            ),
+        );
+    }
+    if body.max_dispatch_depth.is_some_and(|depth| depth < 0)
+        || body.max_dispatched_sessions.is_some_and(|count| count < 0)
+    {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                refuse::PEER_INVALID_CEILING,
+                "a dispatch ceiling is a count of 0 or more",
+            ),
+        );
+    }
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    config.set_peers(&body);
+    match config.save_to_in(binding, path) {
+        Ok(()) => write_json(&peers_settings_view(&config, path)),
+        Err(error) => save_refusal(refuse::PEER_SETTINGS_UNWRITABLE, &error),
     }
 }

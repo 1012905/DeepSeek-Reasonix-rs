@@ -23,8 +23,7 @@ use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::reach::mark_device_reach;
 use reasonix_serve::refuse::{
-    BAD_BODY, METHOD_NOT_ALLOWED, PEER_EDITING_DISABLED, PEER_INVALID_CEILING,
-    PEER_INVALID_PROJECT,
+    BAD_BODY, METHOD_NOT_ALLOWED, PEER_EDITING_DISABLED, PEER_INVALID_CEILING, PEER_INVALID_PROJECT,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::hub::{Hub, HubPaths};
@@ -132,7 +131,13 @@ fn written(path: &Path) -> String {
     std::fs::read_to_string(path).expect("config reads")
 }
 
-async fn call(app: &Router, method: Method, path: &str, body: &str, device: bool) -> (StatusCode, Value) {
+async fn call(
+    app: &Router,
+    method: Method,
+    path: &str,
+    body: &str,
+    device: bool,
+) -> (StatusCode, Value) {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
@@ -177,7 +182,10 @@ async fn the_read_answers_gos_field_set_and_the_files_values() {
     names.sort_unstable();
     let mut want = GO_FIELDS.to_vec();
     want.sort_unstable();
-    assert_eq!(names, want, "the read carries a different field set: {json}");
+    assert_eq!(
+        names, want,
+        "the read carries a different field set: {json}"
+    );
     // An untouched install is the built-in default (peers_config.go:36-38).
     assert_eq!(json["enabled"], true);
     assert_eq!(json["dispatch"], true);
@@ -247,9 +255,17 @@ async fn a_window_without_the_grant_refuses_the_write() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
     assert_eq!(json["code"], PEER_EDITING_DISABLED);
-    assert_eq!(written(&host.config), before, "a refused write moved the file");
+    assert_eq!(
+        written(&host.config),
+        before,
+        "a refused write moved the file"
+    );
 
-    let granted = surface("peers-write-device", "", HostGrants::NONE.allow_provider_edit());
+    let granted = surface(
+        "peers-write-device",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     let (status, json) = call(
         &granted.app,
         Method::POST,
@@ -273,7 +289,11 @@ async fn a_window_without_the_grant_refuses_the_write() {
 /// a saved `false` as the built-in `true`.
 #[tokio::test]
 async fn a_saved_opt_out_lands_in_the_file_and_reads_back() {
-    let host = surface("peers-write-off", "", HostGrants::NONE.allow_provider_edit());
+    let host = surface(
+        "peers-write-off",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     let (status, json) = call(
         &host.app,
         Method::POST,
@@ -285,7 +305,10 @@ async fn a_saved_opt_out_lands_in_the_file_and_reads_back() {
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["enabled"], false);
     let body = written(&host.config);
-    assert!(body.contains("[peers]"), "the section never rendered: {body}");
+    assert!(
+        body.contains("[peers]"),
+        "the section never rendered: {body}"
+    );
     assert!(
         body.contains("enabled = false"),
         "the switch never rendered: {body}"
@@ -302,7 +325,11 @@ async fn a_saved_opt_out_lands_in_the_file_and_reads_back() {
 /// read returns carries the same paths.
 #[tokio::test]
 async fn a_released_project_list_replaces_the_file_and_reads_back() {
-    let host = surface("peers-write-projects", "", HostGrants::NONE.allow_provider_edit());
+    let host = surface(
+        "peers-write-projects",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     let first = absolute(&host._scratch.path().join("projects"), "svc-a");
     let second = absolute(&host._scratch.path().join("projects"), "svc-b");
     let (status, json) = call(
@@ -380,7 +407,11 @@ async fn returning_to_the_default_leaves_the_key_out_and_still_agrees() {
 /// `peer.invalid_project` (peers.go:155-156). Nothing is written.
 #[tokio::test]
 async fn a_released_project_must_be_an_absolute_path() {
-    let host = surface("peers-bad-project", "", HostGrants::NONE.allow_provider_edit());
+    let host = surface(
+        "peers-bad-project",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     let (status, json) = call(
         &host.app,
         Method::POST,
@@ -403,7 +434,11 @@ async fn a_released_project_must_be_an_absolute_path() {
 /// zero — the way a ceiling is removed — is accepted.
 #[tokio::test]
 async fn a_dispatch_ceiling_is_a_count_of_zero_or_more() {
-    let host = surface("peers-bad-ceiling", "", HostGrants::NONE.allow_provider_edit());
+    let host = surface(
+        "peers-bad-ceiling",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     for body in [
         r#"{"max_dispatch_depth":-1}"#,
         r#"{"max_dispatched_sessions":-2}"#,
@@ -412,7 +447,11 @@ async fn a_dispatch_ceiling_is_a_count_of_zero_or_more() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body} -> {json}");
         assert_eq!(json["code"], PEER_INVALID_CEILING, "{body} -> {json}");
     }
-    assert_eq!(written(&host.config), "", "a refused ceiling reached the file");
+    assert_eq!(
+        written(&host.config),
+        "",
+        "a refused ceiling reached the file"
+    );
 
     let (status, json) = call(
         &host.app,
@@ -460,13 +499,21 @@ async fn an_absolute_path_is_judged_before_a_ceiling() {
 /// write nothing.
 #[tokio::test]
 async fn a_body_that_names_nothing_is_a_bad_body() {
-    let host = surface("peers-empty-body", "", HostGrants::NONE.allow_provider_edit());
+    let host = surface(
+        "peers-empty-body",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     for body in ["{}", "not json"] {
         let (status, json) = call(&host.app, Method::POST, "/peers/settings", body, false).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body} -> {json}");
         assert_eq!(json["code"], BAD_BODY, "{body} -> {json}");
     }
-    assert_eq!(written(&host.config), "", "the refused body reached the file");
+    assert_eq!(
+        written(&host.config),
+        "",
+        "the refused body reached the file"
+    );
 }
 
 /// The mounted pair answers its own 405 envelope and leaves the unmounted
