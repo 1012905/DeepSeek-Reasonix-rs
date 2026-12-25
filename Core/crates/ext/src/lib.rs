@@ -35,6 +35,7 @@ pub mod intercept;
 pub mod lifecycle;
 pub mod lifecycle_registry;
 pub mod limits;
+pub mod market;
 pub mod mcp;
 pub mod mcpproxy;
 pub mod message_dedup;
