@@ -1,5 +1,6 @@
 //! The CLI process boundary that records a panic as a local pending report
-//! (CLI-040). Parity target: `cmd/reasonix/main.go:55-69` plus
+//! (CLI-040) and attributes the run's exit to the cause the host knows. Parity
+//! target: `cmd/reasonix/main.go:55-69` plus
 //! `internal/platform/crashreport/cli.go:106-132`.
 //!
 //! The store owns schema, sanitizing, atomic publish and the ten-report prune;
@@ -14,6 +15,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 
 use reasonix_platform::crashreport::{self, Report};
+use reasonix_platform::fatallog;
 
 use crate::build_info::BuildInfo;
 use crate::host::{HostFrontend, run_with_host};
@@ -28,14 +30,46 @@ const SOURCE: &str = "cli.go";
 /// Go `maxStackBytes` — the bound the caller carries because the store clips
 /// nothing.
 const MAX_STACK_BYTES: usize = 8 << 10;
+/// Go `fatal.go:15 fatalDirName` — the home-relative directory this entry's
+/// fatal logs live in, beside the report store rather than the shell's.
+const FATAL_DIR_NAME: &str = "cli-crash-fatal";
+/// The code the process dies with once a payload unwinds out of `main`, so the
+/// record matches the status a caller sees.
+const PANIC_EXIT_CODE: u8 = 101;
+/// The two causes the exit path can tell apart. A returned code is the
+/// frontend's answer; a resumed payload is the runtime's. The code alone cannot
+/// separate them, because a frontend may answer with `PANIC_EXIT_CODE`.
+const CAUSE_RETURNED: &str = "cli.exit-code";
+const CAUSE_UNWOUND: &str = "cli.panic-unwound";
 
 /// CLI entry with the capture boundary; the process binary's call site. The
 /// home is the one the config chain resolves, exactly as the `report` verbs
-/// read it.
+/// read it, and the fatal log is installed into that same home.
+///
+/// Exactly one of the two exit outcomes runs, keyed on the code the process
+/// will carry: a clean run releases the file it installed, any other keeps it
+/// with the cause.
 pub fn run_with_crash_capture(args: &[String], info: BuildInfo, host: &dyn HostFrontend) -> i32 {
     let home = reasonix_config::reasonix_home_dir();
     let version = info.version.clone();
-    with_crash_capture(&home, &version, || run_with_host(args, info, host))
+    let fatal = fatallog::install(&home.join(FATAL_DIR_NAME), &version);
+    let run = || with_crash_capture(&home, &version, || run_with_host(args, info, host));
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(0) => {
+            fatal.release();
+            0
+        }
+        // Clamped the way the process binary clamps, so a recorded code and the
+        // status a caller observes cannot disagree.
+        Ok(code) => {
+            fatal.record(code.clamp(0, u8::MAX as i32) as u8, CAUSE_RETURNED);
+            code
+        }
+        Err(payload) => {
+            fatal.record(PANIC_EXIT_CODE, CAUSE_UNWOUND);
+            resume_unwind(payload)
+        }
+    }
 }
 
 /// Runs `run`, records it when it unwinds, and re-raises the payload. A
