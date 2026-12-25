@@ -587,3 +587,230 @@ impl DomainEvent {
         wire
     }
 }
+
+/// The frames a run streams into the transcript: `kind` answers these with its
+/// own arms.
+#[cfg(test)]
+const RUN_STREAMED: [Kind; 20] = [
+    Kind::TurnStarted,
+    Kind::Reasoning,
+    Kind::Text,
+    Kind::Message,
+    Kind::ToolDispatch,
+    Kind::ToolResult,
+    Kind::Usage,
+    Kind::Notice,
+    Kind::Phase,
+    Kind::ApprovalRequest,
+    Kind::AskRequest,
+    Kind::TurnDone,
+    Kind::CompactionStarted,
+    Kind::CompactionDone,
+    Kind::ToolProgress,
+    Kind::Retrying,
+    Kind::Steer,
+    Kind::TurnPhase,
+    Kind::CompletionSummary,
+    Kind::CompactionProgress,
+];
+
+/// The frames the host publishes about its own state: `published_kind` answers
+/// these, and no other payload may reach it.
+#[cfg(test)]
+const HOST_PUBLISHED: [Kind; 16] = [
+    Kind::McpSurfaceReady,
+    Kind::GuardianAssessment,
+    Kind::ExtensionSurface,
+    Kind::ExtensionStatus,
+    Kind::StreamAttempt,
+    Kind::ContextMaintenanceEvent,
+    Kind::TodoProgressEvent,
+    Kind::WorkspaceLeaseEvent,
+    Kind::WorkspaceChanged,
+    Kind::InboxChanged,
+    Kind::GraphDelta,
+    Kind::AdjudicationsChanged,
+    Kind::BrowserTabsChanged,
+    Kind::ProgressWatchEvent,
+    Kind::RewindChanged,
+    Kind::AskEngaged,
+];
+
+/// The envelope slot each single-slot payload owns, in `Kind` iota order.
+#[cfg(test)]
+const ENVELOPE_SLOTS: [(Kind, &str); 16] = [
+    (Kind::ToolDispatch, "tool"),
+    (Kind::ToolResult, "tool"),
+    (Kind::ApprovalRequest, "approval"),
+    (Kind::CompactionStarted, "compaction"),
+    (Kind::CompactionDone, "compaction"),
+    (Kind::GuardianAssessment, "guardian"),
+    (Kind::ExtensionSurface, "extension"),
+    (Kind::ExtensionStatus, "extension"),
+    (Kind::StreamAttempt, "streamAttempt"),
+    (Kind::ContextMaintenanceEvent, "maintenance"),
+    (Kind::TodoProgressEvent, "todoProgress"),
+    (Kind::WorkspaceLeaseEvent, "workspaceLease"),
+    (Kind::WorkspaceChanged, "workspace"),
+    (Kind::CompletionSummary, "completion"),
+    (Kind::GraphDelta, "graph"),
+    (Kind::ProgressWatchEvent, "progressWatch"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agentgraph::Node;
+
+    /// One fully-shaped payload per kind, exhaustive so a new kind is a compile
+    /// error until it is sampled here.
+    fn sample(kind: Kind) -> Payload {
+        match kind {
+            Kind::TurnStarted => Payload::TurnStarted(TurnStarted::default()),
+            Kind::Reasoning => Payload::Reasoning(TextDelta::default()),
+            Kind::Text => Payload::Text(TextDelta::default()),
+            Kind::Message => Payload::Message(Message::default()),
+            Kind::ToolDispatch => Payload::ToolDispatch(Box::default()),
+            Kind::ToolResult => Payload::ToolResult(Box::default()),
+            Kind::Usage => Payload::Usage(UsageFrame::default()),
+            Kind::Notice => Payload::Notice(NoticeFrame::default()),
+            Kind::Phase => Payload::Phase(TextOnly::default()),
+            Kind::ApprovalRequest => Payload::ApprovalRequest(Box::default()),
+            Kind::AskRequest => Payload::AskRequest(AskRequest::default()),
+            Kind::TurnDone => Payload::TurnDone(TurnDone::default()),
+            Kind::CompactionStarted => Payload::CompactionStarted(Box::default()),
+            Kind::CompactionDone => Payload::CompactionDone(Box::default()),
+            Kind::ToolProgress => Payload::ToolProgress(ToolProgress::default()),
+            Kind::McpSurfaceReady => Payload::McpSurfaceReady(TextOnly::default()),
+            Kind::Retrying => Payload::Retrying(Retrying::default()),
+            Kind::Steer => Payload::Steer(Steer::default()),
+            Kind::GuardianAssessment => Payload::GuardianAssessment(Box::default()),
+            Kind::ExtensionSurface => Payload::ExtensionSurface(Box::default()),
+            Kind::ExtensionStatus => Payload::ExtensionStatus(Box::default()),
+            Kind::StreamAttempt => Payload::StreamAttempt(StreamAttempt::default()),
+            Kind::ContextMaintenanceEvent => {
+                Payload::ContextMaintenance(ContextMaintenance::default())
+            }
+            Kind::TodoProgressEvent => Payload::TodoProgress(TodoProgress::default()),
+            Kind::WorkspaceLeaseEvent => Payload::WorkspaceLeaseEvent(WorkspaceLease::default()),
+            Kind::WorkspaceChanged => Payload::WorkspaceChanged(WorkspaceChanged::default()),
+            Kind::TurnPhase => Payload::TurnPhase(TurnPhase::default()),
+            Kind::CompletionSummary => Payload::CompletionSummary(CompletionSummary::default()),
+            Kind::CompactionProgress => Payload::CompactionProgress(TextDelta::default()),
+            Kind::InboxChanged => Payload::InboxChanged,
+            Kind::GraphDelta => Payload::GraphDelta(Delta::default()),
+            Kind::AdjudicationsChanged => Payload::AdjudicationsChanged,
+            Kind::BrowserTabsChanged => Payload::BrowserTabsChanged,
+            Kind::ProgressWatchEvent => Payload::ProgressWatch(ProgressWatch::default()),
+            Kind::RewindChanged => Payload::RewindChanged,
+            Kind::AskEngaged => Payload::AskEngaged(AskEngaged::default()),
+        }
+    }
+
+    fn sorted(expected: &[&str]) -> Vec<String> {
+        let mut keys: Vec<String> = expected.iter().map(|key| (*key).to_owned()).collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    fn keys(wire: &Event) -> Vec<String> {
+        let value = serde_json::to_value(wire).expect("a wire event serializes");
+        let object = value.as_object().expect("a wire event is an object");
+        let mut keys: Vec<String> = object.keys().cloned().collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    #[test]
+    fn every_payload_variant_names_its_own_kind() {
+        assert_eq!(RUN_STREAMED.len() + HOST_PUBLISHED.len(), COUNT);
+        for kind in ALL {
+            assert_eq!(sample(kind).kind(), kind, "{}", kind.wire_name());
+        }
+    }
+
+    #[test]
+    fn the_two_kind_halves_partition_the_wire_table() {
+        for kind in ALL {
+            let placed = RUN_STREAMED.contains(&kind) ^ HOST_PUBLISHED.contains(&kind);
+            assert!(placed, "{} is in neither kind half", kind.wire_name());
+        }
+    }
+
+    #[test]
+    fn the_published_half_answers_the_host_state_frames() {
+        for kind in HOST_PUBLISHED {
+            assert_eq!(
+                sample(kind).published_kind(),
+                kind,
+                "{}",
+                kind.wire_name()
+            );
+        }
+    }
+
+    #[test]
+    fn each_slot_payload_fills_only_its_own_envelope_slot() {
+        for (kind, slot) in ENVELOPE_SLOTS {
+            let mut wire = Event::default();
+            sample(kind).write_slot(&mut wire);
+            assert_eq!(keys(&wire), sorted(&["kind", slot]), "{slot}");
+        }
+    }
+
+    #[test]
+    fn the_change_kinds_write_no_envelope_field() {
+        for kind in [
+            Kind::InboxChanged,
+            Kind::AdjudicationsChanged,
+            Kind::BrowserTabsChanged,
+            Kind::RewindChanged,
+        ] {
+            let mut wire = Event::default();
+            sample(kind).write_slot(&mut wire);
+            assert_eq!(keys(&wire), sorted(&["kind"]), "{}", kind.wire_name());
+        }
+    }
+
+    #[test]
+    fn slot_payload_values_reach_the_envelope_unchanged() {
+        let attempt = StreamAttempt {
+            id: "a1".to_owned(),
+            action: "commit".to_owned(),
+            attempt: 2,
+            ..StreamAttempt::default()
+        };
+        let mut wire = Event::default();
+        Payload::StreamAttempt(attempt.clone()).write_slot(&mut wire);
+        assert_eq!(wire.stream_attempt, Some(attempt));
+
+        let watch = ProgressWatch {
+            stalled: true,
+            cause: "idle_rounds".to_owned(),
+            ..ProgressWatch::default()
+        };
+        let mut wire = Event::default();
+        Payload::ProgressWatch(watch.clone()).write_slot(&mut wire);
+        assert_eq!(wire.progress_watch, Some(watch));
+
+        let tool = Tool {
+            id: "t1".to_owned(),
+            name: "bash".to_owned(),
+            ..Tool::default()
+        };
+        let mut wire = Event::default();
+        Payload::ToolDispatch(Box::new(tool.clone())).write_slot(&mut wire);
+        assert_eq!(wire.tool, Some(tool));
+
+        let graph = Delta {
+            nodes: vec![Node {
+                id: "n1".to_owned(),
+                ..Node::default()
+            }],
+            ..Delta::default()
+        };
+        let mut wire = Event::default();
+        Payload::GraphDelta(graph.clone()).write_slot(&mut wire);
+        assert_eq!(wire.graph, Some(graph));
+    }
+}
