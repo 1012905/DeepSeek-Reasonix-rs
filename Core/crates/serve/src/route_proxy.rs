@@ -305,6 +305,16 @@ mod tests {
         "/remotes/{host}/sessions/viewed",
         "/remotes/remove",
         "/remotes/open",
+        // The window's phone door (device_share_routes.go `registerShareRoutes`),
+        // merged only behind a share. `/share/cloud-offer` stays unmounted: no
+        // relay is wired and the shell never calls it.
+        "/share",
+        "/share/open",
+        "/share/close",
+        "/share/remember",
+        "/share/port",
+        "/share/offer",
+        "/share/revoke",
     ];
 
     /// Proxy prefixes frozen stale by contract §6 / §8.1: no kernel route in

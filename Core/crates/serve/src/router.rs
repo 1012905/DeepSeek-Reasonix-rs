@@ -103,6 +103,9 @@ pub struct RouterConfig {
     /// retired channel (`boot/feedback.go:11`): the family stays mounted and
     /// every service-backed arm refuses `feedback.disabled`.
     pub feedback: crate::feedback::FeedbackOptions,
+    /// The window's phone door. `None` leaves the whole `/share` family
+    /// unmounted, as Go's `registerShareRoutes` returned on a nil share.
+    pub share: Option<Arc<crate::device_share::DeviceShare>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -114,6 +117,7 @@ impl std::fmt::Debug for RouterConfig {
             .field("page_dir", &self.page_dir)
             .field("on_tree_changed", &self.on_tree_changed.is_some())
             .field("extensions_reload", &self.extensions_reload.is_some())
+            .field("share", &self.share.is_some())
             .finish()
     }
 }
@@ -172,6 +176,10 @@ pub(crate) struct RouterState {
     /// The report client and the surface a report names, which the feedback
     /// family answers through (Go `control.FeedbackOptions`).
     pub(crate) feedback: crate::feedback::FeedbackOptions,
+    /// The `/share` family's machine. The share listener's gate and this state
+    /// hold one `Arc<DeviceRegistry>`, so a pairing made over either door
+    /// shows on the panel without a second store (Go `Hub.opts.Share`).
+    pub(crate) share: Option<Arc<crate::device_share::DeviceShare>>,
 }
 
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
@@ -326,6 +334,7 @@ pub(crate) fn build_router_with_auth(
         title,
         moves: Arc::new(crate::storage_routes::MoveTracker::default()),
         feedback: cfg.feedback,
+        share: cfg.share,
     };
 
     let routes = Router::new()
@@ -432,6 +441,11 @@ pub(crate) fn build_router_with_auth(
         routes = routes.merge(crate::updater::routes::updater_routes());
     }
 
+    // Go's `registerShareRoutes` returns on a nil `Share`: no door, no paths.
+    if state.share.is_some() {
+        routes = routes.merge(crate::device_share_routes::share_routes());
+    }
+
     let routes = routes
         // Go's grant check lives inside each handler, so this is the innermost
         // layer: a device the reach tables turn away still answers its 404.
@@ -480,7 +494,15 @@ pub(crate) fn build_router_with_auth(
             loopback_gate_middleware,
         ))
     };
-    app.layer(CatchPanicLayer).with_state(state)
+    // Go's studio host attaches the finished handler to the share
+    // (`main.go:423+`): a phone reaches the same stack the window drives, so
+    // the machine holds a clone of the completed tower, not of `routes`.
+    let app = app.layer(CatchPanicLayer).with_state(state.clone());
+    if let Some(share) = &state.share {
+        let served = app.clone();
+        share.attach(Arc::new(move || served.clone()));
+    }
+    app
 }
 
 /// The families the hub's bare mux mounts, in the order the mux registers them.

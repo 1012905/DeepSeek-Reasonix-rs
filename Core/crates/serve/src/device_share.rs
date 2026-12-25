@@ -4,11 +4,11 @@
 //! devices reach the hub through, behind the gate in `device.rs`, and it stays
 //! shut until the person at the window opens it.
 //!
-//! Nothing here registers a route. `cargo xtask ports` fails a `Router`-returning
-//! family the composition root never merges, and the mount is its own strictly
-//! serial batch because it must add the `RouterState` field this module may not
-//! reach. What lands here is the half that is behaviour rather than wiring: the
-//! state machine, the address enumeration, and each verb's typed answer.
+//! Nothing here registers a route — `device_share_routes.rs` owns the mount and
+//! the composition root merges it only when a share exists, because the mount
+//! needed the `RouterState` field this module may not reach. What lands here is
+//! the half that is behaviour rather than wiring: the state machine, the address
+//! enumeration, and each verb's typed answer.
 //!
 //! A capability this kernel does not have stays a refusal. `device.rs`'s registry
 //! is the only pairing store, and no cloud presence, account service, or QR
