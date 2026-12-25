@@ -8,9 +8,9 @@
 //! `reasonix-session::schedules::run`, because ADR-0001 keeps `reasonix-state`
 //! below this crate: this file resolves the roots and answers with the exit status
 //! the supervisor reads, and it names the cause the machine produced rather than
-//! one it invented. The schedrun pipe, the governor and the turn driver have no
-//! Rust port, so a run this child reaches is recorded as refused by the build
-//! rather than reported as run.
+//! one it invented. The schedrun pipe and the governor have no Rust port, and a
+//! bare child owns no hub to drive a turn with, so a run this child reaches is
+//! recorded as refused by the build rather than reported as run.
 
 use std::path::Path;
 
@@ -76,7 +76,7 @@ fn refused(err: &mut dyn std::io::Write, id: &str, cause: &RunCause) -> i32 {
 /// The person's recorded trust for a project, read from the same grant record the
 /// board answers with: trust is theirs to withdraw, and a schedule confirmed under
 /// a grant that is gone is not read.
-fn trusts(home: &Path) -> impl Fn(&str) -> bool + Send + Sync {
+pub(crate) fn trusts(home: &Path) -> impl Fn(&str) -> bool + Send + Sync {
     let grants = serve::boot::reasonix_config::project_grants::ProjectGrantStore::new(home);
     move |path| {
         grants.workspace_trust(path) == serve::boot::reasonix_config::WorkspaceTrust::Trusted
