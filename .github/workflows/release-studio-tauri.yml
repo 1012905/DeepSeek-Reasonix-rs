@@ -138,7 +138,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: GUI/desktop-tauri/pnpm-lock.yaml
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust-toolchain
 
       # Tauri's Linux sys-crates compile pkg-config build scripts that fail
       # without the system libraries; rpm builds the .rpm spec.
@@ -335,7 +335,7 @@ jobs:
       # theirs disagree again. Committed bytes only: no artifact is fetched, and the
       # leg that needs none is the one checked.
       - name: Install Rust to run the shipped verifier
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: ./.github/actions/rust-toolchain
 
       - name: Check the shipped verifier against a published signature
         run: |

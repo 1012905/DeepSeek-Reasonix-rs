@@ -12,10 +12,12 @@ on:
     paths:
       - 'TUI/rikka/**'
       - '.github/workflows/tui.yml'
+      - '.github/actions/rust-toolchain/action.yml'
   pull_request:
     paths:
       - 'TUI/rikka/**'
       - '.github/workflows/tui.yml'
+      - '.github/actions/rust-toolchain/action.yml'
 
 permissions:
   contents: read
@@ -45,9 +47,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust-toolchain
+
+      # The workspace-gates step below runs with its working directory inside the
+      # imported tree, whose rust-toolchain file is a second pin: installed here so
+      # that step never resolves its toolchain while cargo is already running.
+      - uses: ./.github/actions/rust-toolchain
         with:
-          components: rustfmt, clippy
+          file: TUI/rikka/rust-toolchain.toml
 
       - name: Format
         run: cargo fmt --all --check --manifest-path "$MANIFEST"
@@ -104,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust-toolchain
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:

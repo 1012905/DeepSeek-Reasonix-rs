@@ -1708,6 +1708,59 @@ test("the forum read-back reddens when the installed tree is not the committed o
 // guards them never ran — measured on the merged a5c17ba826 and e1344e14dd, each of which moved
 // workers/remote/package-lock.json with no `scripts/` file and skipped this suite entirely.
 const SCRIPT_LEGS = ["release-notes-scripts", "release-notes-scripts-windows"];
+// The install step every Rust leg shares. It is pinned below, so the directory joins the
+// surfaces whose change owes these suites a run.
+const TOOLCHAIN_ACTION = ".github/actions/rust-toolchain/action.yml";
+
+// A leg that lets rustup resolve the pin inside a cargo invocation pays the download in
+// whichever step asks first, and its compiler is decided there instead of by the leg.
+const cargoLegs = () => {
+  const found = [];
+  for (const name of workflowNames()) {
+    const text = workflow(name);
+    for (const id of jobIds(text)) {
+      const steps = stepsOf(job(text, id));
+      const commands = commandLines(steps)
+        .flat()
+        .filter((line) => /^(-\s+)?(run:\s*)?cargo\s/.test(line));
+      if (commands.length === 0) continue;
+      found.push({
+        name,
+        id,
+        installs: steps.filter((step) => /uses:\s*\.\/\.github\/actions\/rust-toolchain\b/.test(step)).length,
+      });
+    }
+  }
+  return found;
+};
+
+test("every leg that runs cargo installs the pinned toolchain as its own step", () => {
+  const legs = cargoLegs();
+  assert.ok(legs.length >= 10, `only ${legs.length} cargo legs were read: the enumeration is wrong`);
+  const uninstalled = legs.filter((leg) => leg.installs === 0).map((leg) => `${leg.name}#${leg.id}`);
+  assert.deepEqual(uninstalled, [], `these legs run cargo with no install step: ${uninstalled.join(", ")}`);
+  const direct = workflowNames().filter((name) => /uses:\s*dtolnay\/rust-toolchain/.test(code(workflow(name))));
+  assert.deepEqual(direct, [],
+    `${direct.join(", ")} installs a toolchain of its own, so the version is no longer decided in one place`);
+  // The vendored terminal workspace pins apart from the kernel, and tui#check runs steps whose
+  // working directory is inside it: one install call there would leave that step's toolchain to
+  // rustup, which is the shape this pin exists to forbid.
+  const tuiCheck = legs.find((leg) => `${leg.name}#${leg.id}` === "tui#check");
+  assert.equal(tuiCheck?.installs, 2, "tui#check no longer installs both the kernel pin and the workspace's own");
+});
+
+test("no workflow names a toolchain version the pin file does not already say", () => {
+  const toml = readFileSync(new URL("../rust-toolchain.toml", import.meta.url), "utf8");
+  const channel = (toml.match(/^[ \t]*channel[ \t]*=[ \t]*"([^"]+)"/m) ?? [])[1];
+  assert.ok(channel, "rust-toolchain.toml declares no channel this suite can read");
+  const surfaces = [
+    ...workflowNames().map((name) => [`.github/workflows/${name}.yml`, code(workflow(name))]),
+    [TOOLCHAIN_ACTION, code(readFileSync(new URL(`../${TOOLCHAIN_ACTION}`, import.meta.url), "utf8"))],
+  ];
+  const named = surfaces.filter(([, text]) => text.includes(channel)).map(([where]) => where);
+  assert.deepEqual(named, [],
+    `${named.join(", ")} restates the pinned ${channel} instead of resolving it from rust-toolchain.toml`);
+});
 
 test("no change this suite pins can merge without running it", () => {
   const files = [
@@ -1715,6 +1768,7 @@ test("no change this suite pins can merge without running it", () => {
     // confined to one workflow owes the leg that reads it; naming each file from the tree
     // keeps the list from drifting when a workflow is added.
     ...workflowNames().map((name) => `.github/workflows/${name}.yml`),
+    TOOLCHAIN_ACTION,
     "workers/remote/package-lock.json",
     ...tracked("workers"),
   ];
@@ -1734,10 +1788,18 @@ test("no change this suite pins can merge without running it", () => {
   assert.equal(dropWorkers.scripts, "false",
     "the workers/ clause this lane added is not what covers the worker paths above");
   const dropWorkflows = classify([".github/workflows/ci.yml"], {
-    mutate: (shell) => shell.split("|\\.github/workflows/").join(""),
+    mutate: (shell) => shell.split("|\\.github/(actions|workflows)/").join(""),
   });
   assert.equal(dropWorkflows.scripts, "false",
     "the workflow clause this lane added is not what covers ci.yml above");
+  // The widening to the local-action directory carries the install step on its own: narrowing
+  // the group back to `workflows` has to leave that file unclassified, or the added alternative
+  // is decoration and the suite would not run for a change to it.
+  const dropActions = classify([TOOLCHAIN_ACTION], {
+    mutate: (shell) => shell.split("(actions|workflows)").join("(workflows)"),
+  });
+  assert.equal(dropActions.scripts, "false",
+    "the widened clause is not what covers the shared toolchain install step");
   // The exclusions hold: widening the leg to the surfaces it pins must not turn it into a leg
   // that a documentation-only or Studio-only pull request spends a runner on. Lists, not just
   // single paths, because the classifier greps the whole diff — one unrelated file in a

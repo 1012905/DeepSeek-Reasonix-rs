@@ -74,14 +74,15 @@ jobs:
               # The two verify.rs files are in scope: the key-sync guard below compares their literals,
               # and a rotation that touches one and not the others is exactly the change that has to run
               # it. ci-automation.test.mjs executes this classifier and deploy-remote.yml's gates, and
-              # workflow-expressions.test.mjs parses every file under .github/workflows/, so the whole
-              # directory is named — a workflow edit must not merge while its only parser skips.
-              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|workers/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/workflows/)'; then scripts=true; fi
+              # workflow-expressions.test.mjs parses every file under .github/workflows/, so both
+              # directories are named — a workflow edit, or an edit to the install step every Rust
+              # leg shares, must not merge while its only parser skips.
+              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|workers/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/(actions|workflows)/)'; then scripts=true; fi
               # The Studio shell is its own Cargo workspace, so its legs run only
-              # for the shell surface, the kernel wire it mirrors, and the two
-              # files that decide how it compiles: the shared cargo config and
-              # this workflow.
-              if echo "$files" | grep -qE '^(GUI/desktop-tauri/|Core/crates/contract/src/eventwire(/|_manifest\.json)|\.cargo/config\.toml|\.github/workflows/(ci|studio-tauri)\.yml)'; then studio=true; fi
+              # for the shell surface, the kernel wire it mirrors, and the files that
+              # decide how it compiles: the shared cargo config, this workflow, and the
+              # toolchain step the shell's Windows leg installs through.
+              if echo "$files" | grep -qE '^(GUI/desktop-tauri/|Core/crates/contract/src/eventwire(/|_manifest\.json)|\.cargo/config\.toml|\.github/workflows/(ci|studio-tauri)\.yml|\.github/actions/rust-toolchain/)'; then studio=true; fi
               # The remote worker is TypeScript on Cloudflare and no leg above
               # compiles it, so the filter below is what makes a workers-only pull
               # request run that worker's own suite instead of passing on nothing.
@@ -373,7 +374,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust-toolchain
       # The committed src-tauri/shell placeholder and dist/.gitkeep satisfy
       # tauri-build's frontendDist and resource paths, so this leg needs no
       # frontend toolchain to compile the bin.
@@ -507,11 +508,60 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - if: env.RUN_STEPS == 'true'
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: ./.github/actions/rust-toolchain
+
+      # Instrument, not a gate: reports the spawn budget of the shell the fmt check runs
+      # in, so a launch failure below reads as a size limit rather than a missing binary.
+      # `set +e` and `exit 0` keep every measurement out of the verdict.
+      - name: fmt spawn probe
+        if: runner.os == 'Windows' && env.RUN_STEPS == 'true'
+        shell: bash
+        run: |
+          set +e
+          echo "CIEXP1_PATHCHARS=${#PATH}"
+          echo "CIEXP1_ENVBYTES=$(env | wc -c | tr -d '[:space:]')"
+          echo "CIEXP1_CWDLEN=$(pwd -W | tr -d '[:space:]' | wc -c)"
+          spawn="$(rustfmt --version 2>&1)"
+          rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "CIEXP1_RUSTFMTSPAWN=ok:$spawn"
+          else
+            echo "CIEXP1_RUSTFMTSPAWN=exit$rc"
+          fi
+          exit 0
 
       - name: fmt
         if: env.RUN_STEPS == 'true'
-        run: cargo fmt --all --check
+        shell: bash
+        run: |
+          set -euo pipefail
+          # CreateProcess caps a command line at 32 767 chars; `cargo fmt --all` hands every
+          # workspace file to ONE rustfmt spawn (353 files: 32 522 chars at a 45-char root,
+          # 32 875 at CIEXP1_CWDLEN=46), so the same check runs once per workspace member.
+          # A Windows-native jq writes CRLF, and a CR inside a name is not a member.
+          members="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name' | tr -d '\r' | sort)"
+          if [ -z "$members" ]; then
+            echo "::error::cargo metadata listed no workspace member to check"
+            exit 1
+          fi
+          cmdlines="${RUNNER_TEMP:?}/fmt-cmdlines.txt"
+          : >"$cmdlines"
+          failed=""
+          for pkg in $members; do
+            log="${RUNNER_TEMP}/fmt-${pkg}.log"
+            if cargo fmt -p "$pkg" --check --verbose >"$log" 2>&1; then
+              grep "rustfmt --" "$log" >>"$cmdlines" || true
+            else
+              cat "$log"
+              failed="$failed $pkg"
+            fi
+          done
+          echo "CIEXP1_RUSTFMTINVOKES=$(grep -c . "$cmdlines" | tr -d '[:space:]' || true)"
+          echo "CIEXP1_FMTARGLENMAX=$(wc -L <"$cmdlines" | tr -d '[:space:]')"
+          if [ -n "$failed" ]; then
+            echo "::error::cargo fmt --check failed for:$failed"
+            exit 1
+          fi
 
       - name: clippy
         if: env.RUN_STEPS == 'true'
@@ -576,7 +626,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust-toolchain
 
       - name: repo standards
         run: cargo xtask lint

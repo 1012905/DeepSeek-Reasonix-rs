@@ -94,6 +94,11 @@ jobs:
             exit 1
           fi
 
+      # The release gate is a cargo run, so this job needs the pinned toolchain like
+      # every other Rust leg: installed by its own step, not by rustup inside the
+      # invocation whose result the tag depends on.
+      - uses: ./.github/actions/rust-toolchain
+
       # Both frontend lines are checked by the one gate, so a terminal release
       # cannot go out while the Studio mirrors and notes disagree, and vice versa.
       - name: Release gate
@@ -131,7 +136,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust-toolchain
         with:
           target: ${{ matrix.target }}
 
