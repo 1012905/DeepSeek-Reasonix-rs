@@ -40,11 +40,7 @@ fn user(content: &str) -> Message {
 }
 
 /// One transcript in one root, and the projection that indexed it.
-fn indexed_catalog(
-    cache_dir: &Path,
-    root_dir: &Path,
-    word: &str,
-) -> (Catalog, PathBuf, Root) {
+fn indexed_catalog(cache_dir: &Path, root_dir: &Path, word: &str) -> (Catalog, PathBuf, Root) {
     let path = root_dir.join("said-it.jsonl");
     let session = reasonix_state::sessionstore::session::Session::new("");
     session.add(user(&format!("the {word} decision was recorded here")));
@@ -122,7 +118,10 @@ fn the_hub_search_answers_the_projection_candidates_beside_the_index_state() {
         "the candidate carries the transcript path the route turns into a hit"
     );
     assert_eq!(answer.items[0].role, "user");
-    assert!(!answer.index.partial, "an indexed root is a complete answer");
+    assert!(
+        !answer.index.partial,
+        "an indexed root is a complete answer"
+    );
     assert_eq!(answer.index.reason, "");
     assert!(answer.revision > 0, "the projection published its revision");
 
@@ -130,7 +129,10 @@ fn the_hub_search_answers_the_projection_candidates_beside_the_index_state() {
         .history_search(&request("neverwrittenatall", &root))
         .expect("a miss is an answer, not a failure");
     assert!(missed.items.is_empty());
-    assert!(!missed.index.partial, "a complete index that matched nothing is empty");
+    assert!(
+        !missed.index.partial,
+        "a complete index that matched nothing is empty"
+    );
 }
 
 #[test]
@@ -180,7 +182,10 @@ fn the_index_reports_building_while_the_projection_has_work_left() {
         total: 4,
         ..Status::default()
     });
-    assert!(behind.partial, "an index behind its own count is not the whole answer");
+    assert!(
+        behind.partial,
+        "an index behind its own count is not the whole answer"
+    );
     assert_eq!(behind.reason, "building");
 }
 
@@ -223,14 +228,16 @@ fn the_history_index_wire_field_set_is_the_shells_mirror() {
         "Go omits an empty reason, so the field is absent rather than \"\""
     );
 
-    let partial: Value =
-        serde_json::to_value(HistoryIndex::of(&Status { failed: 1, ..Status::default() }))
-            .expect("serialize");
+    let partial: Value = serde_json::to_value(HistoryIndex::of(&Status {
+        failed: 1,
+        ..Status::default()
+    }))
+    .expect("serialize");
     assert_eq!(partial["reason"], "failed");
     assert_eq!(partial["state"], "ready");
     assert_eq!(partial["partial"], true);
 
-    let search = serde_json::to_value(reasonix_session::hub::history::HistorySearch {
+    let search = serde_json::to_value(reasonix_session::hub::history::HistoryProjection {
         items: Vec::new(),
         revision: 7,
         index: HistoryIndex::default(),

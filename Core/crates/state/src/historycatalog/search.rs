@@ -4,6 +4,7 @@ use std::path::Path;
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
+use serde::{Deserialize, Serialize};
 
 use super::Catalog;
 use crate::memory::retrieval::{NoSearchableTerms, QueryTerms};
@@ -18,7 +19,8 @@ const CANDIDATE_COLUMNS: &str = "d.id AS id,d.source_path AS source_path,s.root 
     FROM history_fts JOIN history_documents d ON d.id=history_fts.rowid
     JOIN history_sources s ON s.path=d.source_path";
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SearchRequest {
     pub query: String,
     pub scope: String,
@@ -31,7 +33,8 @@ pub struct SearchRequest {
 }
 
 /// A stable keyset over SQLite's BM25 rank and deterministic tie-break keys.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SearchCursor {
     pub rank: f64,
     pub session_path: String,
@@ -40,7 +43,8 @@ pub struct SearchCursor {
     pub row_id: i64,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SearchResult {
     pub items: Vec<super::Candidate>,
     pub revision: u64,

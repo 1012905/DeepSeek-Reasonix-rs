@@ -1191,7 +1191,9 @@ fn hits_come_back_in_bm25_rank_order() {
     let root = temps();
     save_messages(
         &root.path().join("dense.jsonl"),
-        &[user("kernelvocabulary kernelvocabulary kernelvocabulary auditword")],
+        &[user(
+            "kernelvocabulary kernelvocabulary kernelvocabulary auditword",
+        )],
     );
     save_messages(
         &root.path().join("sparse.jsonl"),
@@ -1288,7 +1290,10 @@ fn the_cursor_pages_answer_the_same_sequence_as_one_wide_page() {
             row_id: last.row_id,
         });
     }
-    assert_eq!(walked, expected, "the keyset cursor leaves no gap between pages");
+    assert_eq!(
+        walked, expected,
+        "the keyset cursor leaves no gap between pages"
+    );
 }
 
 #[test]
@@ -1310,9 +1315,16 @@ fn a_query_that_matches_nothing_answers_an_empty_page() {
         },
     );
     assert!(result.items.is_empty());
-    assert!(!result.partial, "a complete index that matched nothing is not partial");
+    assert!(
+        !result.partial,
+        "a complete index that matched nothing is not partial"
+    );
     let value = serde_json::to_value(&result).expect("serialize");
-    assert_eq!(value["items"], serde_json::json!([]), "no hits is [], never null");
+    assert_eq!(
+        value["items"],
+        serde_json::json!([]),
+        "no hits is [], never null"
+    );
 }
 
 #[test]
@@ -1342,7 +1354,9 @@ fn the_limit_bounds_the_page() {
 fn the_scope_arm_keeps_a_global_root_out_of_a_project_answer() {
     let (dir, _project_temp, _global_temp, project_root, global_root) = two_root_fixture();
     let catalog = catalog_at(dir.path());
-    catalog.reconcile_root(project_root.clone()).expect("project");
+    catalog
+        .reconcile_root(project_root.clone())
+        .expect("project");
     catalog.reconcile_root(global_root.clone()).expect("global");
 
     let project = search(
@@ -1355,7 +1369,11 @@ fn the_scope_arm_keeps_a_global_root_out_of_a_project_answer() {
             ..SearchRequest::default()
         },
     );
-    assert_eq!(project.items.len(), 1, "scope='project' answers for its own root");
+    assert_eq!(
+        project.items.len(),
+        1,
+        "scope='project' answers for its own root"
+    );
     assert_eq!(project.items[0].scope, "project");
 
     let unscoped = search(
@@ -1412,14 +1430,20 @@ fn the_tool_name_arm_keeps_other_tools_out() {
             ..SearchRequest::default()
         },
     );
-    assert_eq!(any_tool.items.len(), 2, "an empty tool name is no filter at all");
+    assert_eq!(
+        any_tool.items.len(),
+        2,
+        "an empty tool name is no filter at all"
+    );
 }
 
 #[test]
 fn the_roots_arm_scans_only_the_named_root() {
     let (dir, _project_temp, _global_temp, project_root, global_root) = two_root_fixture();
     let catalog = catalog_at(dir.path());
-    catalog.reconcile_root(project_root.clone()).expect("project");
+    catalog
+        .reconcile_root(project_root.clone())
+        .expect("project");
     catalog.reconcile_root(global_root.clone()).expect("global");
 
     let one = search(
@@ -1454,39 +1478,60 @@ fn the_roots_arm_scans_only_the_named_root() {
 fn a_cursor_from_another_projection_pages_past_the_end_without_a_panic() {
     let dir = temps();
     let root = temps();
-    save_messages(&root.path().join("mine.jsonl"), &[user("foreigncursor marker")]);
+    save_messages(
+        &root.path().join("mine.jsonl"),
+        &[user("foreigncursor marker")],
+    );
     let catalog = catalog_at(dir.path());
     let target = root_of(root.path());
     catalog.reconcile_root(target.clone()).expect("reconcile");
 
-    let foreign = SearchCursor {
-        rank: -1_000.0,
+    let first = search(
+        &catalog,
+        &SearchRequest {
+            query: "foreigncursor".to_string(),
+            roots: vec![target.path.clone()],
+            limit: 5,
+            ..SearchRequest::default()
+        },
+    );
+    let rank = first.items[0].rank;
+
+    let foreign = |offset: f64| SearchCursor {
+        rank: rank + offset,
         session_path: "Z:\\nowhere\\other.jsonl".to_string(),
         message_index: 999,
         part_index: 999,
         row_id: 9_999,
     };
-    let result = catalog
+    let ahead = catalog
         .search(&SearchRequest {
             query: "foreigncursor".to_string(),
             roots: vec![target.path.clone()],
-            after: Some(foreign.clone()),
+            after: Some(foreign(1_000.0)),
             limit: 5,
             ..SearchRequest::default()
         })
         .expect("a keyset is a position, not a claim about this projection");
-    assert!(result.items.is_empty(), "the foreign position is past every hit");
+    assert!(
+        ahead.items.is_empty(),
+        "a position ranked past every hit answers an empty page"
+    );
 
-    let unpositioned = catalog
+    let behind = catalog
         .search(&SearchRequest {
             query: "foreigncursor".to_string(),
             roots: vec![target.path.clone()],
-            after: Some(SearchCursor::default()),
+            after: Some(foreign(-1_000.0)),
             limit: 5,
             ..SearchRequest::default()
         })
-        .expect("the zero cursor is a position the keyset can evaluate");
-    assert_eq!(unpositioned.items.len(), 1);
+        .expect("the same keyset on the other side is also just a position");
+    assert_eq!(
+        behind.items.len(),
+        1,
+        "a position ranked below every hit re-reads the page rather than refusing"
+    );
 }
 
 #[test]
@@ -1558,8 +1603,8 @@ fn the_search_read_model_wire_field_set_is_the_declared_one() {
             "role",
             "root",
             "rowId",
-            "score",
             "scope",
+            "score",
             "sessionPath",
             "sessionTitle",
             "source",

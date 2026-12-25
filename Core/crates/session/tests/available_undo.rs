@@ -81,7 +81,9 @@ fn a_landed_rewind_surfaces_the_retained_offer_through_the_controller() {
     for index in 0..4 {
         ctrl.session().add(user(&format!("turn message {index}")));
     }
-    let store = ctrl.checkpoint_store().expect("the controller binds a store");
+    let store = ctrl
+        .checkpoint_store()
+        .expect("the controller binds a store");
     store.begin(0, "first", 2).expect("begin checkpoint");
 
     let plan = ctrl
@@ -92,7 +94,10 @@ fn a_landed_rewind_surfaces_the_retained_offer_through_the_controller() {
         .rewind_commit(&plan.plan_id)
         .expect("the conversation rewind lands");
     assert!(result.ok, "{result:?}");
-    assert!(result.undo_available, "a landed rewind leaves something to undo");
+    assert!(
+        result.undo_available,
+        "a landed rewind leaves something to undo"
+    );
 
     let offer = ctrl.available_undo().expect("the retained offer");
     assert_eq!(offer.transaction_id, result.transaction_id);

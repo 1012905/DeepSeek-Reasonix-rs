@@ -133,7 +133,8 @@ pub fn clean_path(path: &str) -> String {
     Path::new(path.trim()).to_string_lossy().to_string()
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Candidate {
     pub row_id: i64,
     pub session_path: String,
