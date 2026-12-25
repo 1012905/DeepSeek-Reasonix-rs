@@ -374,6 +374,8 @@ export class MockHub implements HubPort {
       { interface: "vEthernet (WSL)", ip: "172.28.160.1", kind: "virtual" },
     ],
     devices: [],
+    cloudDevices: [],
+    cloudRemote: { online: false },
   };
 
   shareStatus() {
@@ -382,11 +384,6 @@ export class MockHub implements HubPort {
 
   openShare(ip: string) {
     this.share = { ...this.share, open: true, origin: `http://${ip}:${this.share.port ?? 41234}`, devices: [] };
-    return Promise.resolve({ ...this.share });
-  }
-
-  openPublicShare(ip: string) {
-    this.share = { ...this.share, open: true, public: true, origin: `https://[${ip}]:${this.share.port ?? 41234}`, certFingerprint: "00".repeat(32), devices: [] };
     return Promise.resolve({ ...this.share });
   }
 
