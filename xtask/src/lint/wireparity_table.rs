@@ -2683,6 +2683,28 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/git/push"),
     },
+    ReadyPair {
+        go_file: "internal/state/checkpoint/types.go",
+        go_type: "RewindUndo",
+        ts_file: SESSION,
+        ts_type: "RewindUndo",
+        rust_file: "Core/crates/state/src/checkpoint/types.rs",
+        rust_type: "RewindUndo",
+        reason: "the undo affordance and its write (GET+POST /rewind/undo)",
+        fields: None,
+        emitter: route("/rewind/undo"),
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/history_search.go",
+        go_type: "historySearchHit",
+        ts_file: HUB,
+        ts_type: "HistoryHit",
+        rust_file: "Core/crates/session/src/hub/history.rs",
+        rust_type: "HistoryHit",
+        reason: "one transcript search hit (GET /history/search)",
+        fields: None,
+        emitter: route("/history/search"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2764,14 +2786,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "PeerReceipt",
         ts_file: BOUNDARY,
         ts_type: "PeerReceipt",
-    },
-    // `GET /rewind/undo` is mounted and `checkpoint::RewindUndo` carries the
-    // mirror's three names, so only the declared move into `READY` is owed.
-    PendingRow {
-        go_file: "internal/state/checkpoint/types.go",
-        go_type: "RewindUndo",
-        ts_file: SESSION,
-        ts_type: "RewindUndo",
     },
     // These five frame kinds are in the taxonomy and in serve's wire log, and no
     // kernel module builds the payload: `Payload::{CompletionSummary, TodoProgress,
@@ -3226,12 +3240,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "Status",
         ts_file: HUB,
         ts_type: "OpenWithTarget",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/history_search.go",
-        go_type: "historySearchHit",
-        ts_file: HUB,
-        ts_type: "HistoryHit",
     },
     // tail: look
     // tail: market
