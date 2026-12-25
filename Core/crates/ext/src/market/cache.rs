@@ -2,6 +2,7 @@
 //! `internal/ext/market/cache.go`). Only anonymous reads reach it, so nothing
 //! here is per-account.
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -183,7 +184,8 @@ impl DiskCache {
     }
 
     /// Drops answers past the age window, then the oldest until the directory is
-    /// inside both the entry count and the byte budget.
+    /// inside both the entry count and the byte budget. Eviction order is total:
+    /// whole-second mtime first, then the entry's own name.
     fn prune(&self) {
         let _guard = PRUNE_LOCK
             .lock()
@@ -192,7 +194,7 @@ impl DiskCache {
             return;
         };
         let now = self.now();
-        let mut kept: Vec<(PathBuf, i64, u64)> = Vec::new();
+        let mut kept: Vec<Held> = Vec::new();
         let mut total: u64 = 0;
         for item in items.flatten() {
             let path = item.path();
@@ -210,16 +212,36 @@ impl DiskCache {
                 continue;
             }
             total = total.saturating_add(info.len());
-            kept.push((path, modified.timestamp(), info.len()));
+            kept.push(Held {
+                modified: modified.timestamp(),
+                name: item.file_name(),
+                path,
+                len: info.len(),
+            });
         }
-        kept.sort_by_key(|(_, stamp, _)| *stamp);
+        // The stamp is whole seconds, so entries written inside one second tie;
+        // the name resolves them because enumeration order is not reproducible.
+        kept.sort_by(|a, b| {
+            a.modified
+                .cmp(&b.modified)
+                .then_with(|| a.name.cmp(&b.name))
+        });
         let mut dropped = 0;
         while dropped < kept.len() && (kept.len() - dropped > MAX_ENTRIES || total > MAX_BYTES) {
-            total = total.saturating_sub(kept[dropped].2);
-            let _ = std::fs::remove_file(&kept[dropped].0);
+            total = total.saturating_sub(kept[dropped].len);
+            let _ = std::fs::remove_file(&kept[dropped].path);
             dropped += 1;
         }
     }
+}
+
+/// One entry the prune pass found. The name is carried for the tie the truncated
+/// mtime cannot break, which is what makes the eviction order total.
+struct Held {
+    modified: i64,
+    name: OsString,
+    path: PathBuf,
+    len: u64,
 }
 
 /// A cache file is exactly a 64-hex-digit name: nothing else in the directory is
@@ -271,11 +293,24 @@ fn atomic_write(path: &Path, raw: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::UNIX_EPOCH;
 
     use super::*;
 
     fn fixed(at: DateTime<Utc>) -> Clock {
         Arc::new(move || at)
+    }
+
+    /// Gives an entry the whole-second mtime the test claims, so an ordering
+    /// assertion reads as the producer's rule rather than the clock's accident.
+    fn stamp_file(path: &Path, at: DateTime<Utc>) {
+        let entry = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("entry handle");
+        entry
+            .set_modified(UNIX_EPOCH + Duration::from_secs(at.timestamp() as u64))
+            .expect("mtime");
     }
 
     fn entry_at(key: &str, at: DateTime<Utc>) -> Entry {
@@ -386,16 +421,21 @@ mod tests {
     #[test]
     fn pruning_drops_the_oldest_entries_first() {
         let dir = tempfile::tempdir().expect("scratch");
-        let stamp = Utc::now() - chrono::Duration::seconds(10);
-        let cache = DiskCache::new(dir.path(), fixed(stamp));
+        let now = Utc::now();
+        let cache = DiskCache::new(dir.path(), fixed(now));
         std::fs::create_dir_all(dir.path().join("market")).expect("dir");
-        for index in 0..=MAX_ENTRIES {
+        // The planted set fills the entry cap, so the stored answer overflows it
+        // once and exactly one entry is trimmed. Names ascend with the index
+        // while the mtimes descend, so enumeration order cannot pass.
+        let last = MAX_ENTRIES as i64 - 1;
+        let oldest = now - chrono::Duration::seconds(last + 10);
+        for index in 0..=last {
+            let written = oldest + chrono::Duration::seconds(last - index);
             let key = format!("{index:0>64}");
-            std::fs::write(
-                cache.file(&key),
-                serde_json::to_vec(&entry_at(&key, stamp)).expect("json"),
-            )
-            .expect("entry");
+            let path = cache.file(&key);
+            let raw = serde_json::to_vec(&entry_at(&key, written)).expect("json");
+            std::fs::write(&path, raw).expect("entry");
+            stamp_file(&path, written);
         }
         let fresh = cache.key("h", "/p", "");
         cache.store(&fresh, None, None, serde_json::json!({"packages": []}));
@@ -410,8 +450,52 @@ mod tests {
             "the newest entry is kept over the oldest"
         );
         assert!(
+            !cache.file(&format!("{:0>64}", last)).exists(),
+            "the entry carrying the oldest mtime is the one trimmed"
+        );
+        assert!(
+            cache.file(&format!("{:0>64}", 0)).exists(),
+            "the first name in the directory is not a trim reason"
+        );
+        assert!(
+            cache.file(&format!("{:0>64}", last - 1)).exists(),
+            "one overflow trims one entry"
+        );
+    }
+
+    #[test]
+    fn an_mtime_tie_drops_entries_in_name_order() {
+        let dir = tempfile::tempdir().expect("scratch");
+        let stamp = Utc::now() - chrono::Duration::seconds(10);
+        let cache = DiskCache::new(dir.path(), fixed(stamp));
+        std::fs::create_dir_all(dir.path().join("market")).expect("dir");
+        let last = MAX_ENTRIES as i64 - 1;
+        for index in 0..=last {
+            let key = format!("{index:0>64}");
+            let path = cache.file(&key);
+            let raw = serde_json::to_vec(&entry_at(&key, stamp)).expect("json");
+            std::fs::write(&path, raw).expect("entry");
+            // Every entry carries the same whole second, which is all the prune
+            // key reads, so only its tie-break can order them.
+            stamp_file(&path, stamp);
+        }
+        let fresh = cache.key("h", "/p", "");
+        cache.store(&fresh, None, None, serde_json::json!({"packages": []}));
+        assert!(
             !cache.file(&format!("{:0>64}", 0)).exists(),
-            "the oldest stored answer is the one trimmed"
+            "tied entries drop from the first name"
+        );
+        assert!(
+            cache.file(&format!("{:0>64}", 1)).exists(),
+            "one overflow trims one tie, from the front of the name order"
+        );
+        assert!(
+            cache.file(&format!("{:0>64}", last)).exists(),
+            "the last name among tied entries is the last to drop"
+        );
+        assert!(
+            cache.file(&fresh).exists(),
+            "the answer just stored is kept over every tie"
         );
     }
 }
