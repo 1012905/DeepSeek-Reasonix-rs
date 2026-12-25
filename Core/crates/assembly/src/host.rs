@@ -57,6 +57,10 @@ pub struct HostBoot {
     /// the route calls, `None` only for a launch that owns no open machine. The
     /// route's note that restarts are needed is the `None` arm.
     pub extensions_reload: Option<Arc<dyn serve::plugin_store::ExtensionsReload>>,
+    /// The legacy migration runner this launch binds (PATHS-017): the seam the
+    /// hub installs on every controller it opens, and the read that answers
+    /// whether a rescue ran rather than reporting a silent zero.
+    pub legacy_rescue: Arc<crate::legacy_rescue::LegacyRescue>,
 }
 
 pub struct HostBootOptions {
@@ -473,13 +477,14 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         crate::ext_runtime::ExtensionRuntimeBridge::for_launch(&root.to_string_lossy())
             .map(Arc::new);
     publish_extension_runtimes(&mut spec, extensions.as_deref());
+    let legacy_rescue = Arc::new(crate::legacy_rescue::LegacyRescue::for_launch());
     let hub = Arc::new(Hub::with_options(
         hub_paths,
         reasonix_session::hub::HubOptions {
             spec,
             kit: kit.clone(),
             extension_surfaces: Some(ext_surfaces),
-            legacy_migration: None,
+            legacy_migration: Some(legacy_rescue.clone()),
             legacy_listings: None,
         },
     ));
@@ -566,6 +571,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         remote,
         share,
         extensions_reload,
+        legacy_rescue,
     })
 }
 

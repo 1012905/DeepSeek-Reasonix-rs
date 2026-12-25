@@ -81,6 +81,7 @@ pub mod provider_presets;
 pub mod provider_write;
 pub mod remote;
 pub mod render_scope;
+pub mod rescue;
 pub mod resolve;
 pub mod retired;
 pub mod roles;
