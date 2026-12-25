@@ -26,7 +26,7 @@ use reasonix_contract::provider::Message;
 use reasonix_provider::Provider;
 use reasonix_state::checkpoint::{
     CaptureSource, ConflictResolution, MutationObserver, ObserverOptions, RewindPlan, RewindResult,
-    RewindScope, Store,
+    RewindScope, RewindUndo, Store,
 };
 use reasonix_state::sessioninbox::{
     self, BLOCK_ACK_FAILED, BLOCK_SNAPSHOT_FAILED, EnqueueRequest, Error as InboxStoreError,
@@ -681,6 +681,17 @@ impl TurnController {
             }
         }
         Ok(plan)
+    }
+
+    /// Answers whether a rewind can still be undone (Go
+    /// `Controller.AvailableUndo`). While a turn owns the session the boundary
+    /// is not stable to offer against, so the gate returns the same absence the
+    /// store would; otherwise the typed offer passes through unchanged.
+    pub fn available_undo(&self) -> Option<RewindUndo> {
+        if self.running() {
+            return None;
+        }
+        self.rewind.as_ref().and_then(|r| r.available_undo())
     }
 
     /// Previews a single-file restore to the session's first-touch preimage

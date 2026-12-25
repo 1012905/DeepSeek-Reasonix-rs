@@ -17,7 +17,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use reasonix_state::checkpoint::{
-    FileRevertError, RewindError, RewindPlan, RewindResult, RewindScope, Store, TransactionError,
+    FileRevertError, RewindError, RewindPlan, RewindResult, RewindScope, RewindUndo, Store,
+    TransactionError,
 };
 use reasonix_state::sessionstore::Session;
 
@@ -203,6 +204,13 @@ impl RewindController {
                 None,
             )
             .map_err(RewindCommitRefusal::from)
+    }
+
+    /// The rewind the session can still undo (Go `storeRef().AvailableUndo()`),
+    /// absent when no landed transaction retains a reversible one. The store
+    /// owns every eligibility rule, including the pending-transaction gate.
+    pub fn available_undo(&self) -> Option<RewindUndo> {
+        self.store.available_undo()
     }
 
     /// Borrows the underlying store for the execution slice.

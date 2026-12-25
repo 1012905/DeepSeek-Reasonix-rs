@@ -11,6 +11,7 @@ use std::sync::{Arc, RwLock};
 
 use reasonix_contract::agentcomposition::Version;
 use reasonix_state::agentpreset::{Catalog, Store};
+use reasonix_state::historycatalog::Catalog as HistoryCatalog;
 use reasonix_state::sessionstore::session::canonical_session_path;
 
 use crate::controller::{BroadcasterHandle, Controller};
@@ -27,6 +28,7 @@ use crate::workspacelist;
 
 pub(crate) mod ext_bind;
 pub mod flags;
+pub mod history;
 pub(crate) mod mcp_bind;
 pub mod open;
 
@@ -110,6 +112,9 @@ pub struct Hub {
     /// a client (EXT-016); `None` leaves every reference on the configured
     /// endpoint.
     ext_providers: RwLock<Option<Arc<dyn crate::seams::ExtensionProviderSource>>>,
+    /// The disposable FTS projection the hub searches (Go
+    /// `processHistoryCatalog`); `None` until the composition root installs one.
+    history: RwLock<Option<Arc<HistoryCatalog>>>,
     // Write-side anchor: open/publish appends here; reads iterate in
     // insertion order, which is Go's `h.order`.
     runtimes: RwLock<Vec<RuntimeSlot>>,
@@ -131,6 +136,7 @@ impl Hub {
             machine: None,
             provider_spec: RwLock::new(None),
             ext_providers: RwLock::new(None),
+            history: RwLock::new(None),
             runtimes: RwLock::new(Vec::new()),
             seq: AtomicU64::new(0),
             pins_synced: AtomicBool::new(false),
@@ -145,6 +151,7 @@ impl Hub {
             machine: Some(options),
             provider_spec: RwLock::new(None),
             ext_providers: RwLock::new(None),
+            history: RwLock::new(None),
             runtimes: RwLock::new(Vec::new()),
             seq: AtomicU64::new(0),
             pins_synced: AtomicBool::new(false),
