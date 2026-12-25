@@ -1301,6 +1301,17 @@ pub(crate) const READY: &[ReadyPair] = &[
         emitter: route("/device"),
     },
     ReadyPair {
+        go_file: "internal/frontend/serve/device_share.go",
+        go_type: "ShareAddress",
+        ts_file: SHARE,
+        ts_type: "ShareAddress",
+        rust_file: "Core/crates/serve/src/device_share.rs",
+        rust_type: "ShareAddress",
+        reason: "one address the sharing panel lists a phone can reach",
+        fields: None,
+        emitter: route("/share"),
+    },
+    ReadyPair {
         go_file: "internal/frontend/serve/context_window.go",
         go_type: "contextView",
         ts_file: SHELL,
@@ -2755,18 +2766,18 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: SESSION,
         ts_type: "HistoryMessage",
     },
+    // The mirror reads `public`, `certFingerprint` and `publicAddresses`, which no
+    // kernel name answers; a declared subset waives only the sending direction, so
+    // every TS name is still charged against the kernel's readable set.
     PendingRow {
         go_file: "internal/frontend/serve/device_share.go",
         go_type: "ShareStatus",
         ts_file: SHARE,
         ts_type: "ShareStatus",
     },
-    PendingRow {
-        go_file: "internal/frontend/serve/device_share.go",
-        go_type: "ShareAddress",
-        ts_file: SHARE,
-        ts_type: "ShareAddress",
-    },
+    // `/share/offer` answers the typed refusal `share.offer_unported`
+    // (device_share.rs:624): no Rust struct shapes those three names, so the
+    // mirror has no kernel half for the gate to resolve.
     PendingRow {
         go_file: "internal/frontend/serve/device_share.go",
         go_type: "ShareOffer",
