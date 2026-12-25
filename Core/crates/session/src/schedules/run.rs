@@ -253,14 +253,17 @@ impl DriverReport {
     }
 }
 
+/// The admission ceiling `Registry::restrict` accepts; `reasonix-tools` keeps
+/// its own alias private to that module, so the grant restates the same type.
+type GrantAdmit = Arc<dyn Fn(&dyn reasonix_tools::Tool) -> bool + Send + Sync>;
+
 /// Narrows an opened runtime's registry to exactly the tool names a person
 /// confirmed for this schedule; an empty grant leaves the run with no tools.
 /// The composition root cannot name `reasonix-tools`, so the ceiling crosses
 /// here (Go `observeAdmits`: the grant removes, it never just hides).
 pub fn grant_tools(registry: &reasonix_tools::Registry, names: &[String]) {
     let admitted: std::collections::BTreeSet<String> = names.iter().cloned().collect();
-    let admit: std::sync::Arc<dyn Fn(&dyn reasonix_tools::Tool) -> bool + Send + Sync> =
-        std::sync::Arc::new(move |tool| admitted.get(tool.name()).is_some());
+    let admit: GrantAdmit = Arc::new(move |tool| admitted.contains(tool.name()));
     registry.restrict(admit);
 }
 

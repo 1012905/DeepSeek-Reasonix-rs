@@ -225,14 +225,11 @@ impl HostRunDriver {
         };
         // The turn publishes before its future resolves; give the queue one
         // window to deliver what the run already emitted.
-        loop {
-            match tokio::time::timeout(Duration::from_millis(100), sub.recv()).await {
-                Ok(Some(frame)) => {
-                    if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&frame.data) {
-                        accounts.observe(&json);
-                    }
-                }
-                _ => break,
+        while let Ok(Some(frame)) =
+            tokio::time::timeout(Duration::from_millis(100), sub.recv()).await
+        {
+            if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&frame.data) {
+                accounts.observe(&json);
             }
         }
         let session_path = ctrl.session_path();
