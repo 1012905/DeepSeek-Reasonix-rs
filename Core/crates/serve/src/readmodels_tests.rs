@@ -4,6 +4,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG};
 use axum::http::{Method, StatusCode};
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
+use reasonix_agent::window::{Window, WindowConfig};
 use reasonix_contract::eventwire::ask::AskQuestion;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::tool::Tool;
@@ -185,6 +186,7 @@ async fn readmodels_require_a_runtime_controller() {
     for (method, path) in [
         (Method::GET, "/todos"),
         (Method::GET, "/context"),
+        (Method::GET, "/compaction"),
         (Method::GET, "/execution-graph"),
         (Method::GET, "/adjudications"),
         (Method::POST, "/context/window"),
@@ -1005,6 +1007,84 @@ async fn adjudications_refuse_a_method_the_shell_never_drives() {
         .await,
     )
     .await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
+}
+
+/// The installed window this pane must read (Go: `c.executor`), carrying a
+/// ratio no file declares so the answer cannot come from the config side.
+fn installed_window(ctrl: &Arc<TurnController>, ratio: f64, context_window: i64) {
+    let window = Window::new(
+        WindowConfig {
+            context_window,
+            compact_ratio: ratio,
+            ..WindowConfig::default()
+        },
+        Arc::new(reasonix_state::sessionstore::Session::new("sys")),
+        Arc::new(reasonix_tools::Registry::new()),
+        Arc::new(BlackHole),
+    );
+    ctrl.agent().set_window(Arc::new(window));
+}
+
+/// Go `control.CompactionSettings` (`compaction_settings.go:20-35`) answers the
+/// ratio the session runs under, not the one the file declares: boot bound the
+/// executor with a resolved value, and a pane reading the file shows a number
+/// that is not the one that fires.
+#[tokio::test]
+async fn compaction_answers_the_installed_ratio_and_not_the_declared_one() {
+    let tmp = crate::test_support::tempdir();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(&config, "[agent]\ncompact_ratio = 0.5\n").expect("seed config");
+    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
+    installed_window(&ctrl, 0.9, 200_000);
+    let router = readmodel_routes(Some(ctrl), None, config, binding(tmp.path()));
+
+    let (status, json, _) =
+        json_body(send(router.clone(), Method::GET, "/compaction", &[], "").await).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["ratio"], 0.9, "the declared 0.5 was reported: {json}");
+    assert_eq!(json["context_window"], 200_000, "{json}");
+    assert!(json["trigger"].is_number(), "{json}");
+    assert!(
+        json["path"].as_str().is_some_and(|p| !p.is_empty()),
+        "the pane names the file it reads: {json}"
+    );
+}
+
+/// Go's nil-executor arm (`controller.go:993-998`) answers zero rather than
+/// substituting the config value: a session with no window machine has no live
+/// ratio, and inventing one would read as a bound the host never applied.
+#[tokio::test]
+async fn compaction_answers_zero_when_no_window_is_installed() {
+    let tmp = crate::test_support::tempdir();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(&config, "[agent]\ncompact_ratio = 0.5\n").expect("seed config");
+    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
+    let router = readmodel_routes(Some(ctrl), None, config, binding(tmp.path()));
+
+    let (status, json, _) =
+        json_body(send(router.clone(), Method::GET, "/compaction", &[], "").await).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["ratio"], 0, "{json}");
+    assert_eq!(json["context_window"], 0, "{json}");
+    assert_eq!(json["trigger"], 0, "{json}");
+}
+
+/// `/compaction` is GET-only in Go (`compaction_settings.go:9`); a write has no
+/// handler to reach and answers the family's typed 405.
+#[tokio::test]
+async fn compaction_refuses_a_verb_go_never_registered() {
+    let tmp = crate::test_support::tempdir();
+    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
+    let router = readmodel_routes(
+        Some(ctrl),
+        None,
+        tmp.path().join("config.toml"),
+        binding(tmp.path()),
+    );
+    let (status, json, _) =
+        json_body(send(router, Method::POST, "/compaction", &[], "{}").await).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
 }

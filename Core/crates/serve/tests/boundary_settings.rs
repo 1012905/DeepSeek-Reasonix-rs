@@ -1199,3 +1199,185 @@ async fn a_verb_the_display_panes_do_not_drive_answers_the_typed_method_refusal(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// /shell (Go shell.go:10-11)
+// ---------------------------------------------------------------------------
+
+/// Go `shellSettings` (shell.go:14-16) is the read half, and Go gates only the
+/// write: an ungranted host still sees what the machine runs.
+#[tokio::test]
+async fn the_shell_read_answers_the_pin_and_the_resolved_interpreter() {
+    let host = surface(
+        "shell-read",
+        "[tools.shell]\nprefer = \"bash\"\npath = \"/bin/bash\"\nargs = [\"-l\"]\n",
+        HostGrants::NONE,
+    );
+    let (status, json) = call(&host.app, Method::GET, "/shell", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["prefer"], "bash", "{json}");
+    assert_eq!(json["path"], "/bin/bash", "{json}");
+    assert_eq!(json["args"], serde_json::json!(["-l"]), "{json}");
+    for key in ["effective", "auto", "platform"] {
+        assert!(json.get(key).is_some(), "/shell must carry {key}: {json}");
+    }
+    // Nothing in this build binds a `[tools.shell]` pin (`confine_bash` reads
+    // `Spec::shell`, which no assembly path fills), so the live interpreter
+    // stays the detected one even beside a stored path.
+    assert_eq!(json["effective"], json["auto"], "{json}");
+    assert!(
+        json["platform"].as_str().is_some_and(|p| !p.is_empty()),
+        "the pane names the machine it read: {json}"
+    );
+    let options = json
+        .get("options")
+        .and_then(|v| v.as_array())
+        .expect("options is a list");
+    for option in options {
+        for key in ["name", "path", "supportsAndAnd", "prefer"] {
+            assert!(option.get(key).is_some(), "option missing {key}: {option}");
+        }
+    }
+}
+
+/// Go's default read (`shell.go:52-56`): an unset `prefer` answers `"auto"`, and
+/// an absent pin is omitted rather than sent as the empty string.
+#[tokio::test]
+async fn the_shell_read_answers_auto_when_the_file_pins_nothing() {
+    let host = surface("shell-read-default", "", HostGrants::NONE);
+    let (status, json) = call(&host.app, Method::GET, "/shell", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["prefer"], "auto", "{json}");
+    assert!(
+        json.get("path").is_none(),
+        "an unpinned file sends no path: {json}"
+    );
+    assert!(
+        json.get("args").is_none(),
+        "an unpinned file sends no args: {json}"
+    );
+    assert_eq!(
+        json["effective"], json["auto"],
+        "with nothing pinned the session runs what detection picked"
+    );
+}
+
+/// Go `saveShellSettings` (shell.go:33-46) persists the choice and rebuilds in
+/// place, because boot binds the interpreter into the shell tool. This build has
+/// no in-place rebuild, so the write says so instead of answering the fresh read
+/// as though the running session had adopted it — the shape `/context/window`
+/// chose for the same missing rebuild.
+#[tokio::test]
+async fn a_shell_write_lands_in_the_user_file_and_names_the_rebinding_it_cannot_do() {
+    let host = surface("shell-save", "", HostGrants::NONE.allow_provider_edit());
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/shell",
+        r#"{"prefer":"powershell","path":"C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], "shell.rebuild_unavailable", "{json}");
+    let on_disk = written(&host.config);
+    assert!(
+        on_disk.contains("powershell"),
+        "the write reached no file: {on_disk}"
+    );
+    let (status, reread) = call(&host.app, Method::GET, "/shell", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{reread}");
+    assert_eq!(reread["prefer"], "powershell", "{reread}");
+    // The declaration is on disk; the interpreter commands are handed to is
+    // still the detected one, and the pane must not blur the two.
+    assert_eq!(reread["effective"], reread["auto"], "{reread}");
+}
+
+/// Go's `prefer` table (`edit_shell.go:13-29`, mirrored by
+/// `normalize_shell_prefer`) is the whole validation this build can do, and a
+/// word outside it is the caller's mistake: 400 with the family's own code, and
+/// the file untouched.
+#[tokio::test]
+async fn a_shell_body_naming_an_unknown_prefer_is_refused_and_writes_nothing() {
+    let host = surface("shell-bad-prefer", "", HostGrants::NONE.allow_provider_edit());
+    let before = written(&host.config);
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/shell",
+        r#"{"prefer":"cmd","path":""}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], "shell.rejected", "{json}");
+    assert_eq!(written(&host.config), before, "a refused save wrote");
+}
+
+/// Go `shell.go:24-26` shares the provider-edit grant with every other route
+/// that writes the machine's own config: a networked client must not pick which
+/// program the agent's commands are handed to.
+#[tokio::test]
+async fn a_paired_device_cannot_pick_the_interpreter_the_machine_runs() {
+    let host = surface("shell-grant", "", HostGrants::NONE.allow_provider_edit());
+    let before = written(&host.config);
+
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/shell",
+        r#"{"prefer":"bash","path":""}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], "shell.editing_disabled", "{json}");
+    assert!(
+        json.get("params").is_none(),
+        "Go sends no params at a grant site (fail.go:18-30): {json}"
+    );
+    // The runtime-prefixed twin dispatches into the same handler, so a mount
+    // that only gated the bare face is caught here.
+    let (prefixed, _) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r1/shell",
+        r#"{"prefer":"bash","path":""}"#,
+        true,
+    )
+    .await;
+    assert_eq!(
+        prefixed,
+        StatusCode::FORBIDDEN,
+        "the runtime-prefixed twin answered anyway"
+    );
+    assert_eq!(written(&host.config), before, "a refused save wrote");
+}
+
+/// The same body from the window on a host that granted nothing is refused too:
+/// fail-closed is not device-only.
+#[tokio::test]
+async fn an_ungranted_host_refuses_its_own_shell_write() {
+    let host = surface("shell-ungranted-host", "", HostGrants::default());
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/shell",
+        r#"{"prefer":"bash","path":""}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], "shell.editing_disabled", "{json}");
+}
+
+/// Go registers two verbs for this pane; a third answers the family's typed 405.
+#[tokio::test]
+async fn the_shell_pane_refuses_a_verb_go_never_registered() {
+    let host = surface("shell-method", "", HostGrants::NONE);
+    for method in [Method::DELETE, Method::PUT] {
+        let (status, json) = call(&host.app, method.clone(), "/shell", "", false).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method} /shell: {json}");
+        assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{method} /shell: {json}");
+    }
+}
