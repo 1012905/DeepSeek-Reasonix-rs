@@ -41,6 +41,7 @@ pub mod recovery_applier;
 pub mod rewind;
 pub mod schedules;
 pub mod seams;
+pub mod session_tail;
 pub mod target_access;
 pub mod title;
 pub mod todo_state;

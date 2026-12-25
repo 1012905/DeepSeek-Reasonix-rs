@@ -5,6 +5,7 @@
 
 pub mod auto_archive;
 pub mod branch;
+pub mod branch_save;
 pub mod cleanup_pending;
 pub mod compaction_state;
 pub mod composition_archive;
