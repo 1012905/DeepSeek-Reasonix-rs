@@ -2165,7 +2165,7 @@ button, input, textarea { font-size: var(--fs-ui); }
   border: 1px solid var(--border) !important;
   border-radius: var(--r-md) !important;
   background: var(--surface) !important;
-  box-shadow: none !important;
+  box-shadow: none;
 }
 .flow .call[data-prompt] > .c > .hl {
   min-height: 38px !important;
