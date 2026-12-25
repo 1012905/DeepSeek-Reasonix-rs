@@ -30,7 +30,7 @@ impl RuntimeKitFactory for Kit {
         RuntimeKit {
             broadcaster: self.broadcaster.clone(),
             sink: turn_emit_pipeline(self.broadcaster.clone(), false),
-            approval: self.approval.clone(),
+            approval: self.approval,
         }
     }
 }

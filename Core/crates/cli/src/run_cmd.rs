@@ -43,6 +43,7 @@ use reasonix_session::hub::{
     RuntimeKit, RuntimeKitFactory, RuntimeSpec,
 };
 use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, RuntimeId};
+use reasonix_session::permission_vocabulary::SavedRules;
 use reasonix_session::turns::{SubmitRefusal, TurnReceipt};
 use reasonix_tools::wiring::MemoryToolPolicy;
 
@@ -530,6 +531,11 @@ fn build_spec(
     let mut spec = RuntimeSpec {
         workspace_root: root.to_owned(),
         policy: run_policy(config, options),
+        permission_rules: SavedRules::from_lists(
+            &config.permissions.allow,
+            &config.permissions.ask,
+            &config.permissions.deny,
+        ),
         memory_options: MemoryRuntimeOptions {
             pinned_budget_chars: config.memory.pinned_budget_chars,
             recall_limit: config.memory.recall_limit,

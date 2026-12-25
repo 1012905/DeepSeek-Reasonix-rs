@@ -17,11 +17,7 @@ use reasonix_session::turns::TurnController;
 /// spec carries is parsed; the dormant walk reports what was typed.
 pub fn saved_rules(config: &reasonix_serve::boot::Config) -> SavedRules {
     let permissions = &config.permissions;
-    SavedRules {
-        allow: permissions.allow.clone(),
-        ask: permissions.ask.clone(),
-        deny: permissions.deny.clone(),
-    }
+    SavedRules::from_lists(&permissions.allow, &permissions.ask, &permissions.deny)
 }
 
 /// Why a remembered-rule revoke refused: the variant is the identity, so the

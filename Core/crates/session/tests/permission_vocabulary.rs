@@ -94,6 +94,12 @@ fn a_rule_naming_a_registered_tool_is_never_dormant() {
     let rec = Arc::new(Recorder::default());
     let ctrl = controller(rec.clone(), Arc::new(assemble_registry("")));
     let bash = saved(&[("deny", "Bash(rm -rf:*)")]);
+    // The accessor the mount's handler reads: its vocabulary answers the gate.
+    let spoken = ctrl.permission_vocabulary();
+    assert!(
+        spoken.check("deny", "Bash(rm -rf:*)").is_ok(),
+        "the controller's vocabulary knows the card this runtime registered"
+    );
     assert!(
         ctrl.dormant_permission_rules(&bash).is_empty(),
         "a rule over a live card matches something"

@@ -23,9 +23,19 @@ pub struct SavedRules {
     pub deny: Vec<String>,
 }
 
-/// Whether any list holds a rule, so a carrier with nothing saved costs no
-/// walk over the vocabulary.
 impl SavedRules {
+    /// One carrier for the three lists, so every composition root fills it the
+    /// same way instead of restating the field names.
+    pub fn from_lists(allow: &[String], ask: &[String], deny: &[String]) -> Self {
+        Self {
+            allow: allow.to_vec(),
+            ask: ask.to_vec(),
+            deny: deny.to_vec(),
+        }
+    }
+
+    /// Whether any list holds a rule, so a carrier with nothing saved costs no
+    /// walk over the vocabulary.
     pub fn is_empty(&self) -> bool {
         self.allow.is_empty() && self.ask.is_empty() && self.deny.is_empty()
     }
