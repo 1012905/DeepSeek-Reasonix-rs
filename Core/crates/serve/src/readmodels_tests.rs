@@ -1066,7 +1066,7 @@ async fn compaction_answers_zero_when_no_window_is_installed() {
     let (status, json, _) =
         json_body(send(router.clone(), Method::GET, "/compaction", &[], "").await).await;
     assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["ratio"], 0, "{json}");
+    assert_eq!(json["ratio"], 0.0, "{json}");
     assert_eq!(json["context_window"], 0, "{json}");
     assert_eq!(json["trigger"], 0, "{json}");
 }

@@ -57,6 +57,10 @@ pub(crate) fn readmodel_routes(
         .route("/todos", get(runtime_todos).fallback(wrong_method))
         .route("/context", get(runtime_context).fallback(wrong_method))
         .route(
+            "/compaction",
+            get(runtime_compaction).fallback(wrong_method),
+        )
+        .route(
             "/context/window",
             post(runtime_context_window).fallback(wrong_method),
         )
@@ -415,3 +419,43 @@ async fn runtime_adjudications(
 #[cfg(test)]
 #[path = "readmodels_tests.rs"]
 mod tests;
+
+// ---------------------------------------------------------------------------
+// /compaction (Go compaction_settings.go:9)
+// ---------------------------------------------------------------------------
+
+/// Go `control.CompactionSettings` (`compaction_settings.go:5-17`): the share the
+/// session runs under, the window it is measured against, and the boundary that
+/// fires. All three are read off the installed window because Go reads its
+/// executor — two implementations of one rule is how the number a user reads
+/// stops matching the one that folds.
+#[derive(serde::Serialize)]
+struct CompactionView {
+    ratio: f64,
+    context_window: i64,
+    trigger: i64,
+    path: String,
+}
+
+/// `GET /compaction`. A controller with no window machine answers Go's
+/// nil-executor zeros (`controller.go:993-998`): the declared config ratio is not
+/// substituted, because nothing running bounded itself by it.
+async fn runtime_compaction(State(state): State<ReadModelState>) -> Response {
+    let Some(ctrl) = state.ctrl else {
+        return no_controller();
+    };
+    let (ratio, context_window, trigger) = match ctrl.agent().window() {
+        Some(window) => (
+            window.compact_ratio(),
+            window.effective_context_window(),
+            window.compact_trigger(),
+        ),
+        None => (0.0, 0, 0),
+    };
+    crate::router::write_json(&CompactionView {
+        ratio,
+        context_window,
+        trigger,
+        path: state.config_path.to_string_lossy().into_owned(),
+    })
+}

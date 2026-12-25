@@ -21,9 +21,9 @@ use reasonix_serve::reach::mark_device_reach;
 use reasonix_serve::refuse::{
     BAD_BODY, CHANGED_FILES_SAVE_FAILED, DEFAULT_MODE_EDITING_DISABLED, DEFAULT_MODE_NO_CHOICE,
     FOLD_WORK_SAVE_FAILED, METHOD_NOT_ALLOWED, PLAN_APPROVAL_EDITING_DISABLED,
-    PLAN_APPROVAL_NO_CHOICE, SUBAGENT_CLAIMS_EDITING_DISABLED, SUBAGENT_CLAIMS_NO_CHOICE,
-    TURN_NARRATION_SAVE_FAILED, WRITE_LEASE_BAD_WAIT, WRITE_LEASE_EDITING_DISABLED,
-    WRITE_LEASE_NO_CHOICE,
+    PLAN_APPROVAL_NO_CHOICE, SHELL_EDITING_DISABLED, SHELL_REBUILD_UNAVAILABLE, SHELL_REJECTED,
+    SUBAGENT_CLAIMS_EDITING_DISABLED, SUBAGENT_CLAIMS_NO_CHOICE, TURN_NARRATION_SAVE_FAILED,
+    WRITE_LEASE_BAD_WAIT, WRITE_LEASE_EDITING_DISABLED, WRITE_LEASE_NO_CHOICE,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::hub::{Hub, HubPaths};
@@ -1279,7 +1279,7 @@ async fn a_shell_write_lands_in_the_user_file_and_names_the_rebinding_it_cannot_
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{json}");
-    assert_eq!(json["code"], "shell.rebuild_unavailable", "{json}");
+    assert_eq!(json["code"], SHELL_REBUILD_UNAVAILABLE, "{json}");
     let on_disk = written(&host.config);
     assert!(
         on_disk.contains("powershell"),
@@ -1299,7 +1299,11 @@ async fn a_shell_write_lands_in_the_user_file_and_names_the_rebinding_it_cannot_
 /// the file untouched.
 #[tokio::test]
 async fn a_shell_body_naming_an_unknown_prefer_is_refused_and_writes_nothing() {
-    let host = surface("shell-bad-prefer", "", HostGrants::NONE.allow_provider_edit());
+    let host = surface(
+        "shell-bad-prefer",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     let before = written(&host.config);
     let (status, json) = call(
         &host.app,
@@ -1310,7 +1314,7 @@ async fn a_shell_body_naming_an_unknown_prefer_is_refused_and_writes_nothing() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
-    assert_eq!(json["code"], "shell.rejected", "{json}");
+    assert_eq!(json["code"], SHELL_REJECTED, "{json}");
     assert_eq!(written(&host.config), before, "a refused save wrote");
 }
 
@@ -1331,7 +1335,7 @@ async fn a_paired_device_cannot_pick_the_interpreter_the_machine_runs() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
-    assert_eq!(json["code"], "shell.editing_disabled", "{json}");
+    assert_eq!(json["code"], SHELL_EDITING_DISABLED, "{json}");
     assert!(
         json.get("params").is_none(),
         "Go sends no params at a grant site (fail.go:18-30): {json}"
@@ -1368,7 +1372,7 @@ async fn an_ungranted_host_refuses_its_own_shell_write() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
-    assert_eq!(json["code"], "shell.editing_disabled", "{json}");
+    assert_eq!(json["code"], SHELL_EDITING_DISABLED, "{json}");
 }
 
 /// Go registers two verbs for this pane; a third answers the family's typed 405.
@@ -1377,7 +1381,11 @@ async fn the_shell_pane_refuses_a_verb_go_never_registered() {
     let host = surface("shell-method", "", HostGrants::NONE);
     for method in [Method::DELETE, Method::PUT] {
         let (status, json) = call(&host.app, method.clone(), "/shell", "", false).await;
-        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method} /shell: {json}");
+        assert_eq!(
+            status,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{method} /shell: {json}"
+        );
         assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{method} /shell: {json}");
     }
 }
