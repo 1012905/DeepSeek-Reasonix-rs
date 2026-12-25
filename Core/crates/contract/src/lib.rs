@@ -13,6 +13,7 @@ pub mod agentcomposition;
 pub mod agentpreset;
 pub mod event;
 pub mod gojson;
+pub mod process;
 pub mod provider;
 
 // Wire-type slices carried from the earlier contract crate: their golden

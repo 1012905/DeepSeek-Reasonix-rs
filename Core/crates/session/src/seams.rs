@@ -371,3 +371,127 @@ impl std::fmt::Debug for ExtensionRuntimePort {
             .finish()
     }
 }
+
+// --- manager read ports ------------------------------------------------------
+// The three binds below mirror [`McpDispatchPort`]: a construction input the
+// composition root fills, empty until then. `reasonix-tools` owns the managers;
+// this crate names only the holders so the hub can read them.
+
+/// The peer directory as a construction input: `Clone` and `Debug` so
+/// [`RuntimeSpec`](crate::hub::RuntimeSpec) keeps its derives. Empty until the
+/// composition root binds a session that listens for peer messages.
+#[derive(Clone, Default)]
+pub struct PeerDirectoryPort(Option<std::sync::Arc<dyn reasonix_tools::builtin::peer::PeerDirectory>>);
+
+impl PeerDirectoryPort {
+    pub fn new(dir: std::sync::Arc<dyn reasonix_tools::builtin::peer::PeerDirectory>) -> Self {
+        Self(Some(dir))
+    }
+
+    pub fn get(&self) -> Option<std::sync::Arc<dyn reasonix_tools::builtin::peer::PeerDirectory>> {
+        self.0.clone()
+    }
+}
+
+impl std::fmt::Debug for PeerDirectoryPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PeerDirectoryPort")
+            .field(&self.0.as_ref().map(|_| "bound"))
+            .finish()
+    }
+}
+
+/// The browser host as a construction input; empty until the runtime owns a
+/// browser session. A read with no host answers like Go's nil controller:
+/// the tab list is empty and an open fails with the port's own typed reason.
+#[derive(Clone, Default)]
+pub struct BrowserHostPort(Option<std::sync::Arc<dyn reasonix_tools::builtin::browser::BrowserHost>>);
+
+impl BrowserHostPort {
+    pub fn new(host: std::sync::Arc<dyn reasonix_tools::builtin::browser::BrowserHost>) -> Self {
+        Self(Some(host))
+    }
+
+    pub fn get(&self) -> Option<std::sync::Arc<dyn reasonix_tools::builtin::browser::BrowserHost>> {
+        self.0.clone()
+    }
+}
+
+impl std::fmt::Debug for BrowserHostPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("BrowserHostPort")
+            .field(&self.0.as_ref().map(|_| "bound"))
+            .finish()
+    }
+}
+
+/// The job table as a construction input: the same `Arc` the tools' call
+/// bindings carry, handed to the hub for the panel reads (`peek_for_session`,
+/// `request_cancel_for_session`, `processes_for_session`).
+#[derive(Clone, Default)]
+pub struct JobTablePort(Option<std::sync::Arc<reasonix_tools::builtin::jobs::Manager>>);
+
+impl JobTablePort {
+    pub fn new(table: std::sync::Arc<reasonix_tools::builtin::jobs::Manager>) -> Self {
+        Self(Some(table))
+    }
+
+    pub fn get(&self) -> Option<std::sync::Arc<reasonix_tools::builtin::jobs::Manager>> {
+        self.0.clone()
+    }
+}
+
+impl std::fmt::Debug for JobTablePort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("JobTablePort")
+            .field(&self.0.as_ref().map(|_| "bound"))
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+    use reasonix_tools::builtin::peer::{PeerDirectory, PeerReceipt, PeerView};
+    use std::sync::Arc;
+
+    struct NoPeers;
+
+    impl PeerDirectory for NoPeers {
+        fn peers(&self) -> Vec<PeerView> {
+            Vec::new()
+        }
+        fn send_peer_message(
+            &self,
+            _to: &str,
+            _text: &str,
+        ) -> Result<PeerReceipt, Box<dyn std::error::Error + Send + Sync>> {
+            Ok(PeerReceipt::default())
+        }
+    }
+
+    #[test]
+    fn ports_start_empty_and_round_trip_their_binding() {
+        let empty = PeerDirectoryPort::default();
+        assert!(empty.get().is_none());
+        let dir: Arc<dyn PeerDirectory> = Arc::new(NoPeers);
+        let bound = PeerDirectoryPort::new(dir.clone());
+        assert!(Arc::ptr_eq(&bound.get().unwrap(), &dir));
+
+        let jobs = JobTablePort::default();
+        assert!(jobs.get().is_none());
+        let table = Arc::new(reasonix_tools::builtin::jobs::Manager::new(None));
+        let bound = JobTablePort::new(table.clone());
+        assert!(Arc::ptr_eq(&bound.get().unwrap(), &table));
+
+        let browser = BrowserHostPort::default();
+        assert!(browser.get().is_none());
+    }
+
+    #[test]
+    fn debug_names_binding_without_leaking_state() {
+        assert_eq!(format!("{:?}", PeerDirectoryPort::default()), "PeerDirectoryPort(None)");
+        let bound = PeerDirectoryPort::new(Arc::new(NoPeers));
+        assert_eq!(format!("{bound:?}"), "PeerDirectoryPort(Some(\"bound\"))");
+    }
+}
