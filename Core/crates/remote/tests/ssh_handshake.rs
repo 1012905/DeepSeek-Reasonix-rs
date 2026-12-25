@@ -12,7 +12,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use reasonix_remote::auth::AuthOptions;
 use reasonix_remote::connector::RusshConnector;
 use reasonix_remote::dial::{DEFAULT_DIAL_TIMEOUT, EstablishedChain, dial_ssh};
-use reasonix_remote::error::{AuthError, DialError, ExecError, HostKeyError, SubsystemError};
+use reasonix_remote::error::{
+    AuthError, DialError, ExecError, HostKeyError, KeepaliveMiss, SubsystemError,
+};
 use reasonix_remote::exec::{Cancel, ScriptRequest, SshRunner};
 use reasonix_remote::forward::{Direction, SessionConnection, Set, Spec};
 use reasonix_remote::host::ResolvedHost;
@@ -908,4 +910,64 @@ async fn a_dropped_publickey_method_stops_the_remaining_identity_files() {
         "the refusal identity carries the list that closed the door: {remaining:?}"
     );
     serving.await.unwrap();
+}
+
+/// The probe rides the wire and its reply decides the answer: this server has no
+/// keepalive, so a failure is the far side saying no while the session stays usable.
+/// Ignoring the reply would read as success here.
+#[tokio::test]
+async fn a_free_handle_puts_the_probe_on_the_wire_and_keeps_the_link() {
+    let server = Server::start(Options::password("pw")).await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let chain = dial(&server, &password("pw"), &policy(dir.path(), decider(true))).await;
+    assert_eq!(
+        chain.target.keepalive().await,
+        Err(KeepaliveMiss::Refused),
+        "the answer is the server's, not the caller's hope"
+    );
+    // A consumed reply slot must not wedge the FIFO: the next probe is answered too.
+    assert_eq!(chain.target.keepalive().await, Err(KeepaliveMiss::Refused));
+    let handle = chain.target.ssh().expect("a refusal leaves the handle");
+    let cancel = Cancel::new();
+    SshRunner::new(handle)
+        .run(ScriptRequest {
+            op: "after-probe",
+            stdin: None,
+            body: "echo on",
+            args: &[],
+            cancel: &cancel,
+        })
+        .await
+        .expect("the probe's refusal is not the session's");
+    chain.close().await;
+    server.close().await;
+}
+
+/// A handle another task holds is carrying a channel, so this arm answers without a
+/// request of its own. Waiting for the lock instead would stall the liveness watch.
+#[tokio::test]
+async fn a_busy_handle_answers_the_probe_without_the_wire() {
+    let server = Server::start(Options::password("pw")).await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let chain = dial(&server, &password("pw"), &policy(dir.path(), decider(true))).await;
+    let held = chain
+        .target
+        .ssh()
+        .expect("a russh session lends its handle")
+        .lock()
+        .await;
+    let answered =
+        tokio::time::timeout(std::time::Duration::from_secs(2), chain.target.keepalive())
+            .await
+            .expect("the busy arm answers at once rather than queueing behind the holder");
+    assert_eq!(
+        answered,
+        Ok(()),
+        "a busy handle is life, not a missed probe"
+    );
+    drop(held);
+    // The same session still probes on the wire once the holder is gone.
+    assert_eq!(chain.target.keepalive().await, Err(KeepaliveMiss::Refused));
+    chain.close().await;
+    server.close().await;
 }
