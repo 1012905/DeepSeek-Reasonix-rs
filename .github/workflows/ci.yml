@@ -74,14 +74,15 @@ jobs:
               # The two verify.rs files are in scope: the key-sync guard below compares their literals,
               # and a rotation that touches one and not the others is exactly the change that has to run
               # it. ci-automation.test.mjs executes this classifier and deploy-remote.yml's gates, and
-              # workflow-expressions.test.mjs parses every file under .github/workflows/, so the whole
-              # directory is named — a workflow edit must not merge while its only parser skips.
-              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|workers/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/workflows/)'; then scripts=true; fi
+              # workflow-expressions.test.mjs parses every file under .github/workflows/, so both
+              # directories are named — a workflow edit, or an edit to the install step every Rust
+              # leg shares, must not merge while its only parser skips.
+              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|workers/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/(actions|workflows)/)'; then scripts=true; fi
               # The Studio shell is its own Cargo workspace, so its legs run only
-              # for the shell surface, the kernel wire it mirrors, and the two
-              # files that decide how it compiles: the shared cargo config and
-              # this workflow.
-              if echo "$files" | grep -qE '^(GUI/desktop-tauri/|Core/crates/contract/src/eventwire(/|_manifest\.json)|\.cargo/config\.toml|\.github/workflows/(ci|studio-tauri)\.yml)'; then studio=true; fi
+              # for the shell surface, the kernel wire it mirrors, and the files that
+              # decide how it compiles: the shared cargo config, this workflow, and the
+              # toolchain step the shell's Windows leg installs through.
+              if echo "$files" | grep -qE '^(GUI/desktop-tauri/|Core/crates/contract/src/eventwire(/|_manifest\.json)|\.cargo/config\.toml|\.github/workflows/(ci|studio-tauri)\.yml|\.github/actions/rust-toolchain/)'; then studio=true; fi
               # The remote worker is TypeScript on Cloudflare and no leg above
               # compiles it, so the filter below is what makes a workers-only pull
               # request run that worker's own suite instead of passing on nothing.
@@ -373,7 +374,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust-toolchain
       # The committed src-tauri/shell placeholder and dist/.gitkeep satisfy
       # tauri-build's frontendDist and resource paths, so this leg needs no
       # frontend toolchain to compile the bin.
@@ -507,7 +508,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - if: env.RUN_STEPS == 'true'
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: ./.github/actions/rust-toolchain
 
       - name: fmt
         if: env.RUN_STEPS == 'true'
@@ -576,7 +577,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: ./.github/actions/rust-toolchain
 
       - name: repo standards
         run: cargo xtask lint

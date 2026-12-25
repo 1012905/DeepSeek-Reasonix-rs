@@ -1,0 +1,76 @@
+name: Install the pinned Rust toolchain
+description: >-
+  Installs the toolchain the repository's rust-toolchain file pins, as a step of its
+  own. A leg that lets rustup install that toolchain inside a cargo invocation pays the
+  download at whatever moment cargo first asks for it, which is where a leg's real
+  duration and its failure attribution come from; installing it here keeps both in the
+  step that decides them.
+
+inputs:
+  file:
+    description: "The rust-toolchain file whose [toolchain] table this leg installs."
+    required: false
+    default: rust-toolchain.toml
+  components:
+    description: "Components this leg adds to the ones the pin file itself declares."
+    required: false
+    default: ""
+  target:
+    description: "Target triple this leg adds to the pinned toolchain."
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - id: pin
+      name: Read the pinned channel and its components
+      shell: bash
+      env:
+        PIN_FILE: ${{ inputs.file }}
+        EXTRA_COMPONENTS: ${{ inputs.components }}
+      run: |
+        set -euo pipefail
+        if [ ! -f "$PIN_FILE" ]; then
+          echo "::error::$PIN_FILE is missing, so this leg has no toolchain to install" >&2
+          exit 1
+        fi
+        body="$(awk '/^\[toolchain\]/ { f = 1; next } /^\[/ { f = 0 } f' "$PIN_FILE" | tr '\n' ' ')"
+        channel="$(printf '%s' "$body" | sed -n 's/.*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p')"
+        if [ -z "$channel" ]; then
+          echo "::error::$PIN_FILE declares no channel under [toolchain]" >&2
+          exit 1
+        fi
+        # The file's components ride the install because rustup only applies them when it
+        # installs the pin on its own: a toolchain present without rustfmt fails `cargo fmt`
+        # with a missing-component error rather than with the diff anyone would read.
+        declared="$(printf '%s' "$body" | sed -n 's/.*components[[:space:]]*=[[:space:]]*\[\([^]]*\)\].*/\1/p' | tr -d '" ' | sed -e 's/,\+/,/g' -e 's/^,//' -e 's/,$//')"
+        components="$declared"
+        if [ -n "$EXTRA_COMPONENTS" ]; then
+          components="${components:+$components,}$EXTRA_COMPONENTS"
+        fi
+        { echo "channel=$channel"; echo "components=$components"; } >> "$GITHUB_OUTPUT"
+
+    - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      with:
+        toolchain: ${{ steps.pin.outputs.channel }}
+        components: ${{ steps.pin.outputs.components }}
+        target: ${{ inputs.target }}
+
+    - name: Confirm the leg resolves to the toolchain it installed
+      shell: bash
+      env:
+        PIN_FILE: ${{ inputs.file }}
+        CHANNEL: ${{ steps.pin.outputs.channel }}
+      run: |
+        set -euo pipefail
+        dir="$(dirname "$PIN_FILE")"
+        # Resolved from the directory the steps run in, the way every later cargo
+        # command in this leg resolves it: an installed-but-not-selected toolchain
+        # is the failure this step exists to catch before the leg's first build.
+        active="$(cd "$dir" && rustup show active-toolchain | cut -d' ' -f1)"
+        if [ "${active#"$CHANNEL"-}" = "$active" ]; then
+          echo "::error::cargo in $dir resolves $active, not the pinned $CHANNEL" >&2
+          exit 1
+        fi
+        echo "cargo in $dir uses $active"
