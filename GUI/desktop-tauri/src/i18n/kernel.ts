@@ -665,6 +665,8 @@ const SAID: Record<string, string> = {
   "net.auth.server_error_advice": "kernel.this_is_not_your_configuration",
   "net.auth.ok": "kernel.the_key_works_http_status",
   "shell.rejected": "kernel.the_shell_settings_were_not",
+  "shell.save_failed": "kernel.the_shell_setting_could_not",
+  "shell.rebuild_unavailable": "kernel.the_interpreter_setting_was_saved",
   "extension.action_failed": "kernel.the_extension_did_not_carry",
   "extension.form_rejected": "kernel.the_extension_did_not_accept",
   "plugin.state_unreadable": "kernel.the_plugin_list_could_not",
