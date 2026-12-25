@@ -1656,3 +1656,50 @@ fn a_tampered_cursor_payload_is_refused_before_it_reaches_the_keyset() {
     .expect("round trip");
     assert_eq!(round_trip.after.map(|cursor| cursor.row_id), Some(4));
 }
+
+#[test]
+fn the_cursor_key_is_the_candidates_own_position_in_the_page() {
+    let candidate = Candidate {
+        row_id: 7,
+        session_path: "C:/sessions/alpha.jsonl".to_string(),
+        message_index: 2,
+        part_index: 3,
+        rank: -1.25,
+        ..Candidate::default()
+    };
+    assert_eq!(
+        SearchCursor::after_candidate(&candidate),
+        SearchCursor {
+            rank: -1.25,
+            session_path: "C:/sessions/alpha.jsonl".to_string(),
+            message_index: 2,
+            part_index: 3,
+            row_id: 7,
+        },
+        "the keyset is the ORDER BY tuple of the candidate a page ended on, so a \
+         caller that drops rows from the page still resumes past every one it read"
+    );
+}
+
+#[test]
+fn the_snippet_is_the_passage_centered_on_the_query() {
+    let short = "the zebra credentials were rotated";
+    assert_eq!(session_snippet(short, "zebra", MAX_SNIPPET), short);
+    assert_eq!(
+        session_snippet("a\n\t  b", "a", MAX_SNIPPET),
+        "a b",
+        "the passage is whitespace-compacted as Go compacts it"
+    );
+
+    let long = format!("{} needle in the log {}", "filler ".repeat(200), "tail ".repeat(200));
+    let snippet = session_snippet(&long, "needle", MAX_SNIPPET);
+    assert!(
+        snippet.chars().count() <= MAX_SNIPPET + 6,
+        "the two markers are the only allowance over the ceiling"
+    );
+    assert!(
+        snippet.contains("needle"),
+        "the passage is centered on the match, not the head of the transcript"
+    );
+    assert!(snippet.starts_with("...") && snippet.ends_with("..."));
+}

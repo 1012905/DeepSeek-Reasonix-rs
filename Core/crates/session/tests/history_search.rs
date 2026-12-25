@@ -6,9 +6,11 @@
 
 use std::path::{Path, PathBuf};
 
-use reasonix_contract::provider::{Message, Role};
+use reasonix_contract::provider::{Message, Role, ToolCall};
 use reasonix_session::hub::Hub;
-use reasonix_session::hub::history::{HistoryIndex, HistorySearchRefusal};
+use reasonix_session::hub::history::{
+    HistoryHit, HistoryIndex, HistorySearch, HistorySearchRefusal,
+};
 use reasonix_state::historycatalog::{Catalog, Options, Root, SearchRequest, Status};
 use reasonix_state::projectiondb::State;
 use serde_json::{Value, json};
@@ -249,5 +251,550 @@ fn the_history_index_wire_field_set_is_the_shells_mirror() {
             "state": "ready", "indexed": 0, "total": 0, "failed": 0, "partial": false
         }}),
         "an empty hit list is [] and never null, as Go's handler builds it"
+    );
+}
+
+fn assistant(content: &str) -> Message {
+    Message {
+        role: Role::ASSISTANT,
+        content: content.to_string(),
+        ..Message::default()
+    }
+}
+
+fn assistant_call(name: &str, arguments: &str) -> Message {
+    Message {
+        role: Role::ASSISTANT,
+        tool_calls: vec![ToolCall {
+            id: "1".to_string(),
+            name: name.to_string(),
+            arguments: arguments.to_string(),
+            ..ToolCall::default()
+        }],
+        ..Message::default()
+    }
+}
+
+fn tool(name: &str, content: &str) -> Message {
+    Message {
+        role: Role::TOOL,
+        name: name.to_string(),
+        content: content.to_string(),
+        ..Message::default()
+    }
+}
+
+fn save_transcript(dir: &Path, name: &str, messages: &[Message]) -> PathBuf {
+    let path = dir.join(name);
+    let session = reasonix_state::sessionstore::session::Session::new("");
+    for message in messages {
+        session.add(message.clone());
+    }
+    session
+        .save(path.to_string_lossy().as_ref())
+        .expect("save transcript");
+    path
+}
+
+/// Several transcripts in one project root, and the projection that indexed them.
+fn catalog_over(
+    cache_dir: &Path,
+    root_dir: &Path,
+    named: &[(&str, Vec<Message>)],
+) -> (Catalog, Root) {
+    for (name, messages) in named {
+        save_transcript(root_dir, name, messages);
+    }
+    let root = Root {
+        path: root_dir.to_string_lossy().to_string(),
+        source: "project".to_string(),
+        scope: "project".to_string(),
+        workspace_root: root_dir.to_string_lossy().to_string(),
+        ..Root::default()
+    };
+    let catalog = Catalog::open(Options {
+        path: cache_dir
+            .join("history.sqlite")
+            .to_string_lossy()
+            .to_string(),
+        ..Options::default()
+    })
+    .expect("open catalog");
+    catalog
+        .reconcile_root(root.clone())
+        .expect("reconcile the root");
+    (catalog, root)
+}
+
+/// Go `SearchSessions`' input: words and a count of conversations, not of rows.
+fn hit_request(words: &str, limit: usize) -> SearchRequest {
+    SearchRequest {
+        query: words.to_string(),
+        limit,
+        ..SearchRequest::default()
+    }
+}
+
+#[test]
+fn the_hit_wears_the_shells_history_search_field_set() {
+    let hit = HistoryHit {
+        path: "C:/sessions/alpha.jsonl".to_string(),
+        id: "alpha".to_string(),
+        title: "Alpha".to_string(),
+        workspace: "C:/work".to_string(),
+        snippet: "the alpha decision".to_string(),
+        role: "user".to_string(),
+        message_index: 3,
+        score: 1.5,
+    };
+    let value = serde_json::to_value(&hit).expect("serialize hit");
+    let mut fields: Vec<String> = value
+        .as_object()
+        .expect("object")
+        .keys()
+        .cloned()
+        .collect();
+    fields.sort();
+    assert_eq!(
+        fields,
+        vec![
+            "id",
+            "messageIndex",
+            "path",
+            "role",
+            "score",
+            "snippet",
+            "title",
+            "workspace"
+        ],
+        "the shell's HistoryHit is the wire authority: Go historySearchHit's names, camelCased"
+    );
+
+    let mut bare = hit;
+    bare.title.clear();
+    bare.workspace.clear();
+    let bare = serde_json::to_value(bare).expect("serialize bare hit");
+    assert!(bare.get("title").is_none(), "Go omits an empty title");
+    assert!(
+        bare.get("workspace").is_none(),
+        "Go omits an empty workspace"
+    );
+    for required in ["path", "id", "snippet", "role", "messageIndex", "score"] {
+        assert!(
+            bare.get(required).is_some(),
+            "{required} is marshalled even when it holds the zero value"
+        );
+    }
+
+    let search = serde_json::to_value(HistorySearch {
+        hits: Vec::new(),
+        index: HistoryIndex::default(),
+        next: None,
+    })
+    .expect("serialize search");
+    assert_eq!(
+        search,
+        json!({"hits": [], "index": {
+            "state": "ready", "indexed": 0, "total": 0, "failed": 0, "partial": false
+        }}),
+        "Go builds hits from a make slice, so an empty answer is [] and never null"
+    );
+}
+
+#[test]
+fn two_matches_in_one_transcript_answer_one_hit_at_the_better_rank() {
+    let dir = tempdir();
+    let cache = tempdir();
+    let (catalog, root) = catalog_over(
+        cache.path(),
+        dir.path(),
+        &[
+            (
+                "dense.jsonl",
+                vec![user("zebraword aside"), user("zebraword zebraword credentials")],
+            ),
+            ("sparse.jsonl", vec![user("zebraword stripes are unrelated")]),
+            (
+                "replied.jsonl",
+                vec![
+                    user("an unrelated line"),
+                    assistant("the zebraword credentials rotate monthly"),
+                ],
+            ),
+        ],
+    );
+    let hub = hub_in(dir.path());
+    hub.set_history_catalog(std::sync::Arc::new(catalog));
+
+    let answer = hub
+        .history_hits(&hit_request("zebraword zebraword credentials", 5))
+        .expect("the installed projection answers the hit view");
+    assert_eq!(
+        answer.hits.len(),
+        3,
+        "one hit per conversation, not one per matching passage"
+    );
+    let dense = answer
+        .hits
+        .iter()
+        .filter(|hit| hit.id == "dense")
+        .collect::<Vec<_>>();
+    assert_eq!(dense.len(), 1, "the transcript matched twice and answered once");
+    assert_eq!(
+        dense[0].message_index, 1,
+        "Go session_search.go:54-62 keeps the first candidate of a transcript in rank order"
+    );
+    assert_eq!(
+        dense[0].path,
+        dir.path().join("dense.jsonl").to_string_lossy()
+    );
+    assert_eq!(
+        dense[0].id, "dense",
+        "the id is the transcript stem, as Go names it"
+    );
+    assert_eq!(dense[0].workspace, root.workspace_root);
+    assert!(
+        dense[0].snippet.contains("zebraword"),
+        "the passage is the message that matched"
+    );
+    let replied = answer
+        .hits
+        .iter()
+        .find(|hit| hit.id == "replied")
+        .expect("the reply matched too");
+    assert_eq!(
+        replied.role, "assistant",
+        "Go session_search.go:45 searches user and assistant text, so the reply is a hit"
+    );
+    assert_eq!(replied.message_index, 1);
+    assert!(
+        answer.next.is_none(),
+        "a page that ran out of candidates owes no cursor"
+    );
+}
+
+#[test]
+fn a_deduped_page_walks_the_cursor_without_a_duplicate_or_a_gap() {
+    let dir = tempdir();
+    let cache = tempdir();
+    let (catalog, _root) = catalog_over(
+        cache.path(),
+        dir.path(),
+        &[
+            (
+                "first.jsonl",
+                vec![user("keysetword one"), user("keysetword two")],
+            ),
+            (
+                "second.jsonl",
+                vec![user("keysetword three"), user("keysetword four")],
+            ),
+            (
+                "third.jsonl",
+                vec![user("keysetword five"), user("keysetword six")],
+            ),
+        ],
+    );
+    let hub = hub_in(dir.path());
+    hub.set_history_catalog(std::sync::Arc::new(catalog));
+
+    let wide = hub
+        .history_hits(&hit_request("keysetword", 20))
+        .expect("one wide page");
+    assert_eq!(wide.hits.len(), 3, "three conversations matched");
+
+    let mut request = hit_request("keysetword", 1);
+    let mut walked: Vec<String> = Vec::new();
+    for _ in 0..8 {
+        let page = hub.history_hits(&request).expect("a cursor page");
+        if page.hits.is_empty() {
+            assert!(page.next.is_none(), "an empty page cannot resume");
+            break;
+        }
+        for hit in &page.hits {
+            assert!(
+                !walked.contains(&hit.path),
+                "a deduped page re-answered {}",
+                hit.path
+            );
+            walked.push(hit.path.clone());
+        }
+        match page.next {
+            Some(cursor) => request.after = Some(cursor),
+            None => break,
+        }
+    }
+    let expected: Vec<String> = wide.hits.iter().map(|hit| hit.path.clone()).collect();
+    assert_eq!(
+        walked, expected,
+        "the cursor resumes past every candidate a deduped page read, so no \
+         conversation is skipped and none is answered twice"
+    );
+}
+
+#[test]
+fn an_archived_copy_and_a_subagent_transcript_are_not_conversations() {
+    let dir = tempdir();
+    let cache = tempdir();
+    let (catalog, _root) = catalog_over(
+        cache.path(),
+        dir.path(),
+        &[("said.jsonl", vec![user("archiveword here")])],
+    );
+    let archive = tempdir();
+    save_transcript(archive.path(), "copy.jsonl", &[user("archiveword copied")]);
+    catalog
+        .reconcile_root(Root {
+            path: archive.path().to_string_lossy().to_string(),
+            source: "archive".to_string(),
+            scope: "global".to_string(),
+            archive: true,
+            ..Root::default()
+        })
+        .expect("reconcile the archive");
+    let subagents = dir.path().join("subagents");
+    std::fs::create_dir_all(&subagents).expect("create the subagent folder");
+    save_transcript(&subagents, "kid.jsonl", &[user("archiveword by a worker")]);
+    catalog
+        .reconcile_root(Root {
+            path: subagents.to_string_lossy().to_string(),
+            source: "subagent".to_string(),
+            scope: "global".to_string(),
+            ..Root::default()
+        })
+        .expect("reconcile the subagent folder");
+
+    let hub = hub_in(dir.path());
+    hub.set_history_catalog(std::sync::Arc::new(catalog));
+    let page = hub
+        .history_search(&hit_request("archiveword", 20))
+        .expect("the candidate page");
+    assert_eq!(
+        page.items.len(),
+        3,
+        "the projection indexes every one of them; the view is what leaves two out"
+    );
+
+    let answer = hub
+        .history_hits(&hit_request("archiveword", 20))
+        .expect("the hit view");
+    assert_eq!(
+        answer.hits.len(),
+        1,
+        "Go session_search.go:55 skips an archive copy and a subagent transcript"
+    );
+    assert_eq!(
+        answer.hits[0].path,
+        dir.path().join("said.jsonl").to_string_lossy()
+    );
+}
+
+#[test]
+fn the_hit_title_is_the_custom_name_and_falls_back_to_the_topic() {
+    let dir = tempdir();
+    let cache = tempdir();
+    for name in ["named.jsonl", "topic.jsonl", "bare.jsonl"] {
+        save_transcript(dir.path(), name, &[user("titleword said")]);
+    }
+    reasonix_state::sessionstore::branch::rename_session(&dir.path().join("named.jsonl"), "Renamed")
+        .expect("rename the conversation");
+    reasonix_state::sessionstore::branch::update_branch_meta(
+        &dir.path().join("topic.jsonl"),
+        false,
+        |meta| {
+            meta.topic_title = "The topic title".to_string();
+            Ok(())
+        },
+    )
+    .expect("stamp the topic");
+    let (catalog, _root) = catalog_over(cache.path(), dir.path(), &[]);
+
+    let hub = hub_in(dir.path());
+    hub.set_history_catalog(std::sync::Arc::new(catalog));
+    let answer = hub
+        .history_hits(&hit_request("titleword", 20))
+        .expect("the hit view");
+    let title_of = |id: &str| {
+        answer
+            .hits
+            .iter()
+            .find(|hit| hit.id == id)
+            .unwrap_or_else(|| panic!("{id} answered no hit"))
+            .title
+            .clone()
+    };
+    assert_eq!(title_of("named"), "Renamed");
+    assert_eq!(
+        title_of("topic"),
+        "The topic title",
+        "Go session_search.go:63-66 falls back to the topic title only when no custom name exists"
+    );
+    assert_eq!(title_of("bare"), "");
+    let wire = serde_json::to_value(&answer.hits).expect("serialize hits");
+    let untitled = wire
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|hit| hit["id"] == "bare")
+        .expect("the untitled conversation");
+    assert!(
+        untitled.get("title").is_none(),
+        "an untitled conversation carries no title field, as Go's omitempty says"
+    );
+}
+
+#[test]
+fn a_transcript_the_projection_no_longer_describes_is_dropped_and_requeued() {
+    let dir = tempdir();
+    let cache = tempdir();
+    let (catalog, _root) = catalog_over(
+        cache.path(),
+        dir.path(),
+        &[
+            ("gone.jsonl", vec![user("droppedword vanished")]),
+            ("changed.jsonl", vec![user("droppedword rewritten")]),
+        ],
+    );
+    std::fs::remove_file(dir.path().join("gone.jsonl")).expect("remove the transcript");
+    std::fs::write(dir.path().join("changed.jsonl"), "not the transcript\n").expect("rewrite");
+    let catalog = std::sync::Arc::new(catalog);
+    let hub = hub_in(dir.path());
+    hub.set_history_catalog(std::sync::Arc::clone(&catalog));
+
+    let answer = hub
+        .history_hits(&hit_request("droppedword", 5))
+        .expect("a stale row is an answer, not a failure");
+    assert!(
+        answer.hits.is_empty(),
+        "Go candidateTexts.of refuses a row that no longer describes its file"
+    );
+    assert_eq!(
+        catalog.queued_len(),
+        2,
+        "each dropped row requeues its source, so the projection cannot certify itself complete"
+    );
+    assert!(
+        !answer.index.partial,
+        "the identity arm requeues; it does not record a read failure"
+    );
+}
+
+#[test]
+fn the_hit_view_refuses_the_same_typed_causes_as_the_page() {
+    let dir = tempdir();
+    let hub = hub_in(dir.path());
+    assert_eq!(
+        hub.history_hits(&hit_request("anything", 5)).unwrap_err(),
+        HistorySearchRefusal::NoProjection,
+        "no projection is a different fact from a query that matched nothing"
+    );
+
+    let cache = tempdir();
+    let (catalog, _root) = catalog_over(
+        cache.path(),
+        dir.path(),
+        &[("said.jsonl", vec![user("wordmark here")])],
+    );
+    hub.set_history_catalog(std::sync::Arc::new(catalog));
+    assert_eq!(
+        hub.history_hits(&hit_request("   ", 5)).unwrap_err(),
+        HistorySearchRefusal::QueryRefused,
+        "words with no term are refused before the index is read, as the page refuses them"
+    );
+}
+
+#[test]
+fn the_hit_view_honours_the_scope_roots_and_limit_arms() {
+    let project = tempdir();
+    let global = tempdir();
+    let cache = tempdir();
+    let (catalog, project_root) = catalog_over(
+        cache.path(),
+        project.path(),
+        &[("here.jsonl", vec![user("scopeword spoken here")])],
+    );
+    save_transcript(global.path(), "there.jsonl", &[user("scopeword spoken there")]);
+    catalog
+        .reconcile_root(Root {
+            path: global.path().to_string_lossy().to_string(),
+            source: "global".to_string(),
+            ..Root::default()
+        })
+        .expect("reconcile the global root");
+    let hub = hub_in(project.path());
+    hub.set_history_catalog(std::sync::Arc::new(catalog));
+
+    let both = hub
+        .history_hits(&hit_request("scopeword", 20))
+        .expect("both workspaces are searched");
+    assert_eq!(both.hits.len(), 2);
+
+    let scoped = hub
+        .history_hits(&SearchRequest {
+            scope: "project".to_string(),
+            workspace_root: project_root.workspace_root.clone(),
+            ..hit_request("scopeword", 20)
+        })
+        .expect("the scope arm reaches the hit view");
+    assert_eq!(
+        scoped.hits.len(),
+        1,
+        "a project-scoped view answers only the project's conversations"
+    );
+
+    let rooted = hub
+        .history_hits(&SearchRequest {
+            roots: vec![global.path().to_string_lossy().to_string()],
+            ..hit_request("scopeword", 20)
+        })
+        .expect("the roots arm reaches the hit view");
+    assert_eq!(rooted.hits.len(), 1);
+    assert_eq!(rooted.hits[0].id, "there");
+
+    let capped = hub
+        .history_hits(&hit_request("scopeword", 1))
+        .expect("the limit counts conversations");
+    assert_eq!(capped.hits.len(), 1);
+    assert!(
+        capped.next.is_some(),
+        "a capped page owes the cursor that resumes it"
+    );
+}
+
+#[test]
+fn a_tool_call_hit_is_the_call_the_projection_indexed() {
+    let dir = tempdir();
+    let cache = tempdir();
+    let (catalog, _root) = catalog_over(
+        cache.path(),
+        dir.path(),
+        &[(
+            "ran.jsonl",
+            vec![
+                user("prose without the marker"),
+                assistant_call("bash", "echo toolwordmarker"),
+                tool("bash", "toolwordmarker printed"),
+            ],
+        )],
+    );
+    let hub = hub_in(dir.path());
+    hub.set_history_catalog(std::sync::Arc::new(catalog));
+
+    let answer = hub
+        .history_hits(&SearchRequest {
+            kinds: vec!["tool_input".to_string()],
+            tool_name: "bash".to_string(),
+            ..hit_request("toolwordmarker", 5)
+        })
+        .expect("the kinds and tool_name arms reach the hit view");
+    assert_eq!(answer.hits.len(), 1, "one conversation, one hit");
+    assert_eq!(
+        answer.hits[0].role, "assistant",
+        "the surviving row is the call, not the result it produced"
+    );
+    assert_eq!(answer.hits[0].message_index, 1);
+    assert!(
+        answer.hits[0].snippet.contains("toolwordmarker"),
+        "the passage is the call's own text"
     );
 }
