@@ -12,10 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reasonix_assembly::host_schedule::scheduler_store_dir;
+use reasonix_serve::boot::reasonix_config;
 use reasonix_session::schedules::{
     BoardFacts, ScheduleDraft, ScheduleModel, SchedulePolicy, ScheduleStore, Schedules,
 };
-use reasonix_serve::boot::reasonix_config;
 use tokio::io::AsyncWriteExt;
 
 /// The home root is process-wide, so one launch at a time.
@@ -202,10 +202,8 @@ fn run_row(store_dir: &Path, trigger_id: &str) -> Option<serde_json::Value> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_launch_spawns_one_tick_for_the_host_it_boots() {
     let _home_root = HOME_ROOT.lock().await;
-    let tmp = std::env::temp_dir().join(format!(
-        "reasonix-schedtick-launch-{}",
-        std::process::id()
-    ));
+    let tmp =
+        std::env::temp_dir().join(format!("reasonix-schedtick-launch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let home = tmp.join("home");
     let workspace = tmp.join("ws");
@@ -260,9 +258,8 @@ async fn the_launch_spawns_one_tick_for_the_host_it_boots() {
             }
         }
     }
-    let record = record.unwrap_or_else(|| {
-        panic!("the launched host never carried the due row: {trigger_id}")
-    });
+    let record = record
+        .unwrap_or_else(|| panic!("the launched host never carried the due row: {trigger_id}"));
     assert_eq!(
         record["state"], "succeeded",
         "the launched tick settled the run: {record}"

@@ -71,7 +71,10 @@ struct Accounts {
 
 impl Accounts {
     fn new(ceiling: i64) -> Self {
-        Self { ceiling, ..Default::default() }
+        Self {
+            ceiling,
+            ..Default::default()
+        }
     }
 
     /// Go `reportSink.Emit`'s usage and attempt arms: an estimate or a side
@@ -80,12 +83,14 @@ impl Accounts {
     fn observe(&mut self, json: &serde_json::Value) {
         match json["kind"].as_str().unwrap_or_default() {
             "usage" => {
-                let Some(usage) = json.get("usage") else { return };
+                let Some(usage) = json.get("usage") else {
+                    return;
+                };
                 let spent = usage["promptTokens"].as_i64().unwrap_or_default()
                     + usage["completionTokens"].as_i64().unwrap_or_default();
                 let source = json["source"].as_str().unwrap_or_default();
-                let metered = matches!(source, "" | "executor")
-                    && usage["estimated"].as_bool() != Some(true);
+                let metered =
+                    matches!(source, "" | "executor") && usage["estimated"].as_bool() != Some(true);
                 self.usages += 1;
                 self.metered += i64::from(metered);
                 self.total += spent.max(0);
@@ -359,7 +364,8 @@ impl HostTicker {
                 SkipKind::Missed => "missed",
                 SkipKind::BudgetWindow => "budget_window",
             };
-            out.skipped.push((slot.trigger_id.clone(), reason.to_owned()));
+            out.skipped
+                .push((slot.trigger_id.clone(), reason.to_owned()));
         }
         for refused in &report.refused {
             out.skipped.push((

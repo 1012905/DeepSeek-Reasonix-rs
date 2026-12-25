@@ -16,7 +16,9 @@ use reasonix_assembly::boot::{BootInput, BootProbe, plan};
 use reasonix_assembly::emit::turn_emit_pipeline;
 use reasonix_assembly::host_schedule::scheduler_store_dir;
 use reasonix_serve::broadcaster::Broadcaster;
-use reasonix_session::hub::{Hub, HubOptions, HubPaths, RuntimeKit, RuntimeKitFactory, RuntimeSpec};
+use reasonix_session::hub::{
+    Hub, HubOptions, HubPaths, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
+};
 use reasonix_session::schedules::{
     BoardFacts, RunStore, ScheduleDraft, ScheduleModel, SchedulePolicy, ScheduleStore, Schedules,
 };
@@ -34,10 +36,8 @@ pub fn now_unix() -> i64 {
 pub const LEAD_SECONDS: i64 = 61;
 
 pub fn scratch(name: &str) -> Hosts {
-    let tmp = std::env::temp_dir().join(format!(
-        "reasonix-schedtick-{name}-{}",
-        std::process::id()
-    ));
+    let tmp =
+        std::env::temp_dir().join(format!("reasonix-schedtick-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let state_dir = tmp.join("state");
     let hosts = Hosts {
@@ -111,10 +111,7 @@ pub fn board(hosts: &Hosts, answer: &str) -> Board {
             legacy_listings: None,
         },
     ));
-    Board {
-        hub,
-        _gate: gate,
-    }
+    Board { hub, _gate: gate }
 }
 
 /// A fresh broadcaster per runtime: a later run's subscribe window must not
@@ -232,7 +229,8 @@ pub fn run_store(hosts: &Hosts) -> RunStore {
 /// The trust answer `reasonix-assembly`'s child half reads from the same
 /// record: a run admitted to a workspace the person never trusted is refused.
 pub fn trusted(home: &Path) -> impl Fn(&str) -> bool + Send + Sync {
-    let grants = reasonix_serve::boot::reasonix_config::project_grants::ProjectGrantStore::new(home);
+    let grants =
+        reasonix_serve::boot::reasonix_config::project_grants::ProjectGrantStore::new(home);
     move |path| {
         grants.workspace_trust(path)
             == reasonix_serve::boot::reasonix_config::WorkspaceTrust::Trusted
@@ -260,7 +258,9 @@ pub fn run_rows(store_dir: &Path) -> Vec<serde_json::Value> {
 }
 
 pub fn run_row(store_dir: &Path, trigger_id: &str) -> Option<serde_json::Value> {
-    run_rows(store_dir).into_iter().find(|row| row["triggerId"] == trigger_id)
+    run_rows(store_dir)
+        .into_iter()
+        .find(|row| row["triggerId"] == trigger_id)
 }
 
 /// The settled run's result file, read back the way the board renders it.

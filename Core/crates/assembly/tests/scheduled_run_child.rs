@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 
 use reasonix_assembly::host_schedule::scheduler_store_dir;
 use reasonix_assembly::schedule::{EXIT_SETUP, EXIT_USAGE, exec};
-use reasonix_session::schedules::{RunCause, RunPolicy};
 use reasonix_serve::boot::reasonix_config;
+use reasonix_session::schedules::{RunCause, RunPolicy};
 
 mod support;
 
@@ -230,7 +230,12 @@ fn the_child_run_carries_the_hosts_own_identity() {
     };
     unsafe { std::env::set_var("REASONIX_RS_HOME", &hosts.home) };
     let board = support::board(&hosts, "the host's own answer");
-    let row = support::seed(&hosts, "morning", "summarize the TODOs", support::LEAD_SECONDS);
+    let row = support::seed(
+        &hosts,
+        "morning",
+        "summarize the TODOs",
+        support::LEAD_SECONDS,
+    );
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -256,7 +261,10 @@ fn the_child_run_carries_the_hosts_own_identity() {
     let result = support::result(&hosts.store_dir, &row.trigger_id)
         .expect("a settled run carries its result");
     let path = result["sessionPath"].as_str().unwrap_or_default();
-    assert!(!path.is_empty(), "the machine attached the transcript: {result}");
+    assert!(
+        !path.is_empty(),
+        "the machine attached the transcript: {result}"
+    );
     assert!(path.ends_with(".jsonl"), "{path}");
     let own = reasonix_session::paths::session_dir_for(&hosts.state_dir, &row.workspace);
     assert!(

@@ -49,7 +49,12 @@ async fn a_fired_board_row_produces_a_run_and_a_result() {
     let hosts = support::scratch("fired");
     let _arm = HomeArm::arm(&hosts.home);
     let board = support::board(&hosts, "the scheduled answer");
-    let row = support::seed(&hosts, "morning", "summarize the inbox", support::LEAD_SECONDS);
+    let row = support::seed(
+        &hosts,
+        "morning",
+        "summarize the inbox",
+        support::LEAD_SECONDS,
+    );
     support::wait_until_due(&row).await;
 
     let ticker = HostTicker::new(
@@ -66,10 +71,13 @@ async fn a_fired_board_row_produces_a_run_and_a_result() {
         .unwrap_or_else(|| panic!("the due row ran: {out:?}"));
     assert!(fired.contains("succeeded"), "the run settled: {fired}");
 
-    let record = support::run_row(&hosts.store_dir, &row.trigger_id)
-        .expect("the claimed slot is recorded");
+    let record =
+        support::run_row(&hosts.store_dir, &row.trigger_id).expect("the claimed slot is recorded");
     assert_eq!(record["state"], "succeeded", "{record}");
-    assert!(record["observedTokens"].as_i64().unwrap_or_default() > 0, "{record}");
+    assert!(
+        record["observedTokens"].as_i64().unwrap_or_default() > 0,
+        "{record}"
+    );
 
     let result = support::result(&hosts.store_dir, &row.trigger_id)
         .expect("the settled run carries its result");
@@ -81,7 +89,10 @@ async fn a_fired_board_row_produces_a_run_and_a_result() {
         "the report is what the run emitted: {result}"
     );
     assert!(
-        !result["sessionPath"].as_str().unwrap_or_default().is_empty(),
+        !result["sessionPath"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty(),
         "the machine attached the run's own transcript: {result}"
     );
 
@@ -133,7 +144,11 @@ async fn no_run_reports_the_unwired_cause_once_the_driver_is_installed() {
 
     // And with the driver installed over the same board, a tick carries no
     // unwired refusal of its own: the one row on the store is the child's.
-    let ticker = HostTicker::new(Arc::clone(&board.hub), hosts.state_dir.clone(), hosts.home.clone());
+    let ticker = HostTicker::new(
+        Arc::clone(&board.hub),
+        hosts.state_dir.clone(),
+        hosts.home.clone(),
+    );
     let out = ticker.tick();
     assert!(out.ran.is_empty() && out.skipped.is_empty(), "{out:?}");
     assert_eq!(
