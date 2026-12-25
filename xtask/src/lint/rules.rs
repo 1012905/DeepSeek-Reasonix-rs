@@ -52,6 +52,7 @@ pub fn collect(root: &Path) -> Result<Vec<Finding>, String> {
     out.extend(check_instruction_files(root));
     out.extend(check_dead_line_refs(root, &files, &tracked));
     out.extend(super::rust::check(&files, root));
+    out.extend(super::refusal::check(root, &files));
     out.extend(check_wire_parity(root));
     Ok(out)
 }

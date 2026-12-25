@@ -259,75 +259,9 @@ test("PORT_PENDING only covers codes the kernel has not ported yet", () => {
   );
 });
 
-// The declared table is the kernel's whole refusal vocabulary: a code the shell can
-// answer with and Studio has no sentence for reaches a reader as the kernel's English.
-// Nothing asserted that intersection before — the read below was report-only.
-const REFUSE_TABLE = "Core/crates/serve/src/refuse.rs";
-
-function declaredCodes() {
-  const src = stripComments(readFileSync(path.join(root, REFUSE_TABLE), "utf8"));
-  const found = new Set();
-  for (const m of src.matchAll(new RegExp(`"(${CODE})"`, "g"))) {
-    if (!NOT_A_CODE.test(m[1])) found.add(m[1]);
-  }
-  return found;
-}
-
-// Recorded debt, not a ceiling: a code leaves this list when Studio gains its wording.
-// An empty list means every declared refusal has a sentence, and a new refusal added
-// to the table without one is red on the pull request that adds it.
-const STUDIO_MISSING = [];
-
-test("every refusal code the kernel declares has Studio wording", () => {
-  const declared = declaredCodes();
-  const { rendered } = clientCodes();
-  assert.ok(declared.size > 250, `refuse.rs parse looks broken: only ${declared.size} codes found`);
-  // A key that gained its wording must leave the list, so the exception cannot sit
-  // there after the work is done and hide the next gap in the same namespace.
-  const retired = STUDIO_MISSING.filter((code) => rendered.has(code));
-  assert.deepEqual(
-    retired,
-    [],
-    `these codes now have Studio wording and must leave STUDIO_MISSING:\n${retired.map((c) => `  ${c}`).join("\n")}`,
-  );
-  const missing = [...declared].filter((code) => !rendered.has(code) && !STUDIO_MISSING.includes(code)).sort();
-  assert.deepEqual(
-    missing,
-    [],
-    `${missing.length} declared refusal codes have no key in GUI/desktop-tauri/src/i18n/kernel.ts:\n${missing.map((c) => `  ${c}`).join("\n")}`,
-  );
-});
-
-// The reverse read: a Studio key no Rust source emits is wording nothing can reach.
-// The committed baseline is the Go shell's vocabulary the Rust kernel has not ported
-// yet; it only shrinks, so a key written for a code nobody sends fails today.
-const STUDIO_ORPHAN_BASELINE = JSON.parse(
-  readFileSync(path.join(root, "scripts/refusal-studio-keys-baseline.json"), "utf8"),
-);
-
-test("every Studio refusal key names a code some kernel source emits", () => {
-  const kernel = kernelCodes();
-  const { rendered } = clientCodes();
-  const baseline = new Set(STUDIO_ORPHAN_BASELINE);
-  assert.ok(baseline.size > 300, `baseline parse looks broken: only ${baseline.size} codes`);
-  const fresh = [...rendered].filter((code) => !kernel.has(code) && !baseline.has(code)).sort();
-  assert.deepEqual(
-    fresh,
-    [],
-    `${fresh.length} Studio keys name no code any kernel source emits:\n${fresh.map((c) => `  ${c}`).join("\n")}`,
-  );
-  const landed = STUDIO_ORPHAN_BASELINE.filter((code) => kernel.has(code)).sort();
-  assert.deepEqual(
-    landed,
-    [],
-    `these baseline orphans now have a Rust producer and must leave the baseline:\n${landed.map((c) => `  ${c} -> ${kernel.get(c)[0]}`).join("\n")}`,
-  );
-});
-
-// An inventory, not a gate: the kernel already refuses with codes no UI case has
-// claimed yet — #473 adds `CODE_WITHDRAWAL_UNCONFIRMED = "update.withdrawal_unconfirmed"`
-// with no `versionFailure.ts` branch beside it. Asserting here would block that lane;
-// it becomes an assertion once a code with no client story is genuinely a defect.
+// Both `SAID` directions — a declared code with no key, and a key no kernel source
+// produces against its orphan array — moved to the `refusal-studio-keys` rule in
+// `xtask/src/lint/refusal.rs`, a required leg's gate. The client's branching stays.
 test("kernel codes with no client-facing story (report only)", () => {
   const kernel = kernelCodes();
   const { branch, rendered } = clientCodes();
