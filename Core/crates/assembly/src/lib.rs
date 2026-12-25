@@ -12,6 +12,7 @@
 pub mod boot;
 pub mod emit;
 pub mod ext_providers;
+pub mod ext_reload;
 pub mod ext_runtime;
 pub mod ext_surface;
 pub mod grants;

@@ -53,6 +53,10 @@ pub struct HostBoot {
     /// both the share listener's gate and the mounted `/share` family. `None`
     /// is the serve-CLI shape, which registers no share routes at all.
     pub share: Option<Arc<serve::device_share::DeviceShare>>,
+    /// The `/extensions/reload` seam (Go `serve.reloadExtensions`): the answer
+    /// the route calls, `None` only for a launch that owns no open machine. The
+    /// route's note that restarts are needed is the `None` arm.
+    pub extensions_reload: Option<Arc<dyn serve::plugin_store::ExtensionsReload>>,
 }
 
 pub struct HostBootOptions {
@@ -482,7 +486,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         opts.cwd.clone(),
         root.to_string_lossy().into_owned(),
         Some(dial),
-        extensions,
+        extensions.clone(),
     )));
     on_phase("hub");
 
@@ -511,19 +515,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
 
     let bind = bind_launch_listener(&opts)?;
 
-    let updater = host_updater(opts.install.as_ref(), &config, on_log.as_ref());
-    if let Some(install) = opts.install.as_ref() {
-        release_stale_pin(
-            &serve::boot::user_config_path(),
-            &serve::boot::reasonix_config::RootEnv::process(),
-            install.version(),
-            on_log.as_ref(),
-        );
-    }
+    let updater = host_updater_stage(opts.install.as_ref(), &config, on_log.as_ref());
     // The window's phone door (Go studio-host boot, main.go:423+); the serve
     // CLI names its own bind and registers no share routes.
     let share = build_host_share(&opts, &config, &page);
-    let router = build_launch_router(
+    let (router, extensions_reload) = build_launch_router(
         &opts,
         &bind,
         hub,
@@ -532,6 +528,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         mcp_runtime,
         &updater,
         share.clone(),
+        extensions,
     );
     on_phase("bind");
 
@@ -566,6 +563,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         mcp,
         remote,
         share,
+        extensions_reload,
     })
 }
 
@@ -800,8 +798,17 @@ fn build_launch_router(
     mcp_runtime: Arc<dyn serve::mcp_routes::McpRuntime>,
     updater: &Option<Arc<serve::updater::Updater>>,
     share: Option<Arc<serve::device_share::DeviceShare>>,
-) -> axum::Router {
-    serve::router::build_router_with_token_mode(
+    extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
+) -> (
+    axum::Router,
+    Option<Arc<dyn serve::plugin_store::ExtensionsReload>>,
+) {
+    // One reloader answers both the route and the boot's caller: it retires the
+    // sidecars of the bridge this launch mounted, never a parallel view of them.
+    let extensions_reload: Option<Arc<dyn serve::plugin_store::ExtensionsReload>> = Some(Arc::new(
+        crate::ext_reload::ExtensionReloader::new(hub.clone(), extensions),
+    ));
+    let router = serve::router::build_router_with_token_mode(
         hub,
         serve::router::RouterConfig {
             token: bind.token.clone(),
@@ -813,7 +820,7 @@ fn build_launch_router(
             language: Some(language.clone()),
             config_path: None,
             config_binding: None,
-            extensions_reload: None,
+            extensions_reload: extensions_reload.clone(),
             mcp: Some(mcp_runtime),
             studio_crash_dir: opts.studio_crash_dir.clone(),
             usage: None,
@@ -834,7 +841,8 @@ fn build_launch_router(
             share,
         },
         opts.token_mode,
-    )
+    );
+    (router, extensions_reload)
 }
 
 /// The window's phone door (Go `main.go:423+`): a fresh registry shared by the
@@ -908,6 +916,25 @@ fn host_updater(
             None
         }
     }
+}
+
+/// The boot's updater stage: the machine the running build reports to, plus the
+/// once-per-launch release of a hold an earlier launch left behind.
+fn host_updater_stage(
+    install: Option<&HostInstall>,
+    config: &serve::boot::Config,
+    on_log: &dyn Fn(&str),
+) -> Option<Arc<serve::updater::Updater>> {
+    let updater = host_updater(install, config, on_log);
+    if let Some(install) = install {
+        release_stale_pin(
+            &serve::boot::user_config_path(),
+            &serve::boot::reasonix_config::RootEnv::process(),
+            install.version(),
+            on_log,
+        );
+    }
+    updater
 }
 
 /// Builds the production host updater at the stated install. The layout root

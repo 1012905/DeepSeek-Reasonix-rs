@@ -82,6 +82,28 @@ impl ExtensionRuntimeBridge {
         }))
     }
 
+    /// The installed runtimes re-read now. `Err` is the state file refusing to be
+    /// read at all, which is not the answer "nothing is installed" — the latter
+    /// is `Ok(0)`.
+    pub fn reread(&self) -> Result<usize, reasonix_ext::sidecar::installed::InstallStateError> {
+        Ok(load_runtime_packages(&self.state.home)?.packages.len())
+    }
+
+    /// Stops every live sidecar, which is what a reload needs: the next call
+    /// starts the package the installed state names now, or reports that none is
+    /// installed. The map lock is released before the processes are dropped.
+    pub fn retire_all(&self) -> usize {
+        let retired = {
+            let mut live = self
+                .state
+                .live
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut *live)
+        };
+        retired.len()
+    }
+
     /// The installed runtimes and the declarations their cards mint from (Go
     /// `addExtensionTools`). A started runtime contributes the tools it
     /// activated; one still deferred contributes its manifest's list, which is
