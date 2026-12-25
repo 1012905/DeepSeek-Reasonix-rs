@@ -41,7 +41,9 @@ pub struct Destination {
 /// recorded state alone: it reaches no remote and writes nothing the repository
 /// keeps.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Absent words are the zero value, not a decode failure: Go's `json.Decode` into
+/// this struct is lenient, and a caller may confirm a plan it holds only in part.
+#[serde(rename_all = "camelCase", default)]
 pub struct Plan {
     pub remote: String,
     pub branch: String,

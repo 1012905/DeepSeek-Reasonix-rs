@@ -195,6 +195,9 @@ fn init_repo(dir: &str) {
     git_run(dir, &extra, &["config", "user.name", "Reasonix Test"]);
     git_run(dir, &extra, &["config", "user.email", "reasonix@example.invalid"]);
     git_run(dir, &extra, &["config", "commit.gpgsign", "false"]);
+    // A checkout restores the committed bytes, which an operator's global
+    // core.autocrlf would otherwise rewrite: the asserted bytes are the blob's.
+    git_run(dir, &extra, &["config", "core.autocrlf", "false"]);
     std::fs::write(Path::new(dir).join("README.md"), "base\n").expect("write README");
     git_run(dir, &extra, &["add", "README.md"]);
     git_run(dir, &extra, &["commit", "--quiet", "-m", "initial"]);
@@ -376,8 +379,11 @@ async fn discard_returns_one_file_and_refuses_what_it_cannot() {
     }
     let f = surface("tmpserve-gitwrite-discard", true);
     std::fs::write(Path::new(&f.workspace).join("scratch.txt"), "new\n").expect("write scratch");
-    std::fs::write(Path::new(&f.workspace).join("README.md"), "garbage\n").expect("rewrite README");
     for face in faces("/changes/discard") {
+        // Each face starts from a dirty file: after the first put the committed
+        // bytes back, the second has nothing to discard and would say so.
+        std::fs::write(Path::new(&f.workspace).join("README.md"), "garbage\n")
+            .expect("rewrite README");
         let (status, json) = post(&f.app, &face, json!({ "path": "README.md" })).await;
         assert_eq!(status, 204, "{face}: {json}");
     }
@@ -427,7 +433,7 @@ async fn an_unlisted_repository_name_refuses_before_any_write_runs() {
             assert_eq!(code(&json), "git.repo_unknown", "{face}: {json}");
         }
     }
-    let (status, json) = get(&f.app, "/git/push").await;
+    let (status, json) = get(&f.app, "/git/push?repo=nowhere").await;
     assert_eq!(status, 404, "{json}");
     assert_eq!(code(&json), "git.repo_unknown", "{json}");
     let (status, json) = get(&f.app, "/workspace/git/log?repo=nowhere").await;
@@ -840,11 +846,17 @@ async fn a_wrong_verb_answers_the_typed_envelope_on_the_new_routes() {
             assert_eq!(code(&json), METHOD_NOT_ALLOWED, "{face}: {json}");
         }
     }
-    for path in ["/git/push", "/git/repos", "/workspace/git/log"] {
+    for path in ["/git/repos", "/workspace/git/log"] {
         for face in faces(path) {
             let (status, json) = post(&f.app, &face, json!({})).await;
             assert_eq!(status, 405, "{face}: {json}");
             assert_eq!(code(&json), METHOD_NOT_ALLOWED, "{face}: {json}");
         }
+    }
+    // `POST /git/push` is the send arm, so only a third verb is wrong there.
+    for face in faces("/git/push") {
+        let (status, _, json) = send(&f.app, Method::DELETE, &face, "", false).await;
+        assert_eq!(status, 405, "{face}: {json}");
+        assert_eq!(code(&json), METHOD_NOT_ALLOWED, "{face}: {json}");
     }
 }
