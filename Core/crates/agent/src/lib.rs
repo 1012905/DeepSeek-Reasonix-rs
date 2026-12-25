@@ -18,6 +18,7 @@
 pub mod approval;
 pub mod boundary;
 pub mod cancel;
+pub mod commitmsg;
 pub mod compose;
 pub mod config;
 pub mod error;
