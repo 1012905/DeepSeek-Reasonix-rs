@@ -70,8 +70,6 @@
   "feedback.board_name_taken",
   "feedback.board_no_link",
   "history.pagination_unsupported",
-  "history.query_required",
-  "history.search_failed",
   "hooks.dry_run_failed",
   "hooks.rejected",
   "install.already_exists",

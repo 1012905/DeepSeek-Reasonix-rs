@@ -511,6 +511,9 @@ pub(crate) fn build_router_with_auth(
 fn hub_families(routes: Router<RouterState>) -> Router<RouterState> {
     routes
         .merge(crate::appearance::appearance_routes())
+        // Go registers the transcript search between `/tree` and `/tree/events`
+        // (hub_tree.go:30-31); it reads the hub's projection, not a runtime.
+        .merge(crate::history::history_hub_routes())
         .merge(crate::eventstream::tree_events_routes())
         .merge(crate::themes::themes_routes())
         .merge(crate::plugin_routes::plugin_routes())

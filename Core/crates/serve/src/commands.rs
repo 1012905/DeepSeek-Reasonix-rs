@@ -52,6 +52,12 @@ pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router 
             axum::routing::post(runtime_rewind_commit).fallback(wrong_method),
         )
         .route(
+            "/rewind/undo",
+            axum::routing::get(runtime_rewind_available_undo)
+                .post(runtime_rewind_undo)
+                .fallback(wrong_method),
+        )
+        .route(
             "/rewind/prepare",
             axum::routing::post(runtime_rewind_prepare).fallback(wrong_method),
         )
@@ -127,6 +133,15 @@ struct AnswerBody {
 struct RewindCommitBody {
     #[serde(rename = "planId")]
     plan_id: String,
+}
+
+/// POST /rewind/undo's body (serve `rewind.go:73-75`): the transaction a
+/// committed rewind returned.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RewindUndoBody {
+    #[serde(rename = "transactionId")]
+    transaction_id: String,
 }
 
 /// POST /rewind/prepare's body (serve `rewind.go:29-32`). `turn` is an `Option`
@@ -390,6 +405,40 @@ pub(crate) async fn runtime_rewind_commit(
         Ok(result) => crate::router::write_json(&result),
         Err(refusal) => rewind_refusal(refusal),
     }
+}
+
+/// Go `s.rewindAvailableUndo` (`rewind_available.go`): the offer a committed
+/// rewind left behind, read off the controller's checkpoint handle. No offer is
+/// `null` inside a 200 — `port/sse.ts:541` types it `RewindUndo | null`.
+pub(crate) async fn runtime_rewind_available_undo(
+    State(ctrl): State<Option<Arc<TurnController>>>,
+) -> Response {
+    let Some(ctrl) = ctrl else {
+        return not_in_this_build("rewind orchestration is not part of this build");
+    };
+    crate::router::write_json(&ctrl.available_undo())
+}
+
+/// Go `s.rewindUndo` (rewind.go:71-90). The body is read first, as Go does, so a
+/// client that sent no transaction id learns which field it owes regardless of
+/// what runs the verb. The seam that would reverse a landed rewind is not in
+/// this build, and a 204 would report work nobody did.
+pub(crate) async fn runtime_rewind_undo(
+    State(_ctrl): State<Option<Arc<TurnController>>>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return crate::refuse::missing_field("transactionId"),
+    };
+    let body: RewindUndoBody = match parse_body(&raw) {
+        Some(body) => body,
+        None => return crate::refuse::missing_field("transactionId"),
+    };
+    if body.transaction_id.is_empty() {
+        return crate::refuse::missing_field("transactionId");
+    }
+    not_in_this_build("rewind undo is not part of this build")
 }
 
 /// Go `s.rewindPrepare` (rewind.go:28-46): the preview a rewind card shows

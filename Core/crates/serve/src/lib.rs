@@ -27,6 +27,7 @@ pub mod feedback;
 pub mod gate;
 pub mod guard;
 pub mod history;
+pub mod history_catalog;
 pub mod hook_routes;
 pub mod host_grants;
 pub(crate) mod inbox;

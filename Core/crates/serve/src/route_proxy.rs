@@ -211,6 +211,7 @@ mod tests {
         "/approve",
         "/answer",
         "/rewind/commit",
+        "/rewind/undo",
         "/rewind/prepare",
         "/rewind/file/prepare",
         "/rewind/file/commit",
@@ -263,6 +264,8 @@ mod tests {
         "/history",
         "/history/page",
         "/history/tool/{call}",
+        // The rail's search reads the hub's projection, not a runtime (hub_tree.go:31).
+        "/history/search",
         "/hooks",
         "/hooks/dry-run",
         "/trajectory",

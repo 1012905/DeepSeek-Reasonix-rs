@@ -747,6 +747,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/history/tool/{call}",
     },
+    // the hub mux's cross-workspace search (hub_tree.go:31, history_search.go)
+    CensusEntry {
+        family: "history",
+        methods: &["GET"],
+        path: "/history/search",
+    },
     // event stream + replay (routes.go:47, 50)
     CensusEntry {
         family: "events",
@@ -840,6 +846,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "commands",
         methods: &["POST"],
         path: "/rewind/commit",
+    },
+    // routes.go:69-70 registers both verbs on one path
+    CensusEntry {
+        family: "commands",
+        methods: &["GET", "POST"],
+        path: "/rewind/undo",
     },
     CensusEntry {
         family: "commands",
@@ -1439,18 +1451,18 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: thirty-seven families, two hundred
-        // forty-two mounted templates, each number the sum of the vec below. New
-        // families land here as their runtime slices do.
+        // forty-four mounted templates, each number the sum of the vec below.
+        // New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("auto_archive", 1),
                 ("boundary", 10),
-                ("commands", 10),
+                ("commands", 11),
                 ("events", 2),
                 ("feedback", 7),
                 ("git", 12),
-                ("history", 3),
+                ("history", 4),
                 ("hooks", 2),
                 ("hub", 18),
                 ("inbox", 8),
@@ -1610,6 +1622,12 @@ mod tests {
                 crate::commands::command_routes(None),
                 Method::GET,
                 "/rewind/commit",
+            ),
+            (
+                "commands",
+                crate::commands::command_routes(None),
+                Method::PUT,
+                "/rewind/undo",
             ),
             (
                 "commands",
