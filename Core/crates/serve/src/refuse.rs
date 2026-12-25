@@ -180,6 +180,40 @@ pub const GIT_COMMIT_UNKNOWN: &str = "git.commit_unknown";
 pub const GIT_COMMIT_READ_FAILED: &str = "git.commit_read_failed";
 pub const CHANGES_PATH_OUTSIDE_TREE: &str = "changes.path_outside_tree";
 pub const CHANGES_DIFF_FAILED: &str = "changes.diff_failed";
+/// The bundle-1 git writes' identities: the index (`commit.go:61-83`), one file's
+/// change (`commit.go:119-148`), the push pair (`git_push.go:49-78`), the branch
+/// switch (`branch.go:62-84`) and the two listing reads (`changes.go:93/:204`).
+/// Each is a shell i18n key, so the dotted code is the contract.
+pub const COMMIT_NO_REPOSITORY: &str = "commit.no_repository";
+pub const STAGE_BAD_REQUEST: &str = "stage.bad_request";
+pub const STAGE_UNKNOWN_PATH: &str = "stage.unknown_path";
+pub const STAGE_FAILED: &str = "stage.failed";
+pub const DISCARD_BAD_REQUEST: &str = "discard.bad_request";
+pub const DISCARD_TURN_RUNNING: &str = "discard.turn_running";
+pub const DISCARD_UNKNOWN_PATH: &str = "discard.unknown_path";
+pub const DISCARD_NOT_DISCARDABLE: &str = "discard.not_discardable";
+pub const DISCARD_FAILED: &str = "discard.failed";
+pub const PUSH_BAD_REQUEST: &str = "push.bad_request";
+pub const PUSH_WORKSPACE_UNTRUSTED: &str = "push.workspace_untrusted";
+pub const PUSH_DETACHED_HEAD: &str = "push.detached_head";
+pub const PUSH_NO_UPSTREAM: &str = "push.no_upstream";
+pub const PUSH_NOTHING_TO_PUSH: &str = "push.nothing_to_push";
+pub const PUSH_PROTOCOL_NOT_ALLOWED: &str = "push.protocol_not_allowed";
+pub const PUSH_PLAN_CHANGED: &str = "push.plan_changed";
+pub const PUSH_REJECTED: &str = "push.rejected";
+pub const PUSH_AUTH_REQUIRED: &str = "push.auth_required";
+pub const PUSH_FAILED: &str = "push.failed";
+pub const PUSH_GIT_FAILED: &str = "push.git_failed";
+pub const GIT_HISTORY_FAILED: &str = "git.history_failed";
+pub const GIT_REPOS_FAILED: &str = "git.repos_failed";
+pub const BRANCH_BAD_REQUEST: &str = "branch.bad_request";
+pub const BRANCH_TURN_RUNNING: &str = "branch.turn_running";
+pub const BRANCH_NO_REPOSITORY: &str = "branch.no_repository";
+pub const BRANCH_BAD_NAME: &str = "branch.bad_name";
+pub const BRANCH_UNKNOWN: &str = "branch.unknown";
+pub const BRANCH_LOCAL_CHANGES: &str = "branch.local_changes";
+pub const BRANCH_IN_USE: &str = "branch.in_use";
+pub const BRANCH_SWITCH_FAILED: &str = "branch.switch_failed";
 pub const PROJECT_GRANTS_UNAVAILABLE: &str = "project_grants.unavailable";
 /// The legacy data folder a request named is absent, is not a directory, or
 /// cannot be listed; nothing was read from it.
