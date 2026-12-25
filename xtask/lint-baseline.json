@@ -2,7 +2,7 @@
   "limits": {
     "codeowners": 0,
     "commented-code": 0,
-    "complexity": 37,
+    "complexity": 36,
     "css-important": 95,
     "css-size": 8696,
     "dead-line-ref": 0,
@@ -20,9 +20,6 @@
   "files": {
     "Core/crates/contract/src/event.rs": {
       "complexity": 17
-    },
-    "Core/crates/safety/src/shellsafe.rs": {
-      "complexity": 1
     },
     "Core/crates/serve/src/appearance.rs": {
       "complexity": 4
