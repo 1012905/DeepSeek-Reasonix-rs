@@ -827,6 +827,7 @@ struct DraftRule {
     timeout_ms: i64,
 }
 
+#[allow(clippy::result_large_err)] // the refusal is a finished response
 fn draft_rule(body: &Map<String, Value>) -> Result<DraftRule, Response> {
     let event = match body.get("event") {
         None | Some(Value::Null) => return Err(missing_field("event")),
