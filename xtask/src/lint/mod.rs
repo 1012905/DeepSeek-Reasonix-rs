@@ -7,6 +7,7 @@
 //! here.
 
 mod baseline;
+mod refusal;
 mod rules;
 mod rust;
 mod wireparity;
@@ -30,6 +31,7 @@ pub const RULES: &[&str] = &[
     "file-size",
     "function-size",
     "instruction-budget",
+    "refusal-studio-keys",
     "release-note",
     "stray-file",
     "wire-parity",
@@ -175,6 +177,11 @@ fn execute(args: &[String]) -> Result<ExitCode, String> {
 
     let baseline = baseline::Baseline::load(&baseline_path)
         .map_err(|err| format!("{}: {err}", baseline_path.display()))?;
+    println!(
+        "xtask lint: {} refusal orphans are recorded debt in {}, an array that only shrinks",
+        refusal::recorded_count(&root),
+        refusal::ORPHAN_TABLE
+    );
     let (over, mut overruns) = baseline.exceeded(&findings);
     if let Some(list) = only {
         let paths = split_paths(&list);

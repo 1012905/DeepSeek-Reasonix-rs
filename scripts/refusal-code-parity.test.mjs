@@ -259,10 +259,9 @@ test("PORT_PENDING only covers codes the kernel has not ported yet", () => {
   );
 });
 
-// An inventory, not a gate: the kernel already refuses with codes no UI case has
-// claimed yet — #473 adds `CODE_WITHDRAWAL_UNCONFIRMED = "update.withdrawal_unconfirmed"`
-// with no `versionFailure.ts` branch beside it. Asserting here would block that lane;
-// it becomes an assertion once a code with no client story is genuinely a defect.
+// Both `SAID` directions — a declared code with no key, and a key no kernel source
+// produces against its orphan array — moved to the `refusal-studio-keys` rule in
+// `xtask/src/lint/refusal.rs`, a required leg's gate. The client's branching stays.
 test("kernel codes with no client-facing story (report only)", () => {
   const kernel = kernelCodes();
   const { branch, rendered } = clientCodes();
