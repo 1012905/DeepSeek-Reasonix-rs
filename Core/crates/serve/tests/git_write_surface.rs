@@ -191,9 +191,17 @@ fn trust(f: &Surface) {
 
 fn init_repo(dir: &str) {
     let extra = ["commit.gpgsign=false".to_owned()];
-    git_run(dir, &extra, &["init", "--quiet", "--initial-branch", "main"]);
+    git_run(
+        dir,
+        &extra,
+        &["init", "--quiet", "--initial-branch", "main"],
+    );
     git_run(dir, &extra, &["config", "user.name", "Reasonix Test"]);
-    git_run(dir, &extra, &["config", "user.email", "reasonix@example.invalid"]);
+    git_run(
+        dir,
+        &extra,
+        &["config", "user.email", "reasonix@example.invalid"],
+    );
     git_run(dir, &extra, &["config", "commit.gpgsign", "false"]);
     // A checkout restores the committed bytes, which an operator's global
     // core.autocrlf would otherwise rewrite: the asserted bytes are the blob's.
@@ -305,8 +313,12 @@ async fn staging_and_unstaging_move_the_index_on_both_faces() {
     assert_eq!(staged["status"], "A", "{staged}");
 
     for face in faces("/changes/stage") {
-        let (status, json) = post(&f.app, &face, json!({ "paths": ["notes.txt"], "unstage": true }))
-            .await;
+        let (status, json) = post(
+            &f.app,
+            &face,
+            json!({ "paths": ["notes.txt"], "unstage": true }),
+        )
+        .await;
         assert_eq!(status, 204, "{face}: {json}");
     }
     let (status, json) = get(&f.app, "/changes").await;
@@ -399,7 +411,11 @@ async fn discard_returns_one_file_and_refuses_what_it_cannot() {
             "discard.not_discardable",
             409u16,
         ),
-        (json!({ "path": "missing.txt" }), "discard.unknown_path", 400),
+        (
+            json!({ "path": "missing.txt" }),
+            "discard.unknown_path",
+            400,
+        ),
         (json!({ "path": "../outside" }), "discard.unknown_path", 400),
         (json!({}), "discard.unknown_path", 400),
     ] {
@@ -423,8 +439,14 @@ async fn an_unlisted_repository_name_refuses_before_any_write_runs() {
         .expect("rewrite README");
     trust(&f);
     for (path, body) in [
-        ("/changes/stage", json!({ "repo": "nowhere", "paths": ["README.md"] })),
-        ("/changes/discard", json!({ "repo": "nowhere", "path": "README.md" })),
+        (
+            "/changes/stage",
+            json!({ "repo": "nowhere", "paths": ["README.md"] }),
+        ),
+        (
+            "/changes/discard",
+            json!({ "repo": "nowhere", "path": "README.md" }),
+        ),
         ("/git/push", json!({ "repo": "nowhere", "plan": {} })),
     ] {
         for face in faces(path) {
@@ -506,7 +528,11 @@ async fn the_push_preview_names_the_plan_and_the_send_refuses_a_moved_one() {
         &extra,
         &["remote", "add", "origin", "https://example.invalid/o/r.git"],
     );
-    git_run(&f.workspace, &extra, &["config", "branch.main.remote", "origin"]);
+    git_run(
+        &f.workspace,
+        &extra,
+        &["config", "branch.main.remote", "origin"],
+    );
     git_run(
         &f.workspace,
         &extra,
@@ -547,7 +573,11 @@ async fn the_push_preview_names_the_plan_and_the_send_refuses_a_moved_one() {
 
     // A remote whose transport no push may use is refused before anything runs.
     let helper = surface("tmpserve-gitwrite-push-helper", true);
-    git_run(&helper.workspace, &extra, &["remote", "add", "origin", "fd::3"]);
+    git_run(
+        &helper.workspace,
+        &extra,
+        &["remote", "add", "origin", "fd::3"],
+    );
     git_run(
         &helper.workspace,
         &extra,
@@ -593,7 +623,12 @@ async fn a_detached_head_and_a_plain_folder_each_name_themselves() {
         assert_eq!(status, 409, "{face}: {json}");
         assert_eq!(code(&json), "commit.no_repository", "{face}: {json}");
     }
-    let (status, json) = post(&plain.app, "/workspace/branch/switch", json!({ "name": "main" })).await;
+    let (status, json) = post(
+        &plain.app,
+        "/workspace/branch/switch",
+        json!({ "name": "main" }),
+    )
+    .await;
     assert_eq!(status, 409, "{json}");
     assert_eq!(code(&json), "branch.no_repository", "{json}");
     for path in ["/changes/stage", "/changes/discard"] {
@@ -632,7 +667,11 @@ async fn the_history_page_answers_the_log_and_bounds_its_limit() {
         )
         .expect("write file");
         git_run(&f.workspace, &extra, &["add", "."]);
-        git_run(&f.workspace, &extra, &["commit", "--quiet", "-m", &format!("step {i}")]);
+        git_run(
+            &f.workspace,
+            &extra,
+            &["commit", "--quiet", "-m", &format!("step {i}")],
+        );
     }
     for face in faces("/workspace/git/log") {
         let (status, json) = get(&f.app, &face).await;
@@ -640,9 +679,17 @@ async fn the_history_page_answers_the_log_and_bounds_its_limit() {
         assert_eq!(json["repo"], true, "{face}: {json}");
         assert_eq!(json["truncated"], false, "{face}: {json}");
         let commits = json["commits"].as_array().expect("list");
-        assert_eq!(commits.len(), 4, "three steps and the initial commit: {json}");
+        assert_eq!(
+            commits.len(),
+            4,
+            "three steps and the initial commit: {json}"
+        );
         assert_eq!(commits[0]["subject"], "step 2", "{json}");
-        assert_eq!(commits[0]["refs"].as_array().expect("refs").len(), 1, "{json}");
+        assert_eq!(
+            commits[0]["refs"].as_array().expect("refs").len(),
+            1,
+            "{json}"
+        );
         assert!(
             commits[0]["id"]
                 .as_str()
@@ -651,7 +698,13 @@ async fn the_history_page_answers_the_log_and_bounds_its_limit() {
         );
         assert_ne!(commits[0]["id"], commits[3]["id"], "{json}");
         assert_eq!(commits[3]["subject"], "initial", "{json}");
-        assert!(commits[3]["parents"].as_array().expect("parents").is_empty(), "{json}");
+        assert!(
+            commits[3]["parents"]
+                .as_array()
+                .expect("parents")
+                .is_empty(),
+            "{json}"
+        );
     }
     let (status, json) = get(&f.app, "/workspace/git/log?limit=2").await;
     assert_eq!(status, 200, "{json}");
@@ -705,7 +758,10 @@ async fn the_repository_listing_names_each_repository_of_the_workspace() {
     assert_eq!(status, 200, "{json}");
     let rows = json["repos"].as_array().expect("list");
     assert_eq!(rows.len(), 1, "{json}");
-    assert_eq!(rows[0]["dir"], "", "the workspace itself lists as empty: {json}");
+    assert_eq!(
+        rows[0]["dir"], "",
+        "the workspace itself lists as empty: {json}"
+    );
     assert_eq!(rows[0]["name"], "project", "{json}");
 }
 
@@ -760,7 +816,11 @@ async fn a_branch_that_cannot_be_checked_out_carries_its_own_code() {
     let extra: [String; 0] = [];
     git_run(&f.workspace, &extra, &["branch", "other"]);
     for (body, want, status) in [
-        (json!({ "name": "no-such-branch" }), "branch.unknown", 409u16),
+        (
+            json!({ "name": "no-such-branch" }),
+            "branch.unknown",
+            409u16,
+        ),
         (json!({ "name": "bad name" }), "branch.bad_name", 400),
         (json!({ "name": "" }), "branch.bad_name", 400),
         (json!({ "name": "-x" }), "branch.bad_name", 400),
@@ -784,7 +844,10 @@ async fn a_branch_that_cannot_be_checked_out_carries_its_own_code() {
 
     // A branch another linked worktree holds is `branch.in_use`, because the
     // caller has to stop that worktree rather than retry here.
-    let aside = Path::new(&f.workspace).parent().expect("scratch").join("wt");
+    let aside = Path::new(&f.workspace)
+        .parent()
+        .expect("scratch")
+        .join("wt");
     let aside_text = std::path::absolute(&aside)
         .expect("absolute aside")
         .to_string_lossy()
@@ -794,7 +857,12 @@ async fn a_branch_that_cannot_be_checked_out_carries_its_own_code() {
         &extra,
         &["worktree", "add", "--quiet", &aside_text, "other"],
     );
-    let (status, json) = post(&f.app, "/workspace/branch/switch", json!({ "name": "other" })).await;
+    let (status, json) = post(
+        &f.app,
+        "/workspace/branch/switch",
+        json!({ "name": "other" }),
+    )
+    .await;
     assert_eq!(status, 409, "{json}");
     assert_eq!(code(&json), "branch.in_use", "{json}");
     let (status, json) = get(&f.app, "/workspace/git").await;
@@ -817,10 +885,19 @@ async fn a_switch_that_would_overwrite_work_is_a_conflict() {
     let extra: [String; 0] = [];
     git_run(&f.workspace, &extra, &["checkout", "-b", "other"]);
     std::fs::write(Path::new(&f.workspace).join("README.md"), "other\n").expect("write other");
-    git_run(&f.workspace, &extra, &["commit", "--quiet", "-am", "other reads"]);
+    git_run(
+        &f.workspace,
+        &extra,
+        &["commit", "--quiet", "-am", "other reads"],
+    );
     git_run(&f.workspace, &extra, &["checkout", "main"]);
     std::fs::write(Path::new(&f.workspace).join("README.md"), "local\n").expect("write local");
-    let (status, json) = post(&f.app, "/workspace/branch/switch", json!({ "name": "other" })).await;
+    let (status, json) = post(
+        &f.app,
+        "/workspace/branch/switch",
+        json!({ "name": "other" }),
+    )
+    .await;
     assert_eq!(status, 409, "{json}");
     assert_eq!(code(&json), "branch.local_changes", "{json}");
     assert_eq!(

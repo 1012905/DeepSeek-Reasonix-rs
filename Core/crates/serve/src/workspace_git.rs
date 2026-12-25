@@ -21,8 +21,8 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use reasonix_config::project_grants::ProjectGrantStore;
 use reasonix_config::WorkspaceTrust;
+use reasonix_config::project_grants::ProjectGrantStore;
 use reasonix_platform::git::Repo;
 use reasonix_platform::git::branches::{Branch, SwitchError};
 use reasonix_platform::git::commits::{CommitError, CommitFile};
@@ -38,10 +38,11 @@ use crate::refuse::{
     self, BAD_VALUE, BRANCH_BAD_NAME, BRANCH_BAD_REQUEST, BRANCH_IN_USE, BRANCH_LOCAL_CHANGES,
     BRANCH_NO_REPOSITORY, BRANCH_SWITCH_FAILED, BRANCH_TURN_RUNNING, BRANCH_UNKNOWN,
     COMMIT_NO_REPOSITORY, DISCARD_BAD_REQUEST, DISCARD_FAILED, DISCARD_NOT_DISCARDABLE,
-    DISCARD_TURN_RUNNING, DISCARD_UNKNOWN_PATH, GIT_HISTORY_FAILED, GIT_REPOS_FAILED, PUSH_AUTH_REQUIRED,
-    PUSH_BAD_REQUEST, PUSH_DETACHED_HEAD, PUSH_FAILED, PUSH_GIT_FAILED, PUSH_NO_UPSTREAM,
-    PUSH_NOTHING_TO_PUSH, PUSH_PLAN_CHANGED, PUSH_PROTOCOL_NOT_ALLOWED, PUSH_REJECTED,
-    PUSH_WORKSPACE_UNTRUSTED, Reason, STAGE_BAD_REQUEST, STAGE_FAILED, STAGE_UNKNOWN_PATH,
+    DISCARD_TURN_RUNNING, DISCARD_UNKNOWN_PATH, GIT_HISTORY_FAILED, GIT_REPOS_FAILED,
+    PUSH_AUTH_REQUIRED, PUSH_BAD_REQUEST, PUSH_DETACHED_HEAD, PUSH_FAILED, PUSH_GIT_FAILED,
+    PUSH_NO_UPSTREAM, PUSH_NOTHING_TO_PUSH, PUSH_PLAN_CHANGED, PUSH_PROTOCOL_NOT_ALLOWED,
+    PUSH_REJECTED, PUSH_WORKSPACE_UNTRUSTED, Reason, STAGE_BAD_REQUEST, STAGE_FAILED,
+    STAGE_UNKNOWN_PATH,
 };
 use crate::router::write_json;
 
@@ -93,13 +94,19 @@ pub(crate) fn git_routes(target: GitTarget) -> Router {
             get(workspace_branches).fallback(wrong_method),
         )
         .route("/changes/stage", post(stage_changes).fallback(wrong_method))
-        .route("/changes/discard", post(discard_change).fallback(wrong_method))
+        .route(
+            "/changes/discard",
+            post(discard_change).fallback(wrong_method),
+        )
         .route(
             "/git/push",
             get(push_preview).post(push_branch).fallback(wrong_method),
         )
         .route("/git/repos", get(git_repos).fallback(wrong_method))
-        .route("/workspace/git/log", get(git_history).fallback(wrong_method))
+        .route(
+            "/workspace/git/log",
+            get(git_history).fallback(wrong_method),
+        )
         .route(
             "/workspace/branch/switch",
             post(workspace_switch_branch).fallback(wrong_method),
@@ -327,10 +334,7 @@ async fn changes(State(target): State<GitTarget>, Query(query): Query<RepoQuery>
 }
 
 // Go `s.changeDiff` (`changes.go:110-127`).
-async fn change_diff(
-    State(target): State<GitTarget>,
-    Query(query): Query<DiffQuery>,
-) -> Response {
+async fn change_diff(State(target): State<GitTarget>, Query(query): Query<DiffQuery>) -> Response {
     answered(
         tokio::task::spawn_blocking(move || {
             let repo = resolve(&target, &query.repo)?;
@@ -586,7 +590,11 @@ fn discard_refusal(err: WriteError) -> Response {
 fn push_refusal(err: PushError) -> Response {
     match &err {
         PushError::NotRepository => refused(StatusCode::CONFLICT, COMMIT_NO_REPOSITORY, &err),
-        PushError::DetachedHead => fixed(StatusCode::CONFLICT, PUSH_DETACHED_HEAD, "HEAD is not on a branch"),
+        PushError::DetachedHead => fixed(
+            StatusCode::CONFLICT,
+            PUSH_DETACHED_HEAD,
+            "HEAD is not on a branch",
+        ),
         PushError::NoUpstream => fixed(
             StatusCode::CONFLICT,
             PUSH_NO_UPSTREAM,
@@ -633,12 +641,17 @@ fn branch_refusal(err: SwitchError) -> Response {
         // show the name it was refused rather than a paraphrase of it.
         SwitchError::InvalidName { name } => refuse::refuse_response(
             StatusCode::BAD_REQUEST,
-            &Reason::with_detail(BRANCH_BAD_NAME, err.to_string()).with_param("name", name.as_str()),
+            &Reason::with_detail(BRANCH_BAD_NAME, err.to_string())
+                .with_param("name", name.as_str()),
         ),
         SwitchError::Unknown(_) => refused(StatusCode::CONFLICT, BRANCH_UNKNOWN, &err),
         SwitchError::LocalChanges(_) => refused(StatusCode::CONFLICT, BRANCH_LOCAL_CHANGES, &err),
         SwitchError::Busy { .. } => refused(StatusCode::CONFLICT, BRANCH_IN_USE, &err),
-        other => refused(StatusCode::INTERNAL_SERVER_ERROR, BRANCH_SWITCH_FAILED, other),
+        other => refused(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            BRANCH_SWITCH_FAILED,
+            other,
+        ),
     }
 }
 
@@ -777,9 +790,7 @@ async fn git_repos(State(target): State<GitTarget>) -> Response {
 
 /// The listing a repository name resolves against (Go `Controller.GitRepos`): the
 /// session's own discovery when there is a controller, the folder's otherwise.
-fn listed(
-    target: &GitTarget,
-) -> Result<reasonix_platform::git::repos::Listing, Response> {
+fn listed(target: &GitTarget) -> Result<reasonix_platform::git::repos::Listing, Response> {
     let failed = StatusCode::INTERNAL_SERVER_ERROR;
     match target.ctrl.as_ref() {
         Some(ctrl) => ctrl
