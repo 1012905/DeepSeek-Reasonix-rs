@@ -436,34 +436,64 @@ fn runtime_probe(base: &str) -> Option<&'static [&'static str]> {
 
 fn arg_rule(base: &str, sub: &str, args: &[String]) -> bool {
     match base {
-        "find" => has_any_folded(args, &["-exec", "-execdir", "-ok", "-okdir", "-delete"]),
-        "sort" => {
-            has_short_flag(args, b'o')
-                || has_long_opt(args, "--output", 3)
-                || has_long_opt(args, "--compress-program", 4)
-        }
+        "find" => find_args_write(args),
+        "sort" => sort_args_write(args),
         "git" => git_args_write(sub, args),
         "go" => go_args_write(sub, args),
-        "gofmt" => has_go_flag(args, "w") || has_go_flag(args, "cpuprofile"),
+        "gofmt" => gofmt_args_write(args),
         "env" => env_runs_a_program(args),
-        "rg" => has_long_opt(args, "--pre", 5) || has_long_opt(args, "--hostname-bin", 14),
+        "rg" => rg_args_write(args),
         "uniq" => uniq_writes_output(args),
-        "file" => has_short_flag(args, b'C') || has_long_opt(args, "--compile", 5),
-        "date" => {
-            let rest = without_values(args, &["-d", "--date", "-f", "--file", "-r", "--reference"]);
-            let rest = without_prefixed(&rest, "-I");
-            let owned: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
-            has_short_flag(&owned, b's') || has_long_opt(args, "--set", 3)
-        }
-        "hostname" => {
-            !operands(args, &[]).is_empty()
-                || has_short_flag(args, b'F')
-                || has_long_opt(args, "--file", 4)
-        }
-        "npm" => sub == "audit" && !args.is_empty() && args[0] == "fix",
-        "kubectl" => has_go_flag(args, "kubeconfig"),
+        "file" => file_args_write(args),
+        "date" => date_args_write(args),
+        "hostname" => hostname_args_write(args),
+        "npm" => npm_args_write(sub, args),
+        "kubectl" => kubectl_args_write(args),
         _ => false,
     }
+}
+
+fn find_args_write(args: &[String]) -> bool {
+    has_any_folded(args, &["-exec", "-execdir", "-ok", "-okdir", "-delete"])
+}
+
+fn sort_args_write(args: &[String]) -> bool {
+    has_short_flag(args, b'o')
+        || has_long_opt(args, "--output", 3)
+        || has_long_opt(args, "--compress-program", 4)
+}
+
+fn gofmt_args_write(args: &[String]) -> bool {
+    has_go_flag(args, "w") || has_go_flag(args, "cpuprofile")
+}
+
+fn rg_args_write(args: &[String]) -> bool {
+    has_long_opt(args, "--pre", 5) || has_long_opt(args, "--hostname-bin", 14)
+}
+
+fn file_args_write(args: &[String]) -> bool {
+    has_short_flag(args, b'C') || has_long_opt(args, "--compile", 5)
+}
+
+/// `-s` sets the clock; `-I`'s optional value is dropped before the letter is
+/// read, and `--set` is matched against the untrimmed list.
+fn date_args_write(args: &[String]) -> bool {
+    let rest = without_values(args, &["-d", "--date", "-f", "--file", "-r", "--reference"]);
+    let rest = without_prefixed(&rest, "-I");
+    let owned: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+    has_short_flag(&owned, b's') || has_long_opt(args, "--set", 3)
+}
+
+fn hostname_args_write(args: &[String]) -> bool {
+    !operands(args, &[]).is_empty() || has_short_flag(args, b'F') || has_long_opt(args, "--file", 4)
+}
+
+fn npm_args_write(sub: &str, args: &[String]) -> bool {
+    sub == "audit" && !args.is_empty() && args[0] == "fix"
+}
+
+fn kubectl_args_write(args: &[String]) -> bool {
+    has_go_flag(args, "kubeconfig")
 }
 
 fn git_args_write(sub: &str, args: &[String]) -> bool {
@@ -1056,6 +1086,131 @@ mod tests {
                 "{cmd:?} is the one shape the reference resolves"
             );
         }
+    }
+
+    /// A table-read-only command keeps its classification; the argument rule is
+    /// what turns a specific call into a write, and the permission layer applies
+    /// it as the pair this test drives (reference `args_proof`).
+    #[test]
+    fn every_arg_rule_arm_is_pinned_at_the_public_entry() {
+        // (base, sub, fields, expected) — a write row and a benign row for each
+        // of `arg_rule`'s 13 tool arms plus one for its default arm, plus one
+        // row per `||` operand of the predicates the move created.
+        let table: &[(&str, &str, &[&str], bool)] = &[
+            ("find", "", &["find", ".", "-delete"], true),
+            ("find", "", &["find", ".", "-exec", "ls"], true),
+            ("find", "", &["find", ".", "-name", "x"], false),
+            ("sort", "", &["sort", "-o", "out.txt"], true),
+            ("sort", "", &["sort", "--output", "out.txt"], true),
+            ("sort", "", &["sort", "--compress-program=gz"], true),
+            ("sort", "", &["sort", "-n", "in.txt"], false),
+            ("git", "tag", &["git", "tag", "v1.0"], true),
+            ("git", "tag", &["git", "tag"], false),
+            ("go", "env", &["go", "env", "-w", "FOO=bar"], true),
+            ("go", "env", &["go", "env", "FOO"], false),
+            ("gofmt", "", &["gofmt", "-w", "x.go"], true),
+            ("gofmt", "", &["gofmt", "-cpuprofile", "p.out"], true),
+            ("gofmt", "", &["gofmt", "-l", "x.go"], false),
+            ("env", "", &["env", "A=1", "ls"], true),
+            ("env", "", &["env", "-S,"], true),
+            ("env", "", &["env"], false),
+            ("rg", "", &["rg", "pat", "--pre", "cat"], true),
+            ("rg", "", &["rg", "pat", "--hostname-bin=h"], true),
+            ("rg", "", &["rg", "pat", "-i"], false),
+            ("uniq", "", &["uniq", "a.txt", "b.txt"], true),
+            ("uniq", "", &["uniq", "a.txt"], false),
+            ("file", "", &["file", "-C", "magic.mgc"], true),
+            ("file", "", &["file", "--compile", "m"], true),
+            ("file", "", &["file", "x.txt"], false),
+            ("date", "", &["date", "-s", "now"], true),
+            ("date", "", &["date", "--set", "tomorrow"], true),
+            ("date", "", &["date", "-d", "--set"], true),
+            ("date", "", &["date", "-u"], false),
+            ("hostname", "", &["hostname", "newname"], true),
+            ("hostname", "", &["hostname", "-F"], true),
+            ("hostname", "", &["hostname", "--file"], true),
+            ("hostname", "", &["hostname", "-I"], false),
+            ("npm", "audit", &["npm", "audit", "fix"], true),
+            ("npm", "ls", &["npm", "ls", "fix"], false),
+            ("npm", "audit", &["npm", "audit"], false),
+            (
+                "kubectl",
+                "get",
+                &["kubectl", "get", "pods", "--kubeconfig=/x"],
+                true,
+            ),
+            ("kubectl", "get", &["kubectl", "get", "pods"], false),
+            ("cat", "", &["cat", "x"], false),
+        ];
+        for (base, sub, fields, want) in table {
+            let fields: Vec<String> = fields.iter().map(|f| f.to_string()).collect();
+            assert_eq!(
+                args_make_read_only_command_write(base, sub, &fields),
+                *want,
+                "{base} {sub} {fields:?} must read as {want}"
+            );
+        }
+    }
+
+    /// The same judgements reached the way the permission layer reaches them:
+    /// classify first, then apply the argument rule to the classified fields.
+    #[test]
+    fn a_classified_command_flips_per_arg_rule_arm() {
+        let cases: &[(&str, bool)] = &[
+            ("find . -delete", true),
+            ("find . -name x", false),
+            ("sort -o out.txt in.txt", true),
+            ("sort --compress-program=gz", true),
+            ("sort -n in.txt", false),
+            ("git tag v1.0", true),
+            ("git tag", false),
+            ("go env -w FOO=bar", true),
+            ("go vet ./...", false),
+            ("gofmt -w x.go", true),
+            ("gofmt -l x.go", false),
+            ("env A=1 ls", true),
+            ("env", false),
+            ("rg pat --pre cat", true),
+            ("rg pat -i", false),
+            ("uniq a.txt b.txt", true),
+            ("uniq a.txt", false),
+            ("file -C magic.mgc", true),
+            ("file x.txt", false),
+            ("date -s now", true),
+            ("date -d --set", true),
+            ("date -u", false),
+            ("hostname newname", true),
+            ("hostname -F", true),
+            ("hostname", false),
+            ("npm audit fix", true),
+            ("npm audit", false),
+            ("kubectl get pods --kubeconfig=/x", true),
+            ("kubectl get pods", false),
+            ("cat x", false),
+        ];
+        for (cmd, want) in cases {
+            let (base, sub, fields) = classify_read_only_command(cmd)
+                .unwrap_or_else(|| panic!("{cmd:?} is table-read-only"));
+            assert_eq!(
+                args_make_read_only_command_write(&base, &sub, &fields),
+                *want,
+                "{cmd:?} reaches the rule as ({base}, {sub}, {fields:?})"
+            );
+        }
+    }
+
+    /// `date`'s `--set` is read on the untrimmed argument list: `without_values`
+    /// lets `-d` swallow it, and the trimmed list would then hide a clock write.
+    #[test]
+    fn date_set_is_read_on_the_untrimmed_args() {
+        let fields: Vec<String> = ["date", "-d", "--set"]
+            .iter()
+            .map(|f| f.to_string())
+            .collect();
+        assert!(
+            args_make_read_only_command_write("date", "", &fields),
+            "-d must not shield --set"
+        );
     }
 
     /// The quoted shape is only resolved when the inner command is itself
