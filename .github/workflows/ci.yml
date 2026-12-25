@@ -510,9 +510,48 @@ jobs:
       - if: env.RUN_STEPS == 'true'
         uses: ./.github/actions/rust-toolchain
 
+      # Instrument, not a gate: measures the default Windows shell (pwsh, no `shell:`
+      # key) at the step boundary right before the check that dies inside it.
+      - name: fmt spawn probe
+        if: runner.os == 'Windows' && env.RUN_STEPS == 'true'
+        run: |
+          $bytes = 0
+          foreach ($entry in @(Get-ChildItem env:)) {
+            $bytes += [Text.Encoding]::UTF8.GetByteCount([string]$entry.Name) + [Text.Encoding]::UTF8.GetByteCount([string]$entry.Value)
+          }
+          "CIEXP1_PATHCHARS=$($env:PATH.Length)"
+          "CIEXP1_ENVVARS=$(@(Get-ChildItem env:).Count)"
+          "CIEXP1_ENVBYTES=$bytes"
+          "CIEXP1_CWDLEN=$($PWD.Path.Length)"
+          try {
+            $spawn = @(& rustfmt --version 2>&1) -join ' '
+            if ($LASTEXITCODE -eq 0) { "CIEXP1_RUSTFMTSPAWN=ok:$spawn" } else { "CIEXP1_RUSTFMTSPAWN=exit$LASTEXITCODE" }
+          } catch {
+            "CIEXP1_RUSTFMTSPAWN=fail:launch-error"
+          }
+          try {
+            $version = @(& cargo fmt --version 2>&1) -join ' '
+            if ($LASTEXITCODE -eq 0) { "CIEXP1_CARGOFMTVERSION=ok:$version" } else { "CIEXP1_CARGOFMTVERSION=exit$LASTEXITCODE" }
+          } catch {
+            "CIEXP1_CARGOFMTVERSION=fail:launch-error"
+          }
+          exit 0
+
       - name: fmt
         if: env.RUN_STEPS == 'true'
-        run: cargo fmt --all --check
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Git Bash, not the pwsh default: pwsh's environment block pushed the cargo ->
+          # rustfmt spawn past CreateProcess's command+env limit (os error 206), and this
+          # job's neighbouring bash step already spawns through the same toolchain.
+          cargo fmt --all --check
+          # Control telling "fmt ran" from "fmt found nothing": cargo -v names every
+          # rustfmt it spawns, and those lines re-measure the arg-length hypothesis.
+          cargo fmt --all --check --verbose 2>&1 | awk '
+            BEGIN { n = 0; m = 0 }
+            /Running .*rustfmt/ { n++; if (length($0) > m) m = length($0) }
+            END { print "CIEXP1_RUSTFMTINVOKES=" n; print "CIEXP1_FMTARGLENMAX=" m }'
 
       - name: clippy
         if: env.RUN_STEPS == 'true'
