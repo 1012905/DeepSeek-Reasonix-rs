@@ -2,8 +2,8 @@
 //! first line of what git printed for a person to read.
 //!
 //! `GIT_EXTERNAL_DIFF` and `GIT_SSH_COMMAND` are the user's own and stay:
-//! `--no-ext-diff` outranks the former, and the latter reaches only network
-//! commands, which this substrate never runs.
+//! `--no-ext-diff` outranks the former, and the latter reaches only `git push`,
+//! whose destination `gitpush::classify` pins to https, ssh, or git.
 
 use reasonix_core::secrets::process_env;
 
