@@ -21,4 +21,5 @@ pub use error::{TerminalError, TerminalErrorCode};
 pub use manager::Manager;
 pub use pty::{Pty, PtyLauncher};
 pub use session::{ExitLatch, Options, Session, Subscription, TerminalInfo};
+pub(crate) use shells::look_path;
 pub use shells::{ShellChoice, shells};

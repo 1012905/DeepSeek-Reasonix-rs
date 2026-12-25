@@ -35,7 +35,7 @@ fn file_exists(p: &str) -> bool {
 
 /// A `PATH` scan standing in for Go's `exec.LookPath`. Windows honours
 /// `PATHEXT` because a bare name there rarely carries an extension.
-fn look_path(name: &str) -> Option<String> {
+pub(crate) fn look_path(name: &str) -> Option<String> {
     let path_var = std::env::var_os("PATH")?;
     let exts: Vec<String> = if cfg!(windows) {
         std::env::var("PATHEXT")
