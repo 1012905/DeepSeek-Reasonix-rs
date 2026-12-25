@@ -302,7 +302,50 @@ pub fn runtime_spec_for_roots(
         spec.model = serve::boot::reasonix_config::resolve::UNCONFIGURED_MODEL.to_owned();
         spec.provider_ref = serve::boot::reasonix_config::resolve::unconfigured_ref();
     }
+    publish_web_ports(&mut spec, config);
     spec
+}
+
+/// Publishes the web ports onto a construction spec: the fetch host and the
+/// two chain ports built from the launch's resolved facts (Go `boot.Build`
+/// wiring `ResolveWebSearch`/`ResolveFetchChain` into the tool environment).
+/// An offline launch or an unset backend publishes nothing, which keeps every
+/// seam refusal answering verbatim.
+fn publish_web_ports(spec: &mut reasonix_session::hub::RuntimeSpec, config: &serve::boot::Config) {
+    spec.web = reasonix_agent::web::build(reasonix_agent::web::WebInputs {
+        offline: config.environment.offline,
+        search_backends: config.tools.web_search_backends.clone(),
+        searxng_url: (!config.tools.searxng_url.trim().is_empty())
+            .then(|| config.tools.searxng_url.clone()),
+        deepseek: resolve_deepseek_api(config),
+        paid_search_allowed: config.tools.web_search_paid_allowed.clone(),
+        fetch_backends: config.tools.web_fetch_backends.clone(),
+        paid_fetch_allowed: config.tools.web_fetch_paid_allowed.clone(),
+        workspace_root: spec.workspace_root.clone(),
+    });
+}
+
+/// Go `config.ResolveDeepSeekAPI`: only the official API origin with a
+/// configured key may be billed — https, the hostname exactly
+/// `api.deepseek.com`, no port and no userinfo ride that authority match.
+fn resolve_deepseek_api(
+    config: &serve::boot::Config,
+) -> Option<reasonix_agent::web::DeepSeekApi> {
+    config.providers.iter().find_map(|entry| {
+        let key = entry.resolved_api_key.clone();
+        if key.trim().is_empty() {
+            return None;
+        }
+        let rest = entry.base_url.trim().strip_prefix("https://")?;
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if !rest[..authority_end].eq_ignore_ascii_case("api.deepseek.com") {
+            return None;
+        }
+        Some(reasonix_agent::web::DeepSeekApi {
+            base_url: "https://api.deepseek.com".to_owned(),
+            api_key: key,
+        })
+    })
 }
 
 /// Publishes the dialled MCP servers onto a construction spec: the catalogs a

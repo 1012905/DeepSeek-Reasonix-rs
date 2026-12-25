@@ -151,6 +151,11 @@ pub struct RuntimeSpec {
     /// The machine's peer spool and the switches the user's file states (Go
     /// `boot.PeersOptions`). `None` leaves the peer cards out of the registry.
     pub peers: Option<Arc<crate::peers::PeerHost>>,
+    /// The web ports the launch resolved (Go `boot.Build`'s fetch host and
+    /// search/fetch chains): bound, the web tools answer through them; all
+    /// `None` keeps every seam refusal exactly as an unbound runtime answers
+    /// today.
+    pub web: reasonix_agent::web::WebPorts,
 }
 
 impl Default for RuntimeSpec {
@@ -182,6 +187,7 @@ impl Default for RuntimeSpec {
             extension_runtimes: Vec::new(),
             extension_runtime: crate::seams::ExtensionRuntimePort::default(),
             peers: None,
+            web: reasonix_agent::web::WebPorts::default(),
         }
     }
 }
@@ -437,6 +443,7 @@ impl Hub {
             &spec.extension_runtime,
             delegation.clone(),
             &peer_cards(spec, session_path, &root),
+            &spec.web,
         );
         let ctrl = TurnController::new(TurnControllerParts {
             config: AgentConfig {
@@ -759,6 +766,7 @@ fn open_registry(
     extension_runtime: &crate::seams::ExtensionRuntimePort,
     delegation: Arc<crate::delegation::HubDelegation>,
     peer_tools: &[Arc<dyn Tool>],
+    web: &reasonix_agent::web::WebPorts,
 ) -> Arc<reasonix_tools::wiring::AssembledTools> {
     // Go `resolveToolEnvironment`: the guard is built once for the state root
     // and the explicit allow_write entries; an empty state root stays
@@ -777,6 +785,9 @@ fn open_registry(
         bash_timeout,
         delegation_runner: Some(delegation.clone()),
         subagent_store: Some(delegation),
+        web_host: web.host.clone(),
+        web_search: web.search.clone(),
+        web_fetch: web.fetch.clone(),
         ..WireEnv::default()
     };
     // The authority binds before the walk, so every MCP adapter this registry

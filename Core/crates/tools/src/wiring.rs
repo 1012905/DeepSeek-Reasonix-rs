@@ -189,6 +189,16 @@ pub struct WireEnv {
     /// The host's archived child results (Go `delegation.SubagentStore`).
     /// `None` keeps `read_subagent_result` refusing.
     pub subagent_store: Option<Arc<dyn builtin::delegate::SubagentResultStore>>,
+    /// The production fetch host bound into the web tools' call contexts
+    /// (Go `toolEnvironment`'s injected fetcher). `None` keeps the
+    /// `web.host_unavailable` seam refusal.
+    pub web_host: Option<Arc<dyn builtin::web::WebHost>>,
+    /// The resolved `web_search` chain (Go `config.ResolveWebSearch`). `None`
+    /// keeps the `web.provider_unavailable` seam refusal.
+    pub web_search: Option<Arc<dyn builtin::conditional::WebSearchProvider>>,
+    /// The `web_fetch` chain card (Go `fetchchain.New`), added at the step-3
+    /// position where it replaces the builtin card. `None` keeps the builtin.
+    pub web_fetch: Option<Arc<dyn Tool>>,
 }
 
 impl Default for WireEnv {
@@ -207,6 +217,9 @@ impl Default for WireEnv {
             mcp_execution_authority: None,
             delegation_runner: None,
             subagent_store: None,
+            web_host: None,
+            web_search: None,
+            web_fetch: None,
         }
     }
 }
@@ -231,6 +244,9 @@ impl std::fmt::Debug for WireEnv {
             )
             .field("delegation_runner", &self.delegation_runner.is_some())
             .field("subagent_store", &self.subagent_store.is_some())
+            .field("web_host", &self.web_host.is_some())
+            .field("web_search", &self.web_search.is_some())
+            .field("web_fetch", &self.web_fetch.is_some())
             .finish()
     }
 }
@@ -327,7 +343,7 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
         // carries (fold-on-demand compress and the budget reporter).
         "builtins" => {
             let mut tools = builtin::confine_readers_in(&env.workspace_root, &[], &env.read_roots);
-            tools.extend(builtin::web_tools());
+            tools.extend(web_tools_bound(env));
             // Go `init` `RegisterBuiltin(bash{})`: the shell tool registers
             // with the plain builtin batch (step 2 addBuiltins). The batch
             // binds the configured foreground cap here: an unset (zero) entry
@@ -362,7 +378,14 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
             let mut tools = builtin::media_tools_in(&env.workspace_root);
             tools.push(Arc::new(builtin::agentstate::ViewImageTool::new(None)));
             tools.push(builtin::present_files_tool());
-            tools.push(Arc::new(builtin::conditional::WebSearchTool::new(None)));
+            tools.push(Arc::new(builtin::conditional::WebSearchTool::new(
+                env.web_search.clone(),
+            )));
+            // The fetch chain registers at the step's last position, where it
+            // replaces the builtin `web_fetch` card (Go `addFetchChain`).
+            if let Some(chain) = env.web_fetch.clone() {
+                tools.push(chain);
+            }
             tools
         }
         // Step 5 bindMachineTools: browser then computer, the Go relative order.
@@ -425,6 +448,65 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
             )),
         ],
         _ => Vec::new(),
+    }
+}
+
+/// Go hands the web tools their fetch host through the tool environment; the
+/// Rust seam reads it off the call context, so a bound assembly wraps each
+/// card once and the model-facing surface keeps one owner per name.
+fn web_tools_bound(env: &WireEnv) -> Vec<Arc<dyn Tool>> {
+    match &env.web_host {
+        Some(host) => builtin::web_tools()
+            .into_iter()
+            .map(|tool| {
+                Arc::new(HostBound {
+                    inner: tool,
+                    host: Arc::clone(host),
+                }) as Arc<dyn Tool>
+            })
+            .collect(),
+        None => builtin::web_tools(),
+    }
+}
+
+/// A web card carrying the session's fetch host into its call context.
+struct HostBound {
+    inner: Arc<dyn Tool>,
+    host: Arc<dyn builtin::web::WebHost>,
+}
+
+impl Tool for HostBound {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn description(&self) -> &str {
+        self.inner.description()
+    }
+
+    fn schema(&self) -> serde_json::Value {
+        self.inner.schema()
+    }
+
+    fn execute(&self, ctx: &CallContext, args: &serde_json::Value) -> ToolResult {
+        let bound = Arc::new(Arc::clone(&self.host));
+        let mut inner_ctx = CallContext::new().with_value(bound);
+        if ctx.is_nested() {
+            inner_ctx = inner_ctx.mark_nested();
+        }
+        self.inner.execute(&inner_ctx, args)
+    }
+
+    fn read_only(&self) -> bool {
+        self.inner.read_only()
+    }
+
+    fn capabilities(&self) -> CapabilitySet {
+        self.inner.capabilities()
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 
