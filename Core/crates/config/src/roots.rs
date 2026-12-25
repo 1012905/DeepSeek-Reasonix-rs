@@ -595,6 +595,21 @@ impl RootEnv {
         primary
     }
 
+    /// The highest-priority config file that exists for `root` (paths.go:651
+    /// `SourcePathForRoot`): a project file outranks the user file, and "" when
+    /// neither exists. An editor names this to say which layer is in force.
+    pub fn source_path_for_root(&self, root: &Path) -> PathBuf {
+        let project = crate::mcp::project_config_path(root);
+        if project.exists() {
+            return project;
+        }
+        let user = self.user_config_load_path();
+        if !user.as_os_str().is_empty() && user.exists() {
+            return user;
+        }
+        PathBuf::new()
+    }
+
     /// The Reasonix-owned user configuration FILES a repair may touch: the
     /// current config.toml, the compatibility TOMLs, and the legacy v0.x
     /// `~/.reasonix/config.json`. Files only — credentials, hooks, skills and

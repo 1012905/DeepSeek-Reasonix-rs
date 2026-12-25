@@ -36,6 +36,42 @@ fn policy_mode_shapes_only_the_fallback() {
 }
 
 #[test]
+fn session_grants_read_back_as_sorted_unique_rules() {
+    // Go `approvalManager.sessionGrants`: rule strings from a set, sorted, so a
+    // reader sees the same order twice. Fixture derived from the Go builders —
+    // bash takes a prefix rule, a file writer answers for the whole group.
+    let mut manager = Manager::new();
+    manager.grant("browser_open", "https://example.com");
+    manager.grant("bash", "go test ./...");
+    manager.grant("write_file", "/ws/a.go");
+    manager.grant("edit_file", "/ws/b.go");
+    assert_eq!(
+        manager.session_grants(),
+        vec![
+            "Bash(go test:*)".to_owned(),
+            "Browser=https://example.com".to_owned(),
+            "Edit".to_owned(),
+        ]
+    );
+
+    let broker = ApprovalBroker::new(
+        ApprovalConfig::default(),
+        Arc::new(Session::new("")),
+        Arc::new(crate::sink::Discard),
+    );
+    assert!(broker.session_grants().is_empty(), "a fresh run grants");
+    broker
+        .manager
+        .lock()
+        .expect("approval manager lock")
+        .grant("bash", "git status");
+    assert_eq!(
+        broker.session_grants(),
+        vec!["Bash(git status:*)".to_owned()]
+    );
+}
+
+#[test]
 fn an_answer_that_won_the_expiry_lock_is_not_lost() {
     let broker = ApprovalBroker::new(
         ApprovalConfig {

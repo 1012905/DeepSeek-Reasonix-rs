@@ -26,7 +26,35 @@ pub struct Vocabulary {
     pub open: Option<OpenNamespace>,
 }
 
+/// The saved rule lists a dormant read walks, in the order the gate reads them.
+/// Borrowed so a caller states its own file's contents without a copy.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RuleLists<'a> {
+    pub allow: &'a [String],
+    pub ask: &'a [String],
+    pub deny: &'a [String],
+}
+
 impl Vocabulary {
+    /// The rules no tool can ever match, in gate order: deny, ask, allow. Each
+    /// carries the list it sits in, the rule as written, and the tool name it
+    /// parsed to — the same three fields the notice payload sends.
+    pub fn dormant_rules(&self, lists: &RuleLists<'_>) -> Vec<UnknownToolError> {
+        let mut out = Vec::new();
+        for (list, rules) in [
+            ("deny", lists.deny),
+            ("ask", lists.ask),
+            ("allow", lists.allow),
+        ] {
+            for rule in rules {
+                if let Err(unknown) = self.check(list, rule) {
+                    out.push(unknown);
+                }
+            }
+        }
+        out
+    }
+
     /// Reports the rule when no tool in the vocabulary can ever match it, and
     /// None when it can, when it is in an open namespace, or when it is not a
     /// rule. It uses the matcher the gate runs, so the two cannot disagree.
@@ -109,6 +137,48 @@ mod tests {
             assert_eq!(err.rule, *rule);
             assert_eq!(err.tool, *tool);
         }
+    }
+
+    #[test]
+    fn dormant_rules_are_the_saved_rules_no_tool_can_match() {
+        // Every membership here is decided by the Go table reused by
+        // `check_names_the_rule_that_reaches_no_tool`, in gate read order.
+        let v = test_vocabulary();
+        let lists = RuleLists {
+            allow: &[
+                "Bash(rm".to_owned(),
+                String::new(),
+                "Browser=https://example.com".to_owned(),
+                "Set-Content".to_owned(),
+            ],
+            ask: &[
+                "rm".to_owned(),
+                "Bash(rm:*)".to_owned(),
+                "mcp__github__create_issue".to_owned(),
+            ],
+            deny: &[
+                "git reset".to_owned(),
+                "Set-Content".to_owned(),
+                "Edit(*.env*)".to_owned(),
+                "Read(*.env)".to_owned(),
+            ],
+        };
+        let want: Vec<(String, String, String)> = [
+            ("deny", "git reset", "git reset"),
+            ("deny", "Read(*.env)", "Read"),
+            ("ask", "rm", "rm"),
+            ("allow", "Bash(rm", "Bash(rm"),
+            ("allow", "Set-Content", "Set-Content"),
+        ]
+        .iter()
+        .map(|(l, r, t)| ((*l).to_owned(), (*r).to_owned(), (*t).to_owned()))
+        .collect();
+        let got: Vec<(String, String, String)> = v
+            .dormant_rules(&lists)
+            .into_iter()
+            .map(|d| (d.list, d.rule, d.tool))
+            .collect();
+        assert_eq!(got, want);
     }
 
     #[test]

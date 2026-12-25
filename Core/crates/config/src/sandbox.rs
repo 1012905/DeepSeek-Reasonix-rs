@@ -50,6 +50,43 @@ impl PermissionsSection {
     }
 }
 
+/// One layer of the fine-grained gate as an editor reads it (Go:
+/// `control.PermissionLists`): the three ordered lists plus the fallback a call
+/// falls through to. Field names are the `/permissions` wire.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionLists {
+    pub mode: String,
+    pub allow: Vec<String>,
+    pub ask: Vec<String>,
+    pub deny: Vec<String>,
+    pub ask_on_external_origin: Option<bool>,
+}
+
+impl PermissionLists {
+    /// What `config` decides (Go: `listsFrom`). Only the fallback is normalized;
+    /// the lists carry exactly what the layers accumulated.
+    pub fn from_config(config: &crate::model::Config) -> Self {
+        let permissions = &config.permissions;
+        Self {
+            mode: permissions.mode().to_owned(),
+            allow: permissions.allow.clone(),
+            ask: permissions.ask.clone(),
+            deny: permissions.deny.clone(),
+            ask_on_external_origin: Some(permissions.ask_on_external_origin),
+        }
+    }
+
+    /// Reports whether two layers decide the same calls. The external-origin
+    /// switch is not a list, so it does not move this (Go: `sameLists`).
+    pub fn same_as(&self, other: &PermissionLists) -> bool {
+        self.mode == other.mode
+            && self.allow == other.allow
+            && self.ask == other.ask
+            && self.deny == other.deny
+    }
+}
+
 /// [sandbox]: the workspace jail. Values support `${VAR}` expansion but not
 /// `~`; the platform decides whether bash can be jailed at all.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -122,7 +159,68 @@ impl SandboxSection {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_HOST_AUTHORITIES, PermissionsSection, SandboxSection};
+    use super::{DEFAULT_HOST_AUTHORITIES, PermissionLists, PermissionsSection, SandboxSection};
+    use crate::model::Config;
+
+    #[test]
+    fn the_permission_view_is_the_wire_shape_and_normalizes_only_the_mode() {
+        // Go `listsFrom`: a blank mode reads "ask", the three lists carry what the
+        // file declared, and the JSON names are the shell's (`boundary.ts`).
+        let mut config = Config::default();
+        config.permissions.mode = "  ".to_owned();
+        config.permissions.allow = vec!["Bash(go test:*)".to_owned(), " ".to_owned()];
+        config.permissions.ask = vec!["Read".to_owned()];
+        config.permissions.deny = vec!["Edit(*.env*)".to_owned()];
+        config.permissions.ask_on_external_origin = true;
+        let view = PermissionLists::from_config(&config);
+        assert_eq!(view.mode, "ask");
+        assert_eq!(
+            view.allow, config.permissions.allow,
+            "lists are not trimmed"
+        );
+        assert_eq!(view.ask, vec!["Read".to_owned()]);
+        assert_eq!(view.deny, vec!["Edit(*.env*)".to_owned()]);
+        assert_eq!(view.ask_on_external_origin, Some(true));
+
+        let wire = serde_json::to_value(&view).expect("serializable");
+        assert_eq!(wire["mode"], "ask");
+        assert_eq!(wire["askOnExternalOrigin"], serde_json::json!(true));
+        assert_eq!(wire["allow"][0], "Bash(go test:*)");
+        assert_eq!(wire["deny"][0], "Edit(*.env*)");
+        assert!(
+            wire.get("ask_on_external_origin").is_none(),
+            "the wire name is camelCase"
+        );
+    }
+
+    #[test]
+    fn a_layer_moves_the_view_only_through_a_list() {
+        // Go `sameLists`: the external-origin switch is not a list, so a merge
+        // that differs only there sends no `effective` block.
+        let user = PermissionLists {
+            mode: "ask".to_owned(),
+            allow: vec!["Bash(go test:*)".to_owned()],
+            ask: Vec::new(),
+            deny: vec!["Edit(*.env*)".to_owned()],
+            ask_on_external_origin: Some(false),
+        };
+        let same_switch = PermissionLists {
+            ask_on_external_origin: Some(true),
+            ..user.clone()
+        };
+        assert!(user.same_as(&same_switch), "the switch decides no list");
+        let narrower = PermissionLists {
+            deny: vec!["Edit(*.env*)".to_owned(), "Read(*.env)".to_owned()],
+            ..user.clone()
+        };
+        assert!(!user.same_as(&narrower), "an added deny is in force");
+        let other_mode = PermissionLists {
+            mode: "allow".to_owned(),
+            ..user.clone()
+        };
+        assert!(!user.same_as(&other_mode));
+        assert!(user.same_as(&user.clone()));
+    }
 
     #[test]
     fn permissions_default_to_ask_with_no_rules() {
