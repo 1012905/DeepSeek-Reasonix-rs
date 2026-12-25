@@ -9,7 +9,7 @@ use std::any::Any;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind, panic_any};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use reasonix_cli::crash_capture::{capture_panic, run_with_crash_capture, with_crash_capture};
 use reasonix_cli::report::execute_with;
@@ -17,6 +17,7 @@ use reasonix_cli::report_review_setup::ReportAction;
 use reasonix_cli::text::{REPORT_NO_PENDING, REPORT_SEND_UNAVAILABLE};
 use reasonix_cli::{BuildInfo, HostFrontend, ServeOptions, run_with_host};
 use reasonix_platform::crashreport::{self, DIR_NAME};
+use reasonix_platform::fatallog;
 
 /// Text a crash report must never carry: a prompt-shaped secret, a credential,
 /// an address, and a home path.
@@ -120,6 +121,53 @@ fn isolate() -> &'static reasonix_testkit::isolation::Isolation {
     ISOLATION.get_or_init(|| {
         reasonix_testkit::isolation::install_isolated_user_state().expect("isolate user state")
     })
+}
+
+/// One process-wide home means one pair of output directories, so every run
+/// that enters through the process boundary writes the same files. A test
+/// asserting counts there holds this across its whole body.
+static HOME_LOCK: Mutex<()> = Mutex::new(());
+
+fn home_guard() -> MutexGuard<'static, ()> {
+    isolate();
+    HOME_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The fatal-log directory the exit path installs into, beside the report
+/// store. Spelled rather than imported so these cases fail — not merely refuse
+/// to build — while no exit path installs one.
+fn fatal_dir(home: &Path) -> PathBuf {
+    home.join("cli-crash-fatal")
+}
+
+fn clear_tag(home: &Path, tag: &str) {
+    let Ok(entries) = fs::read_dir(fatal_dir(home)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().contains(tag) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// What a later start lists for one run: the name and body of every fatal log
+/// carrying that build identity.
+fn tag_logs(home: &Path, tag: &str) -> Vec<(String, String)> {
+    let dir = fatal_dir(home);
+    let (listed, _) = fatallog::list_fatal_logs(&dir);
+    listed
+        .iter()
+        .filter(|log| log.name.contains(tag))
+        .map(|log| {
+            (
+                log.name.clone(),
+                fs::read_to_string(dir.join(&log.name)).unwrap_or_default(),
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -383,6 +431,7 @@ fn capture_panic_records_the_payload_type_and_scrubs_the_stack_it_is_handed() {
 
 #[test]
 fn the_process_entry_records_into_the_home_it_resolves() {
+    let _home = home_guard();
     let isolation = isolate();
     let home = reasonix_config::reasonix_home_dir();
     assert!(
@@ -409,4 +458,107 @@ fn the_process_entry_records_into_the_home_it_resolves() {
     assert_eq!(reports[0].report.version, "9.9.10-entry", "newest first");
     assert_eq!(reports[1].report.version, "9.9.9-entry");
     assert_eq!(reports[0].report.message, reports[1].report.message);
+}
+
+#[test]
+fn a_nonzero_exit_leaves_a_fatal_log_the_next_start_can_list() {
+    let _home = home_guard();
+    let home = reasonix_config::reasonix_home_dir();
+    clear_tag(&home, "9.9.9-fatal77");
+
+    let code = run_with_crash_capture(&serve_argv(), info("9.9.9-fatal77"), &CodeHost(77));
+    assert_eq!(
+        code, 77,
+        "the boundary passes the frontend's answer through"
+    );
+
+    let mine = tag_logs(&home, "9.9.9-fatal77");
+    assert_eq!(mine.len(), 1, "one failing run leaves exactly one log");
+    let (name, body) = (&mine[0].0.clone(), &mine[0].1.clone());
+    assert!(
+        name.starts_with("host-") && name.ends_with(".log"),
+        "named for the launch: {name}"
+    );
+    assert_eq!(
+        body.matches("host exited with code").count(),
+        1,
+        "recorded once: {body}"
+    );
+    assert!(
+        body.contains("host exited with code 77:"),
+        "the code is the run's: {body}"
+    );
+
+    // A returned code is an answer, not a crash, so the report store stays
+    // empty for this run even though the exit carries an attribution.
+    let reports = crashreport::list(&home).expect("store");
+    assert!(
+        reports
+            .iter()
+            .all(|pending| pending.report.version != "9.9.9-fatal77"),
+        "a failing run published a crash report"
+    );
+}
+
+#[test]
+fn a_clean_exit_releases_the_fatal_log_it_installed() {
+    let _home = home_guard();
+    let home = reasonix_config::reasonix_home_dir();
+    clear_tag(&home, "9.9.9-fatalclean");
+
+    let code = run_with_crash_capture(&serve_argv(), info("9.9.9-fatalclean"), &CodeHost(0));
+    assert_eq!(code, 0);
+
+    // A listing skips a zero-length file, so an installed log that was never
+    // released would hide from it: the directory itself is the decider.
+    let dir = fatal_dir(&home);
+    assert!(
+        dir.exists(),
+        "the entry installed a log into its own directory"
+    );
+    let left: Vec<String> = fs::read_dir(&dir)
+        .expect("crash dir")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("9.9.9-fatalclean"))
+        .collect();
+    assert!(left.is_empty(), "a clean run kept its log: {left:?}");
+    assert!(tag_logs(&home, "9.9.9-fatalclean").is_empty());
+}
+
+#[test]
+fn a_panic_recovered_by_the_capture_records_once() {
+    let _home = home_guard();
+    let home = reasonix_config::reasonix_home_dir();
+    clear_tag(&home, "9.9.9-fatalpanic");
+
+    catch_unwind(AssertUnwindSafe(|| {
+        run_with_crash_capture(&serve_argv(), info("9.9.9-fatalpanic"), &PanickingHost)
+    }))
+    .expect_err("the entry re-raises rather than swallowing the payload");
+
+    let mine = tag_logs(&home, "9.9.9-fatalpanic");
+    assert_eq!(mine.len(), 1, "the unwinding run is logged once");
+    let body = &mine[0].1;
+    assert_eq!(
+        body.matches("host exited with code").count(),
+        1,
+        "not both a release and a record: {body}"
+    );
+    // 101 is the code the process dies with once the payload leaves `main`.
+    assert!(
+        body.contains("host exited with code 101"),
+        "the record names the cause the host knows: {body}"
+    );
+
+    // The report half is untouched: one panic, one report, one attribution.
+    let reports = crashreport::list(&home).expect("store");
+    assert_eq!(
+        reports
+            .iter()
+            .filter(|pending| pending.report.version == "9.9.9-fatalpanic")
+            .count(),
+        1,
+        "the panic path stopped publishing its report"
+    );
 }
