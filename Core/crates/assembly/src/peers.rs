@@ -31,16 +31,16 @@ pub fn peers_host(
     Ok(Some(Arc::new(PeerHost::new(spool, peer_switches(config)))))
 }
 
-/// Publishes the peer host onto a construction spec. `on_err` hears the spool's own
-/// refusal, so a host can say why the message cards are absent; a caller with no
-/// log sink passes `None` and takes the same answer the tools give.
+/// Publishes the peer host onto a construction spec and answers with it, so the
+/// same handle can tell a pane what this launch opened. `on_err` hears the spool's
+/// own refusal; a caller with no log sink passes `None` and takes the tools' answer.
 pub fn publish_peers(
     spec: &mut RuntimeSpec,
     config: &serve::boot::Config,
     roots: &RootEnv,
     on_err: Option<&dyn Fn(&SpoolError)>,
-) {
-    spec.peers = match peers_host(config, roots) {
+) -> Option<Arc<PeerHost>> {
+    let host = match peers_host(config, roots) {
         Ok(host) => host,
         Err(error) => {
             if let Some(on_err) = on_err {
@@ -49,6 +49,8 @@ pub fn publish_peers(
             None
         }
     };
+    spec.peers = host.clone();
+    host
 }
 
 /// Publishes the spool for a launch. Go's boot logs the spool's own refusal and
@@ -58,7 +60,7 @@ pub fn publish_peers_at_launch(
     spec: &mut RuntimeSpec,
     config: &serve::boot::Config,
     on_log: &(dyn Fn(&str) + Send + Sync),
-) {
+) -> Option<Arc<PeerHost>> {
     publish_peers(
         spec,
         config,
@@ -66,7 +68,7 @@ pub fn publish_peers_at_launch(
         Some(&|error| {
             on_log(&format!("messages between sessions are off: {error}"));
         }),
-    );
+    )
 }
 
 /// `[peers]` as the session side carries it. The two ceilings travel as the file

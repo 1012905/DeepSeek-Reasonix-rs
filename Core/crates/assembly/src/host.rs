@@ -522,7 +522,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         crate::ext_runtime::ExtensionRuntimeBridge::for_launch(&root.to_string_lossy())
             .map(Arc::new);
     publish_extension_runtimes(&mut spec, extensions.as_deref());
-    crate::peers::publish_peers_at_launch(&mut spec, &config, on_log.as_ref());
+    let peers = crate::peers::publish_peers_at_launch(&mut spec, &config, on_log.as_ref());
     let legacy_rescue = Arc::new(crate::legacy_rescue::LegacyRescue::for_launch());
     let hub = Arc::new(Hub::with_options(
         hub_paths,
@@ -582,6 +582,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         &updater,
         share.clone(),
         extensions,
+        peers,
     );
     on_phase("bind");
 
@@ -851,7 +852,7 @@ fn bind_launch_listener(opts: &HostBootOptions) -> Result<LaunchBind, BootError>
 
 /// Mounts the router the bound listener serves: the credential and origin the
 /// gate checks, the page directory, and the surfaces the launch owns — its
-/// grants, crash folder, and MCP store — all travel into it here.
+/// grants, crash folder, MCP store, and peer spool — all travel into it here.
 #[allow(clippy::too_many_arguments)] // one argument per surface the boot owns
 fn build_launch_router(
     opts: &HostBootOptions,
@@ -863,6 +864,7 @@ fn build_launch_router(
     updater: &Option<Arc<serve::updater::Updater>>,
     share: Option<Arc<serve::device_share::DeviceShare>>,
     extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
+    peers: Option<Arc<reasonix_session::peers::PeerHost>>,
 ) -> (
     axum::Router,
     Option<Arc<dyn serve::plugin_store::ExtensionsReload>>,
@@ -886,6 +888,7 @@ fn build_launch_router(
             config_binding: None,
             extensions_reload: extensions_reload.clone(),
             mcp: Some(mcp_runtime),
+            peers,
             studio_crash_dir: opts.studio_crash_dir.clone(),
             usage: None,
             grants: opts.grants,

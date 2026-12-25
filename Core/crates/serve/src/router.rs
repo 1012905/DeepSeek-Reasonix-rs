@@ -79,6 +79,10 @@ pub struct RouterConfig {
     /// fields `null` and every state-dependent verb refused; the composition
     /// root passes the host's store.
     pub mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
+    /// The spool this launch opened its session's message cards on (Go
+    /// `Controller.peers`). `None` is a launch with no state root: the peers
+    /// pane reports its switches inert.
+    pub peers: Option<Arc<reasonix_session::peers::PeerHost>>,
     /// The crash folder the shell stated at launch, where the fatal logs the
     /// logs route lists land. `None` is the serve-CLI shape: no window around
     /// the kernel, so the route refuses by name rather than naming a folder.
@@ -148,6 +152,9 @@ pub(crate) struct RouterState {
     pub(crate) config_binding: reasonix_config::RootEnv,
     /// The MCP live seam, shared by every runtime mux.
     pub(crate) mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
+    /// The spool this launch opened, which the peers pane reads its two live
+    /// judgements from.
+    pub(crate) peers: Option<Arc<reasonix_session::peers::PeerHost>>,
     /// The crash folder the shell stated at launch; `None` means the logs route
     /// has no folder to answer.
     pub(crate) studio_crash_dir: Option<PathBuf>,
@@ -273,6 +280,7 @@ impl RouterState {
             plugins,
             config_binding: binding,
             mcp: cfg.mcp.clone(),
+            peers: cfg.peers.clone(),
             studio_crash_dir: cfg.studio_crash_dir.clone(),
             usage,
             grants: cfg.grants,
