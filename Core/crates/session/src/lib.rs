@@ -37,6 +37,7 @@ mod memory_runtime;
 mod memory_runtime_tests;
 pub mod model;
 pub mod paths;
+pub mod permission_vocabulary;
 pub mod recovery_applier;
 pub mod rewind;
 pub mod schedules;

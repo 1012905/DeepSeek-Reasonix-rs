@@ -99,6 +99,9 @@ pub struct RuntimeSpec {
     /// Configured permission rules carried across the config→hub boundary
     /// without making Session depend on Config.
     pub policy: reasonix_safety::permission::Policy,
+    /// The same rules as the file wrote them, so the open can report the ones
+    /// no tool will ever match (Go `reportDormantPermissionRules`).
+    pub permission_rules: crate::permission_vocabulary::SavedRules,
     pub memory_policy: reasonix_tools::wiring::MemoryToolPolicy,
     pub memory_options: MemoryRuntimeOptions,
     /// Resolved `tools.protect_changed_files`: the writers share one
@@ -160,6 +163,7 @@ impl Default for RuntimeSpec {
             system_prompt: String::new(),
             workspace_root: String::new(),
             policy: reasonix_safety::permission::Policy::default(),
+            permission_rules: crate::permission_vocabulary::SavedRules::default(),
             memory_policy: reasonix_tools::wiring::MemoryToolPolicy::default(),
             memory_options: MemoryRuntimeOptions::default(),
             changed_files_protected: true,
@@ -497,6 +501,10 @@ impl Hub {
         if let Some(mount) = &machine.legacy_listings {
             ctrl.set_legacy_listings_mount(mount.clone());
         }
+        // Go `build.go:471`: the configured rules are judged against the
+        // registry this open assembled, so a rule that matches nothing is
+        // named once per runtime rather than silently never matching.
+        ctrl.report_dormant_permission_rules(&spec.permission_rules);
         Ok((ctrl, kit.broadcaster))
     }
 

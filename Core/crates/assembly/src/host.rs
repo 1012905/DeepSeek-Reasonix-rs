@@ -262,6 +262,7 @@ pub fn runtime_spec_for_roots(
     let mut spec = reasonix_session::hub::RuntimeSpec {
         workspace_root: workspace_root.to_owned(),
         policy: runtime_policy(config),
+        permission_rules: crate::permissions::saved_rules(config),
         memory_options: memory_runtime_options(config),
         memory_policy: reasonix_session::hub::MemoryToolPolicy {
             proactive: match config.memory_proactive() {
