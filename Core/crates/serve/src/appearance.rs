@@ -459,6 +459,22 @@ async fn save_appearance(State(state): State<RouterState>, request: Request) -> 
     {
         return refuse::http_error(StatusCode::UNPROCESSABLE_ENTITY, &error.to_string());
     }
+    apply_patch(&mut config, &patch);
+
+    if let Err(error) = config.save_to_in(&state.appearance.binding, &state.appearance.config_path)
+    {
+        return save_failed(&error);
+    }
+    // The live switch: a running host's handle observes the new tag here, and
+    // the catalog it points at follows on the next rendered line.
+    state.appearance.language.set(&config.language);
+    write_json(&Appearance::from_config(&config))
+}
+
+/// Project the patch onto the loaded config. A zero scale is the window's own
+/// "unset" and is kept as zero rather than clamped, so the next answer omits it
+/// again instead of reporting the bound.
+fn apply_patch(config: &mut Config, patch: &AppearancePatch) {
     let a = &mut config.desktop.appearance;
     if let Some(zoom) = patch.zoom {
         a.zoom = if zoom == 0.0 {
@@ -518,15 +534,6 @@ async fn save_appearance(State(state): State<RouterState>, request: Request) -> 
     if let Some(volume) = patch.volume {
         a.wallpaper.volume = Some(volume.clamp(0.0, 1.0));
     }
-
-    if let Err(error) = config.save_to_in(&state.appearance.binding, &state.appearance.config_path)
-    {
-        return save_failed(&error);
-    }
-    // The live switch: a running host's handle observes the new tag here, and
-    // the catalog it points at follows on the next rendered line.
-    state.appearance.language.set(&config.language);
-    write_json(&Appearance::from_config(&config))
 }
 
 async fn upload_wallpaper(
@@ -869,5 +876,47 @@ mod tests {
         assert_eq!(wallpaper.audio_tracks[1].volume, 1.0);
         assert!(wallpaper.audio_tracks[1].r#loop);
         assert_eq!(wallpaper.layers[0].alpha, 0.25);
+    }
+
+    #[test]
+    fn a_patch_projects_onto_the_config_and_keeps_a_zero_scale_unset() {
+        let mut config = Config::default();
+        let untouched = config.desktop.appearance.clone();
+        apply_patch(
+            &mut config,
+            &AppearancePatch {
+                zoom: Some(0.0),
+                text_size: Some(9_000.0),
+                read_size: Some(-4),
+                width: Some("  Full-ALL ".to_owned()),
+                font_ui: Some("  Inter  ".to_owned()),
+                volume: Some(3.0),
+                width_percent: Some(0.0),
+                ..Default::default()
+            },
+        );
+        let a = &config.desktop.appearance;
+        assert_eq!(a.zoom, 0.0, "a zero zoom is unset, not the lower bound");
+        assert_eq!(a.text_size, TEXT_SIZE_MAX);
+        assert_eq!(a.read_size, 0);
+        assert_eq!(a.font_ui, "Inter");
+        assert_eq!(a.font_mono, untouched.font_mono);
+        assert_eq!(a.width_percent, untouched.width_percent);
+        assert_eq!(a.wallpaper.opacity, untouched.wallpaper.opacity);
+        assert_eq!(a.wallpaper.volume, Some(1.0));
+        assert_eq!(config.desktop.conversation_width, "full-all");
+
+        apply_patch(
+            &mut config,
+            &AppearancePatch {
+                width: Some("wide".to_owned()),
+                opacity: Some(-1.0),
+                zoom: Some(99.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(config.desktop.conversation_width, "standard");
+        assert_eq!(config.desktop.appearance.zoom, ZOOM_MAX);
+        assert_eq!(config.desktop.appearance.wallpaper.opacity, 0.0);
     }
 }
