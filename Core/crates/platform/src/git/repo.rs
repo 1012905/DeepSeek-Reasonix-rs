@@ -218,7 +218,7 @@ impl Repo {
         args: &[String],
         deadline: Option<Instant>,
     ) -> Result<Spawned, GitError> {
-        self.run_hardened(args, &[], None, deadline)
+        self.run_hardened(args, &[], &[], None, deadline)
     }
 
     /// [`Repo::run_owned`] with caller `-c` config layered before the driver
@@ -234,13 +234,30 @@ impl Repo {
     ) -> Result<Spawned, GitError> {
         let owned: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
         let config: Vec<String> = extra_config.iter().map(|c| (*c).to_owned()).collect();
-        self.run_hardened(&owned, &config, stdin, deadline)
+        self.run_hardened(&owned, &config, &[], stdin, deadline)
+    }
+
+    /// [`Self::run_write`] with child-environment entries after the repository
+    /// pins: the push transport names its credential helper there, and nowhere else
+    /// may a caller add to the pinned environment (Go `cmd.Env`).
+    pub(crate) fn run_write_env(
+        &self,
+        args: &[&str],
+        extra_config: &[&str],
+        extra_env: &[String],
+        stdin: Option<&[u8]>,
+        deadline: Option<Instant>,
+    ) -> Result<Spawned, GitError> {
+        let owned: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let config: Vec<String> = extra_config.iter().map(|c| (*c).to_owned()).collect();
+        self.run_hardened(&owned, &config, extra_env, stdin, deadline)
     }
 
     fn run_hardened(
         &self,
         args: &[String],
         extra_config: &[String],
+        extra_env: &[String],
         stdin: Option<&[u8]>,
         deadline: Option<Instant>,
     ) -> Result<Spawned, GitError> {
@@ -259,13 +276,9 @@ impl Repo {
             deadline,
         )?);
         let argv = crate::git::args::args(&self.dir, &config, &screened);
-        Ok(run_git_stdin(
-            &self.dir,
-            &argv,
-            &self.env(),
-            stdin,
-            deadline,
-        )?)
+        let mut env = self.env();
+        env.extend_from_slice(extra_env);
+        Ok(run_git_stdin(&self.dir, &argv, &env, stdin, deadline)?)
     }
 
     /// The environment that pins the repository: `GIT_COMMON_DIR` outranks a
