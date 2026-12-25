@@ -1174,6 +1174,48 @@ fn render_auto_archive_section(out: &mut String, c: &Config) {
     out.push('\n');
 }
 
+/// `[peers]` (`peers_config.go:96-118`): written only once a switch leaves the
+/// built-in default, and then both switches are written so the file can turn
+/// messaging back on without the second key going stale. Go's comment: an
+/// explicit opt-out must survive unrelated saves and later default changes.
+fn render_peers_section(out: &mut String, c: &Config) {
+    let p = &c.peers;
+    if p == &crate::peers::PeersSection::default() {
+        return;
+    }
+    out.push_str("[peers]\n");
+    out.push_str(&format!(
+        "enabled = {}   # messages between your sessions on this machine; user file only\n",
+        p.enabled
+    ));
+    out.push_str(&format!(
+        "dispatch = {}   # the model may hand a task to a session in another of your projects; needs enabled\n",
+        p.dispatch
+    ));
+    if !p.release_projects.is_empty() {
+        out.push_str(&format!(
+            "release_projects = {}   # projects that take messages from your other sessions without a card\n",
+            render_string_array(&p.release_projects)
+        ));
+    }
+    if p.open_nested {
+        out.push_str("open_nested = true   # open_projects adds folders inside the asking session's workspace without a card; user file only\n");
+    }
+    if p.max_dispatch_depth != crate::peers::DEFAULT_MAX_DISPATCH_DEPTH
+        || p.max_dispatched_sessions != crate::peers::DEFAULT_MAX_DISPATCHED_SESSIONS
+    {
+        out.push_str(&format!(
+            "max_dispatch_depth = {}   # how many sessions deep a dispatch may chain; 0 for no ceiling\n",
+            p.max_dispatch_depth
+        ));
+        out.push_str(&format!(
+            "max_dispatched_sessions = {}   # sessions one session may keep open from its dispatches; 0 for no ceiling\n",
+            p.max_dispatched_sessions
+        ));
+    }
+    out.push('\n');
+}
+
 /// `[mods]` (`mods_config.go:97-113`): written once the switch is on, a hook
 /// budget is set, or a ceiling left its built-in value; the switch is always
 /// written so a saved file can turn it off again.
@@ -1646,10 +1688,11 @@ pub fn render_toml_for_scope(
         render_auto_archive_section(&mut out, c);
     }
 
-    // `[mods]`, `[observability.otlp]` and `[notifications]` are user-global
-    // too (render.go:83-89); a repository cannot turn either on, and the
-    // notification switches follow the file the sinks read them from.
+    // `[peers]`, `[mods]`, `[observability.otlp]` and `[notifications]` are
+    // user-global too (render.go:83-89); a repository cannot turn either on, and
+    // the notification switches follow the file the sinks read them from.
     if !matches!(scope, RenderScope::Project) {
+        render_peers_section(&mut out, c);
         render_mods_section(&mut out, c);
         render_observability_section(&mut out, c);
         render_notifications_section(&mut out, c);
@@ -2178,6 +2221,66 @@ mod tests {
         assert!(!project.contains("[notifications]"));
         assert!(!project.contains("[observability.otlp]"));
         assert!(!project.contains("[mods]"));
+    }
+
+    /// `[peers]` is the messaging pane's table (`peers_config.go:97-118`): every
+    /// key it saves has to decode back, an all-default table stays out of the
+    /// file, and a project body never carries the user's switches.
+    #[test]
+    fn the_peers_section_round_trips_through_the_user_body() {
+        let mut config = Config::default();
+        config.peers.enabled = false;
+        config.peers.release_projects = vec!["C:/work/a".to_owned(), "/work/b".to_owned()];
+        config.peers.open_nested = true;
+        config.peers.max_dispatched_sessions = 0;
+
+        let body = render_toml_for_scope(&config, RenderScope::User, "C:/u/reasonix.toml");
+        let document: toml::Value = toml::from_str(&body).expect("rendered body parses");
+        let peers = document
+            .get("peers")
+            .and_then(toml::Value::as_table)
+            .expect("[peers] is written");
+        assert_eq!(
+            peers.get("enabled").and_then(toml::Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            peers.get("dispatch").and_then(toml::Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            peers
+                .get("release_projects")
+                .and_then(toml::Value::as_array)
+                .map(|items| items.len()),
+            Some(2)
+        );
+        assert_eq!(
+            peers.get("open_nested").and_then(toml::Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            peers
+                .get("max_dispatched_sessions")
+                .and_then(toml::Value::as_integer),
+            Some(0)
+        );
+        assert_eq!(
+            crate::peers::PeersSection::default(),
+            Config::default().peers,
+            "the table's own default and the model's diverged"
+        );
+
+        let untouched = render_toml_for_scope(&Config::default(), RenderScope::User, "C:/u/r.toml");
+        assert!(
+            !untouched.contains("[peers]"),
+            "an unsaid table stays out of the file"
+        );
+        let project = render_toml_for_scope(&config, RenderScope::Project, "C:/w/r.toml");
+        assert!(
+            !project.contains("[peers]"),
+            "a repository cannot publish the user's sessions"
+        );
     }
 
     /// The web-access keys the pane saves are written back by the delta

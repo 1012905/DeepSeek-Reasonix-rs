@@ -717,6 +717,14 @@ impl Config {
         self.mods.hook_budget_ms = hook_budget_ms;
     }
 
+    /// Writes the `[peers]` table from a declared-keys patch
+    /// (`peers_edit.go:7-19`): a key the pane did not name keeps the file's
+    /// value, and the path and ceiling judgements are the pane's, as they are
+    /// in `control.SavePeersSettings`.
+    pub fn set_peers(&mut self, patch: &crate::delta::PartialPeers) {
+        patch.apply(&mut self.peers);
+    }
+
     /// Writes `observability.otlp.endpoint`; empty clears it
     /// (`observability_config.go:98-107`).
     pub fn set_otlp_endpoint(&mut self, endpoint: &str) -> Result<(), MutatorError> {
@@ -941,7 +949,26 @@ pub fn normalize_persona(persona: &PersonaSection) -> PersonaSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::delta::PartialPeers;
     use crate::notifications::PhoneNotificationsSection;
+
+    /// `UpdateUserPeers` copies the table and moves only what the patch named
+    /// (`peers_edit.go:10-13`), so a pane that edits one switch cannot reset the
+    /// released list or the ceiling it never mentioned.
+    #[test]
+    fn set_peers_moves_only_the_keys_the_patch_named() {
+        let mut config = Config::default();
+        config.peers.release_projects = vec!["C:/work/a".to_owned()];
+        config.peers.max_dispatched_sessions = 3;
+        config.set_peers(&PartialPeers {
+            open_nested: Some(true),
+            ..Default::default()
+        });
+        assert!(config.peers.open_nested);
+        assert!(config.peers.enabled, "an unnamed key keeps its value");
+        assert_eq!(config.peers.release_projects, vec!["C:/work/a".to_owned()]);
+        assert_eq!(config.peers.max_dispatched_sessions, 3);
+    }
 
     #[test]
     fn the_narration_and_display_setters_store_a_key_the_file_can_hold() {

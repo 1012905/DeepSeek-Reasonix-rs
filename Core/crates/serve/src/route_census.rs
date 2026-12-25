@@ -275,6 +275,14 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/shell",
     },
+    // peers.go:32-33: the messaging pane, mounted with the other user-file panes
+    // because the write shape is theirs. The family's three spool registrations
+    // need a peer read model `Hub` has not, so they stay out of the census.
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/peers/settings",
+    },
     // mcp.go: the server directory and the settings verbs the card drives.
     CensusEntry {
         family: "mcp",
@@ -1462,13 +1470,13 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: thirty-seven families, two hundred
-        // forty-six mounted templates, each number the sum of the vec below.
+        // forty-seven mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("auto_archive", 1),
-                ("boundary", 10),
+                ("boundary", 11),
                 ("commands", 11),
                 ("events", 2),
                 ("feedback", 7),

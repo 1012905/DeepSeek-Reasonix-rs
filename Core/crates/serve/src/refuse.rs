@@ -343,6 +343,12 @@ pub const MODS_WITHHELD: &str = "mods.withheld";
 /// The write behind `[mods]` is the one the peer settings share
 /// (`mods.go:55` names `codePeerSettings`), so a failed mods write speaks it.
 pub const PEER_SETTINGS_UNWRITABLE: &str = "peer.settings_unwritable";
+/// The settings pane's own arms (`peers.go:45`, and `refusePeer`'s two
+/// `peer_settings.go:105-123` judgements at `peers.go:155-158`): the grant site,
+/// a released project that is not a folder path, a ceiling below zero.
+pub const PEER_EDITING_DISABLED: &str = "peer.editing_disabled";
+pub const PEER_INVALID_PROJECT: &str = "peer.invalid_project";
+pub const PEER_INVALID_CEILING: &str = "peer.invalid_ceiling";
 /// The web-access pane's arms (`web_access_settings.go:26-38`): the grant site,
 /// a backend no chain can name, an address no search can be sent to, and a
 /// write the file refused.

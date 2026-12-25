@@ -652,7 +652,7 @@ pub struct PartialPeers {
 }
 
 impl PartialPeers {
-    fn apply(&self, peers: &mut PeersSection) {
+    pub fn apply(&self, peers: &mut PeersSection) {
         assign(&mut peers.enabled, &self.enabled);
         assign(&mut peers.dispatch, &self.dispatch);
         assign(&mut peers.release_projects, &self.release_projects);

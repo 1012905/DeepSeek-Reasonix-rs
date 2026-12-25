@@ -44,7 +44,6 @@
     "/peers",
     "/peers/held/:param",
     "/peers/send",
-    "/peers/settings",
     "/permissions",
     "/permissions/remembered/revoke",
     "/permissions/revoke",
