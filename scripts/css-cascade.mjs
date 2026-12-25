@@ -323,6 +323,72 @@ function commitDeclarations(decls, file, ctx, body, lines) {
   }
 }
 
+// The cascade adjudicates per longhand, so `padding` competes with
+// `padding-left` and `border` with `border-style`. A "|rtl" entry reaches that
+// physical longhand only in a left-to-right writing mode.
+const SHORTHAND_LONGHANDS = {
+  padding: ["padding-top", "padding-right", "padding-bottom", "padding-left"],
+  margin: ["margin-top", "margin-right", "margin-bottom", "margin-left"],
+  "padding-inline": ["padding-left|rtl", "padding-right|rtl"],
+  "padding-block": ["padding-top", "padding-bottom"],
+  "margin-inline": ["margin-left|rtl", "margin-right|rtl"],
+  "margin-block": ["margin-top", "margin-bottom"],
+  border: ["border-top-width", "border-top-style", "border-top-color",
+    "border-right-width", "border-right-style", "border-right-color",
+    "border-bottom-width", "border-bottom-style", "border-bottom-color",
+    "border-left-width", "border-left-style", "border-left-color"],
+  "border-top": ["border-top-width", "border-top-style", "border-top-color"],
+  "border-right": ["border-right-width", "border-right-style", "border-right-color"],
+  "border-bottom": ["border-bottom-width", "border-bottom-style", "border-bottom-color"],
+  "border-left": ["border-left-width", "border-left-style", "border-left-color"],
+  "border-inline": ["border-left-width|rtl", "border-right-width|rtl",
+    "border-left-style|rtl", "border-right-style|rtl",
+    "border-left-color|rtl", "border-right-color|rtl"],
+  "border-block": ["border-top-width", "border-bottom-width", "border-top-style",
+    "border-bottom-style", "border-top-color", "border-bottom-color"],
+  "border-width": ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"],
+  "border-style": ["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"],
+  "border-color": ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color"],
+  background: ["background-image", "background-position", "background-size",
+    "background-repeat", "background-origin", "background-clip",
+    "background-attachment", "background-color"],
+  outline: ["outline-color", "outline-style", "outline-width"],
+  animation: ["animation-name", "animation-duration", "animation-timing-function",
+    "animation-delay", "animation-iteration-count", "animation-direction",
+    "animation-fill-mode", "animation-play-state", "animation-composition"],
+  transition: ["transition-property", "transition-duration", "transition-timing-function",
+    "transition-delay", "transition-behavior"],
+  flex: ["flex-grow", "flex-shrink", "flex-basis"],
+  font: ["font-style", "font-variant", "font-weight", "font-stretch", "font-size",
+    "line-height", "font-family"],
+  gap: ["row-gap", "column-gap"],
+  inset: ["top", "right", "bottom", "left"],
+  overflow: ["overflow-x", "overflow-y"],
+  "list-style": ["list-style-type", "list-style-position", "list-style-image"],
+  "text-decoration": ["text-decoration-line", "text-decoration-style",
+    "text-decoration-color", "text-decoration-thickness"],
+  "place-items": ["align-items", "justify-items"],
+  "place-content": ["align-content", "justify-content"],
+  "place-self": ["align-self", "justify-self"],
+};
+
+const longhandSet = new Map();
+function writesLonghands(prop) {
+  if (!longhandSet.has(prop)) {
+    const expanded = prop === "all" ? ["*"] : SHORTHAND_LONGHANDS[prop];
+    longhandSet.set(prop, new Set(expanded ? expanded.map((x) => x.replace(/\|rtl$/, "")) : [prop]));
+  }
+  return longhandSet.get(prop);
+}
+
+export function sameCascadedProperty(a, b) {
+  const A = writesLonghands(a);
+  const B = writesLonghands(b);
+  if (A.has("*") || B.has("*")) return true;
+  for (const x of A) if (B.has(x)) return true;
+  return false;
+}
+
 // ---- cascade ----------------------------------------------------------------
 
 // Author origin only. For !important, earlier @layer wins (CSS Cascade 4);
@@ -385,7 +451,7 @@ export function adjudicateOne(cascade, unit, opts = {}) {
   for (const v of variants) {
     const pool = cascade.decls.filter(
       (d) =>
-        d.prop === unit.prop &&
+        sameCascadedProperty(d.prop, unit.prop) &&
         !(d.file === unit.file && d.line === unit.line) &&
         overlapTier(v.selector, d.selector) !== "none",
     );
@@ -608,10 +674,17 @@ function main() {
   console.log(JSON.stringify(counts));
   console.log(`units: ${rows.length}; later-sheet flips: ${rows.filter((r) => r.laterFlip).length}; provably removable (inert): ${rows.filter((r) => r.inert).length}`);
   for (const note of notes) console.log(`note: ${note}`);
-  if (rows.length !== 94) {
-    console.error("gate: unit count does not match the lint's css-important=94; refusing to report");
+  if (rows.length !== recordedImportant()) {
+    console.error(`gate: unit count does not match the lint's css-important=${recordedImportant()}; refusing to report`);
     process.exitCode = 1;
   }
+}
+
+// The budget the xtask lint records, so this harness tracks the debt instead of
+// a number frozen at the pass that wrote it.
+function recordedImportant() {
+  const text = readFileSync(path.join(repoRoot, "xtask", "lint-baseline.json"), "utf8");
+  return Number(/"css-important":\s*(\d+)/.exec(text)?.[1] ?? -1);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) main();
