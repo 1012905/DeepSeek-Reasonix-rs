@@ -145,38 +145,40 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, ParseError
         let Some(flag) = FLAGS.iter().find(|flag| flag.name == name) else {
             return Err(ParseError::Undefined(name.to_string()));
         };
-        match flag.kind {
-            Kind::Bool => {
-                let value = bool_value(name, inline)?;
-                match name {
-                    "instance-id" => args.instance_id = value,
-                    "strip-package-grants" => args.strip_package_grants = value,
-                    _ => return Err(ParseError::Undefined(name.to_string())),
-                }
-            }
-            Kind::Text => {
-                let value = text_value(name, inline, &mut it)?;
-                match name {
-                    "page" => args.page = PathBuf::from(&value),
-                    "studio-version" => args.studio_version = value,
-                    "studio-app" => args.studio_app = PathBuf::from(&value),
-                    "cua-driver" => args.cua_driver = PathBuf::from(&value),
-                    "computer-abort-socket" => args.computer_abort_socket = value,
-                    "computer-socket" => args.computer_socket = value,
-                    "crash-dir" => args.crash_dir = PathBuf::from(&value),
-                    _ => return Err(ParseError::Undefined(name.to_string())),
-                }
-            }
-            Kind::Int => {
-                let value = int_value(name, inline, &mut it)?;
-                match name {
-                    "studio-app-pid" => args.studio_app_pid = value,
-                    _ => return Err(ParseError::Undefined(name.to_string())),
-                }
-            }
-        }
+        let value = match flag.kind {
+            Kind::Bool => FlagValue::Bool(bool_value(name, inline)?),
+            Kind::Text => FlagValue::Text(text_value(name, inline, &mut it)?),
+            Kind::Int => FlagValue::Int(int_value(name, inline, &mut it)?),
+        };
+        assign(&mut args, name, value)?;
     }
     Ok(args)
+}
+
+/// A parsed flag value in the shape its declared `Kind` names.
+enum FlagValue {
+    Bool(bool),
+    Text(String),
+    Int(i64),
+}
+
+/// Writes one flag onto the field its name selects. The names are unique across
+/// `FLAGS`, so this one table replaces a per-`Kind` one.
+fn assign(args: &mut Args, name: &str, value: FlagValue) -> Result<(), ParseError> {
+    match (name, value) {
+        ("page", FlagValue::Text(v)) => args.page = PathBuf::from(v),
+        ("instance-id", FlagValue::Bool(v)) => args.instance_id = v,
+        ("studio-version", FlagValue::Text(v)) => args.studio_version = v,
+        ("studio-app", FlagValue::Text(v)) => args.studio_app = PathBuf::from(v),
+        ("studio-app-pid", FlagValue::Int(v)) => args.studio_app_pid = v,
+        ("cua-driver", FlagValue::Text(v)) => args.cua_driver = PathBuf::from(v),
+        ("computer-abort-socket", FlagValue::Text(v)) => args.computer_abort_socket = v,
+        ("computer-socket", FlagValue::Text(v)) => args.computer_socket = v,
+        ("crash-dir", FlagValue::Text(v)) => args.crash_dir = PathBuf::from(v),
+        ("strip-package-grants", FlagValue::Bool(v)) => args.strip_package_grants = v,
+        _ => return Err(ParseError::Undefined(name.to_string())),
+    }
+    Ok(())
 }
 
 fn bool_value(name: &str, inline: Option<String>) -> Result<bool, ParseError> {
