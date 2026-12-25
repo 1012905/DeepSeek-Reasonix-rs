@@ -12,6 +12,8 @@ base64 = { workspace = true }
 getrandom = { workspace = true }
 hmac = { workspace = true }
 reasonix-config = { workspace = true }
+# The WSL arm runs the child this crate does not know the OS to start.
+reasonix-platform = { workspace = true }
 russh = { workspace = true }
 russh-sftp = { version = "4.0", default-features = false }
 sha1 = { workspace = true }

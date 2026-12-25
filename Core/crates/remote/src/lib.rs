@@ -29,3 +29,4 @@ pub mod sshconfig;
 pub mod supervise;
 pub mod target;
 pub mod volume;
+pub mod wslconn;
