@@ -2327,6 +2327,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hmac 0.12.1",
  "reasonix-config",
+ "reasonix-platform",
  "reasonix-testkit",
  "ring",
  "russh",
