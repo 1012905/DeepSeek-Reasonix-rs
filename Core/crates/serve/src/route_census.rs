@@ -626,9 +626,9 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/workspace/prepare/{operation}/cancel",
     },
-    // the workspace git reads (commit.go:20-25 `registerGitRoutes`): the tree's
-    // difference and one path's diff, the branch list and the identity, and the
-    // two reads of one commit. All six are GETs; the write arms are separate rows.
+    // the workspace git surface (commit.go:15-30 `registerGitRoutes`): the tree's
+    // difference and one path's diff, the branch list and the identity, the two
+    // reads of one commit, and the six writes and listing reads bundle 1 mounts.
     CensusEntry {
         family: "git",
         methods: &["GET"],
@@ -658,6 +658,36 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "git",
         methods: &["GET"],
         path: "/workspace/branches",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["POST"],
+        path: "/changes/stage",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["POST"],
+        path: "/changes/discard",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["GET", "POST"],
+        path: "/git/push",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["GET"],
+        path: "/git/repos",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["GET"],
+        path: "/workspace/git/log",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["POST"],
+        path: "/workspace/branch/switch",
     },
     // the pending queue (inbox.go:13-24): the manifest, the two intents that
     // admit a line, and the verbs that edit, move, re-read or take one back.
@@ -1409,8 +1439,8 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: thirty-seven families, two hundred
-        // thirty-four mounted templates, each number the sum of the vec
-        // below. New families land here as their runtime slices do.
+        // forty-two mounted templates, each number the sum of the vec below. New
+        // families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
@@ -1419,7 +1449,7 @@ mod tests {
                 ("commands", 10),
                 ("events", 2),
                 ("feedback", 7),
-                ("git", 6),
+                ("git", 12),
                 ("history", 3),
                 ("hooks", 2),
                 ("hub", 18),
@@ -1489,6 +1519,13 @@ mod tests {
             String::new(),
         ));
 
+        // One git surface for the whole family's wrong-verb cases: the bare target
+        // resolves nothing, so every case below stops at the method fallback.
+        let git = crate::workspace_git::git_routes(crate::workspace_git::GitTarget {
+            root: String::new(),
+            home: std::path::PathBuf::new(),
+            ctrl: None,
+        });
         let cases: Vec<(&str, Router, Method, &str)> = vec![
             (
                 "events",
@@ -1655,24 +1692,13 @@ mod tests {
                 "/terminals/t1/restart",
             ),
             ("terminals", terminals, Method::POST, "/terminals/t1/stream"),
-            (
-                "git",
-                crate::workspace_git::git_read_routes(crate::workspace_git::GitReadTarget {
-                    root: String::new(),
-                    ctrl: None,
-                }),
-                Method::POST,
-                "/changes",
-            ),
-            (
-                "git",
-                crate::workspace_git::git_read_routes(crate::workspace_git::GitReadTarget {
-                    root: String::new(),
-                    ctrl: None,
-                }),
-                Method::POST,
-                "/workspace/branches",
-            ),
+            ("git", git.clone(), Method::POST, "/changes"),
+            ("git", git.clone(), Method::POST, "/workspace/branches"),
+            ("git", git.clone(), Method::GET, "/changes/stage"),
+            ("git", git.clone(), Method::GET, "/changes/discard"),
+            ("git", git.clone(), Method::POST, "/git/repos"),
+            ("git", git.clone(), Method::POST, "/workspace/git/log"),
+            ("git", git, Method::GET, "/workspace/branch/switch"),
             (
                 "readmodels",
                 crate::readmodels::readmodel_routes(

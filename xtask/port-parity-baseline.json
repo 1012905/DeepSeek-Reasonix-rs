@@ -21,8 +21,6 @@
     "/browser/open",
     "/browser/tabs",
     "/capability-scope",
-    "/changes/discard",
-    "/changes/stage",
     "/commit",
     "/commit/propose",
     "/complete",
@@ -31,8 +29,6 @@
     "/extensions/action",
     "/extensions/reload",
     "/extensions/submit",
-    "/git/push",
-    "/git/repos",
     "/goal",
     "/history/search",
     "/host/capabilities",
@@ -77,9 +73,7 @@
     "/surfaces/:param/action",
     "/surfaces/action",
     "/web-access-settings/probe",
-    "/workspace/branch/switch",
     "/workspace/editor",
-    "/workspace/git/log",
     "/workspace/open-document"
   ],
   "non_kernel": [

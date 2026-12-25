@@ -1005,10 +1005,12 @@ pub(crate) fn runtime_routes(
         workspaces: files_target.workspaces.clone(),
         worktrees,
     };
-    // The git reads ride the same controller as the file surface, so the `repo=`
-    // name resolves against the one discovery this runtime's session made.
-    let git_reads_target = crate::workspace_git::GitReadTarget {
+    // The git surface rides the same controller as the file surface, so a `repo=`
+    // name resolves against the one discovery this runtime's session made, and the
+    // trust record a push reads lives under the home this runtime was bound to.
+    let git_target = crate::workspace_git::GitTarget {
         root: runtime.root.clone(),
+        home: home.clone(),
         ctrl: ctrl.clone(),
     };
     crate::eventstream::events_routes(bc.clone(), ctrl.clone())
@@ -1111,10 +1113,11 @@ pub(crate) fn runtime_routes(
         .merge(crate::workspace_source::sources_routes(sources_target))
         .merge(crate::workspace_switch::switch_routes(switch_target))
         .merge(crate::workspace_prepare::prepare_routes(prepare_target))
-        // The workspace git reads (commit.go:20-25): the working tree's
-        // difference, one path's diff, the branch list, the one-line identity,
-        // and the two commit-detail reads.
-        .merge(crate::workspace_git::git_read_routes(git_reads_target))
+        // The workspace git surface (commit.go:15-30): the working tree's
+        // difference, one path's diff, the branch list, the one-line identity, the
+        // two commit-detail reads, and the six write and listing routes bundle 1
+        // mounts.
+        .merge(crate::workspace_git::git_routes(git_target))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
