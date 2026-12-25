@@ -5,6 +5,7 @@
 // function of the error and the installed catalogue.
 import { beforeEach, describe, expect, it } from "vitest";
 import { boot, STORAGE } from "./index";
+import { MESSAGES } from "./msg";
 import { ACCOUNT_SIGNIN_DISABLED, PROVIDER_EDIT_DISABLED, SAVED_NOT_APPLIED, codes, reason } from "./kernel";
 import { DeliveryError, HttpError } from "../port/port";
 
@@ -59,6 +60,35 @@ describe("what a reader is told a refusal was", () => {
       expect(english).not.toBe("fixture fallback");
     }
   });
+  // The /shell mount's two save codes, pinned to their producers: save_refusal
+  // sends {detail} (refuse.rs:820), SHELL_REBUILD_UNAVAILABLE is a bare
+  // Reason::new (boundary.rs:827) and so must word no hole t() cannot fill.
+  it("speaks the two shell save refusals with exactly the params the kernel sends", () => {
+    const cases: [string, string[], Record<string, string> | undefined][] = [
+      ["shell.save_failed", ["detail"], { detail: "disk full" }],
+      ["shell.rebuild_unavailable", [], undefined],
+    ];
+    for (const [code, holes, params] of cases) {
+      const key = codes[code];
+      expect(key, code).toBeTruthy();
+      for (const lang of ["zh", "en"] as const) {
+        const text = MESSAGES[key][lang];
+        expect(text.trim(), `${code} ${lang}`).not.toBe("");
+        expect([...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort(), `${code} ${lang}`).toEqual([...holes].sort());
+      }
+      localStorage.setItem(STORAGE, "zh");
+      boot();
+      const chinese = reason(coded("fixture fallback", code, params));
+      expect(chinese, `${code} zh`).not.toBe("fixture fallback");
+      localStorage.setItem(STORAGE, "en");
+      boot();
+      const english = reason(coded("fixture fallback", code, params));
+      expect(english, `${code} en`).not.toBe("fixture fallback");
+      expect(english).not.toBe(chinese);
+      expect(english).not.toMatch(/\{\w+\}/);
+    }
+  });
+
   it("names the rule and the tool when a permission rule reaches no tool", () => {
     const refusal = coded("fixture fallback", "permissions.rule_unknown_tool", { list: "ask", rule: "rm", tool: "rm" });
     const chinese = reason(refusal);
