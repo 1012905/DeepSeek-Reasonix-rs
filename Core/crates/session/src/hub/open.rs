@@ -19,6 +19,7 @@ use reasonix_agent::config::AgentConfig;
 use reasonix_agent::sink::Sink;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_state::memory::Options;
+use reasonix_tools::abi::Tool;
 use reasonix_tools::wiring::{ExternalToolDescriptor, WireEnv};
 
 use crate::controller::{BroadcasterHandle, Controller};
@@ -147,6 +148,9 @@ pub struct RuntimeSpec {
     /// call on the live sidecar and reads its live declarations for the contract
     /// digest; unbound, the cards carry their own seam-unwired refusal.
     pub extension_runtime: crate::seams::ExtensionRuntimePort,
+    /// The machine's peer spool and the switches the user's file states (Go
+    /// `boot.PeersOptions`). `None` leaves the peer cards out of the registry.
+    pub peers: Option<Arc<crate::peers::PeerHost>>,
 }
 
 impl Default for RuntimeSpec {
@@ -177,6 +181,7 @@ impl Default for RuntimeSpec {
             supported_efforts: Vec::new(),
             extension_runtimes: Vec::new(),
             extension_runtime: crate::seams::ExtensionRuntimePort::default(),
+            peers: None,
         }
     }
 }
@@ -431,6 +436,7 @@ impl Hub {
             &spec.extension_runtimes,
             &spec.extension_runtime,
             delegation.clone(),
+            &peer_cards(spec, session_path, &root),
         );
         let ctrl = TurnController::new(TurnControllerParts {
             config: AgentConfig {
@@ -715,6 +721,28 @@ fn first_non_empty<'a>(values: &[&'a str]) -> Option<&'a str> {
 /// Steps whose tools need a process, provider or config source (extension
 /// loading, the capability proxy, the catalog gate) stay empty here and land
 /// with the slices that own those hosts.
+/// Go `startPeers`: the runtime takes its address on the machine's spool and the
+/// two message cards bind to that directory. A spool that will not open costs the
+/// cards, never the open — Go logs the same warning and leaves the session
+/// unreachable. A standby session publishes nothing and keeps its refusals.
+fn peer_cards(spec: &RuntimeSpec, session_path: &str, root: &str) -> Vec<Arc<dyn Tool>> {
+    let Some(host) = &spec.peers else {
+        return Vec::new();
+    };
+    // Go `peerTools`' `set`: a switch the user left off withdraws the cards rather
+    // than leaving ones that only refuse, so no other session pays for them.
+    if host.standby() {
+        return Vec::new();
+    }
+    host.open_hub(
+        session_path,
+        &reasonix_state::sessionstore::branch::branch_id(session_path),
+        &crate::peers::views::base_name(root),
+    )
+    .map(|hub| hub.tools())
+    .unwrap_or_default()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn open_registry(
     memory: Arc<crate::memory::FilesystemMemoryStore>,
@@ -730,6 +758,7 @@ fn open_registry(
     extension_runtimes: &[crate::seams::ExtensionRuntimeDecl],
     extension_runtime: &crate::seams::ExtensionRuntimePort,
     delegation: Arc<crate::delegation::HubDelegation>,
+    peer_tools: &[Arc<dyn Tool>],
 ) -> Arc<reasonix_tools::wiring::AssembledTools> {
     // Go `resolveToolEnvironment`: the guard is built once for the state root
     // and the explicit allow_write entries; an empty state root stays
@@ -777,6 +806,12 @@ fn open_registry(
     // manager that starts the runtime).
     let extension_host = super::extension_runtime_host(extension_runtime.clone());
     super::mount_extension_runtimes(registry, extension_runtimes, extension_host.as_ref());
+    // The peer cards join the block only when the user's switch says so, which is
+    // why they are added here rather than by the assembly walk: the walk cannot
+    // know this session's address (Go `peerTools`' `set`).
+    for card in peer_tools {
+        registry.add(card.clone());
+    }
     Arc::new(assembled)
 }
 

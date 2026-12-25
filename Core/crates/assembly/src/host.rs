@@ -378,6 +378,10 @@ impl HostProviderSpec {
         let mut spec = runtime_spec_for(&config, root, model_ref);
         publish_dialled_servers(&mut spec, self.dial.as_deref());
         publish_extension_runtimes(&mut spec, self.extensions.as_deref());
+        // The peer spool is re-read with the rest of the user file, so a switch
+        // saved between turns reaches the next runtime the same way Go's
+        // `syncPeerSwitches` reaches the live one.
+        crate::peers::publish_peers(&mut spec, &config, &RootEnv::process(), None);
         Some(spec)
     }
 }
@@ -477,6 +481,16 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         crate::ext_runtime::ExtensionRuntimeBridge::for_launch(&root.to_string_lossy())
             .map(Arc::new);
     publish_extension_runtimes(&mut spec, extensions.as_deref());
+    // The peer spool opens before the first runtime does: Go's boot logs the
+    // refusal and leaves the session unreachable rather than failing the launch.
+    crate::peers::publish_peers(
+        &mut spec,
+        &config,
+        &RootEnv::process(),
+        Some(&|error| {
+            on_log(&format!("messages between sessions are off: {error}"));
+        }),
+    );
     let legacy_rescue = Arc::new(crate::legacy_rescue::LegacyRescue::for_launch());
     let hub = Arc::new(Hub::with_options(
         hub_paths,
