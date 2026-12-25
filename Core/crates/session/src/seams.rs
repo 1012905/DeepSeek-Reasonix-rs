@@ -452,6 +452,36 @@ impl std::fmt::Debug for JobTablePort {
     }
 }
 
+/// The delegated-run registry as a construction input: the hub's own
+/// `HubDelegation` is the only object that knows which references this process
+/// holds, so it answers `/subagents` and the sub-agent half of `/processes`.
+#[derive(Clone, Default)]
+pub struct SubagentRunPort(
+    Option<std::sync::Arc<dyn reasonix_tools::builtin::delegate::SubagentRunRegistry>>,
+);
+
+impl SubagentRunPort {
+    pub fn new(
+        registry: std::sync::Arc<dyn reasonix_tools::builtin::delegate::SubagentRunRegistry>,
+    ) -> Self {
+        Self(Some(registry))
+    }
+
+    pub fn get(
+        &self,
+    ) -> Option<std::sync::Arc<dyn reasonix_tools::builtin::delegate::SubagentRunRegistry>> {
+        self.0.clone()
+    }
+}
+
+impl std::fmt::Debug for SubagentRunPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SubagentRunPort")
+            .field(&self.0.as_ref().map(|_| "bound"))
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod port_tests {
     use super::*;
@@ -459,6 +489,50 @@ mod port_tests {
     use std::sync::Arc;
 
     struct NoPeers;
+
+    struct NoRuns;
+
+    impl reasonix_tools::builtin::delegate::SubagentRunRegistry for NoRuns {
+        fn runs(
+            &self,
+            _parent_session: &str,
+            _workspace_root: &str,
+        ) -> Result<
+            Vec<reasonix_tools::builtin::delegate::SubagentRun>,
+            reasonix_tools::builtin::delegate::DelegationError,
+        > {
+            Ok(Vec::new())
+        }
+
+        fn live_runs(
+            &self,
+            parent_session: &str,
+            workspace_root: &str,
+        ) -> Result<
+            Vec<reasonix_tools::builtin::delegate::SubagentRun>,
+            reasonix_tools::builtin::delegate::DelegationError,
+        > {
+            self.runs(parent_session, workspace_root)
+        }
+
+        fn transcript(
+            &self,
+            reference: &str,
+            _parent_session: &str,
+            _workspace_root: &str,
+            _after: i64,
+            _limit: i64,
+        ) -> Result<
+            reasonix_tools::builtin::delegate::SubagentRunTranscript,
+            reasonix_tools::builtin::delegate::DelegationError,
+        > {
+            Err(
+                reasonix_tools::builtin::delegate::DelegationError::NotFound {
+                    reference: reference.to_owned(),
+                },
+            )
+        }
+    }
 
     impl PeerDirectory for NoPeers {
         fn peers(&self) -> Vec<PeerView> {
@@ -489,6 +563,13 @@ mod port_tests {
 
         let browser = BrowserHostPort::default();
         assert!(browser.get().is_none());
+
+        let runs = SubagentRunPort::default();
+        assert!(runs.get().is_none(), "no registry is not an empty one");
+        let registry: Arc<dyn reasonix_tools::builtin::delegate::SubagentRunRegistry> =
+            Arc::new(NoRuns);
+        let bound = SubagentRunPort::new(registry.clone());
+        assert!(Arc::ptr_eq(&bound.get().unwrap(), &registry));
     }
 
     #[test]
@@ -499,5 +580,11 @@ mod port_tests {
         );
         let bound = PeerDirectoryPort::new(Arc::new(NoPeers));
         assert_eq!(format!("{bound:?}"), "PeerDirectoryPort(Some(\"bound\"))");
+        assert_eq!(
+            format!("{:?}", SubagentRunPort::default()),
+            "SubagentRunPort(None)"
+        );
+        let bound = SubagentRunPort::new(Arc::new(NoRuns));
+        assert_eq!(format!("{bound:?}"), "SubagentRunPort(Some(\"bound\"))");
     }
 }

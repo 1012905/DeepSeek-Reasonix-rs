@@ -8,7 +8,8 @@
 use std::sync::Arc;
 
 use reasonix_tools::builtin::browser::{
-    BrowserFailure, BrowserHost, TabInfo, open_page, tabs_snapshot,
+    BrowserFailure, BrowserHost, CODE_BROWSER_NO_SESSION, CODE_BROWSER_NO_TAB,
+    MSG_NO_BROWSER_SESSION, TabInfo, close_page, open_page, tabs_snapshot,
 };
 use reasonix_tools::builtin::peer::{
     CODE_PEER_AMBIGUOUS, CODE_PEER_DISABLED, CODE_PEER_EMPTY, CODE_PEER_NOT_FOUND,
@@ -43,8 +44,20 @@ struct StubBrowser {
 }
 
 impl BrowserHost for StubBrowser {
-    fn close_tab(&self, _tab: &str) -> Result<Vec<TabInfo>, BrowserFailure> {
-        Ok(self.tabs.clone())
+    fn close_tab(&self, tab: &str) -> Result<Vec<TabInfo>, BrowserFailure> {
+        // Go `Session.CloseTab` answers from the tabs it holds: an id it does
+        // not have is `browser.no_tab`, and the answer is what remains.
+        match self.tabs.iter().position(|t| t.id == tab) {
+            Some(at) => {
+                let mut rest = self.tabs.clone();
+                rest.remove(at);
+                Ok(rest)
+            }
+            None => Err(BrowserFailure {
+                code: reasonix_tools::builtin::browser::CODE_BROWSER_NO_TAB.into(),
+                detail: format!("no tab {tab}"),
+            }),
+        }
     }
     fn switch(&self, _tab: &str) -> Result<TabInfo, BrowserFailure> {
         Ok(self.opened.clone())
@@ -259,4 +272,58 @@ fn open_page_passthrough_and_the_unbound_answer() {
     // A host-side typed code travels untouched; the port re-derives nothing.
     let err = open_page(Some(&host), "", "", false).expect_err("host refused");
     assert_eq!(&err.code, "browser.engine_missing");
+}
+
+/// Go `Controller.BrowserClose` (`browser_close.go:14`) has two answers a mount
+/// must keep apart: the session has no browser at all, and the tab is gone.
+#[test]
+fn close_page_names_an_unbound_session_apart_from_a_gone_tab() {
+    let err = close_page(None, "t1").expect_err("an unbound session has no browser");
+    assert_eq!(err.code, CODE_BROWSER_NO_SESSION);
+    assert_eq!(err.detail, MSG_NO_BROWSER_SESSION);
+
+    let host: Arc<dyn BrowserHost> = Arc::new(StubBrowser {
+        tabs: Vec::new(),
+        opened: TabInfo::default(),
+    });
+    let err = close_page(Some(&host), "t1").expect_err("no such tab");
+    assert_eq!(err.code, CODE_BROWSER_NO_TAB);
+    assert_ne!(
+        err.code, CODE_BROWSER_NO_SESSION,
+        "the mount reads two different causes from these two failures"
+    );
+}
+
+/// The producer hands the tab through untouched and returns the tabs that
+/// remain, which is what Go's handler lets the window redraw from.
+#[test]
+fn close_page_returns_the_remaining_tabs_and_passes_the_ask_through() {
+    let tabs = vec![
+        TabInfo {
+            id: "t1".into(),
+            url: "https://example.com/".into(),
+            ..Default::default()
+        },
+        TabInfo {
+            id: "t2".into(),
+            url: "https://other.example/".into(),
+            active: true,
+            ..Default::default()
+        },
+    ];
+    let host: Arc<dyn BrowserHost> = Arc::new(StubBrowser {
+        tabs: tabs.clone(),
+        opened: tabs[1].clone(),
+    });
+    assert_eq!(
+        close_page(Some(&host), "t1").expect("closes"),
+        vec![tabs[1].clone()]
+    );
+    // No trimming: Go passes `body.tab` to the session as read from the body.
+    assert_eq!(
+        close_page(Some(&host), " t1 ")
+            .expect_err("a padded id is not the tab")
+            .code,
+        CODE_BROWSER_NO_TAB
+    );
 }
