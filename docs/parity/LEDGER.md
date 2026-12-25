@@ -757,21 +757,19 @@ Counts, as reported by cargo xtask parity --check: 719 rows -- done 689,
 deferred 23, wip 7, todo 0. The deferred count is the release-line debt: each
 such row names its target release in Evidence.
 
-The CLI contract is frozen in docs/contracts/cli.md (rows CLI-001..CLI-050).
-The config contract is frozen in docs/contracts/config.md (rows
-CONFIG-001..CONFIG-035). The HTTP contract is frozen in
-docs/contracts/http.md (rows ROUTE-001..ROUTE-033). The SSE event
-contract is frozen in docs/contracts/sse.md (rows SSE-001..SSE-022). The
-ACP contract is frozen in docs/contracts/acp.md (rows ACP-001..ACP-046).
-The MCP client contract is frozen in docs/contracts/mcp.md (rows
-MCP-001..MCP-038). The extension v2 contract is
-frozen in docs/contracts/ext.md (rows EXT-001..EXT-046). The state/SQLite
-contract is frozen in docs/contracts/state.md (rows STATE-001..STATE-030).
-The tools contract is frozen in docs/contracts/tools.md (rows
-TOOL-001..TOOL-057). The host handshake contract is frozen in
-docs/contracts/host.md (rows HOST-001..HOST-038). The paths and
-environment contract is frozen in docs/contracts/paths.md (rows
-PATHS-001..PATHS-036). All M1 contract inventories are now frozen.
+- The CLI contract is frozen in docs/contracts/cli.md (rows CLI-001..CLI-050).
+- The config contract is frozen in docs/contracts/config.md (rows CONFIG-001..CONFIG-035).
+- The HTTP contract is frozen in docs/contracts/http.md (rows ROUTE-001..ROUTE-033).
+- The SSE event contract is frozen in docs/contracts/sse.md (rows SSE-001..SSE-022).
+- The ACP contract is frozen in docs/contracts/acp.md (rows ACP-001..ACP-046).
+- The MCP client contract is frozen in docs/contracts/mcp.md (rows MCP-001..MCP-038).
+- The extension v2 contract is frozen in docs/contracts/ext.md (rows EXT-001..EXT-046).
+- The state/SQLite contract is frozen in docs/contracts/state.md (rows STATE-001..STATE-030).
+- The tools contract is frozen in docs/contracts/tools.md (rows TOOL-001..TOOL-057).
+- The host handshake contract is frozen in docs/contracts/host.md (rows HOST-001..HOST-038).
+- The paths and environment contract is frozen in docs/contracts/paths.md (rows PATHS-001..PATHS-036).
+
+All M1 contract inventories are now frozen.
 
 ## Conventions
 
