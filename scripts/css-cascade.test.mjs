@@ -17,6 +17,7 @@ import {
   overlapTier,
   parseDeclarations,
   runRepo,
+  sameCascadedProperty,
   specificity,
 } from "./css-cascade.mjs";
 
@@ -149,6 +150,30 @@ test("a sheet-order-blind comparator gets the position-decided fixtures wrong", 
   assert.equal(naiveLayer.inert, true);
 });
 
+test("negative control: a later shorthand competes with an earlier longhand", () => {
+  // `studio.css:862 padding-left` is the unit the prop-string model read as
+  // inert; the same selector carries a later `padding` shorthand that wins the
+  // moment the knob is dropped, so the shorthand must enter the pool.
+  const row = fixture([
+    { file: "a.css", layer: "legacy", css: ".x { padding-left: 34px !important }\n.x { padding: 0 }\n" },
+  ], "a.css");
+  assert.equal(row.outcome, "CONFLICTS_WITHIN_SHEET");
+  assert.equal(row.competitor, "a.css:2#0");
+  assert.notEqual(row.inert, true);
+});
+
+test("negative control: a design-layer shorthand blocks a legacy longhand", () => {
+  // `border` writes `border-style`, so a legacy `.flow .opt-other` keeps its
+  // !important against a later design-layer border, not against sheet position.
+  const row = fixture([
+    { file: "l.css", layer: "legacy", css: ".o { border-style: dashed !important }\n" },
+    { file: "d.css", layer: "design", css: ".o { border: 1px solid }\n" },
+  ], "l.css");
+  assert.equal(row.outcome, "SUPPRESSES_LATER");
+  assert.equal(row.laterFlip, true);
+  assert.notEqual(row.inert, true);
+});
+
 test("specificity and overlap tiers follow the documented shape", () => {
   assert.deepEqual(specificity("#a.b c:nth-of-type(2)"), [1, 2, 1]);
   assert.deepEqual(specificity(":where(#zz) .y"), [0, 1, 0]);
@@ -158,6 +183,11 @@ test("specificity and overlap tiers follow the documented shape", () => {
   assert.equal(overlapTier("button", ".x"), "weak");
   assert.equal(overlapTier("#one", "#two"), "none");
   assert.equal(overlapTier("*", ".x"), "strong");
+  assert.ok(sameCascadedProperty("border", "border-style"));
+  assert.ok(sameCascadedProperty("padding-inline", "padding-left"));
+  assert.ok(sameCascadedProperty("all", "z-index"));
+  assert.ok(!sameCascadedProperty("padding", "margin"));
+  assert.ok(!sameCascadedProperty("border-color", "border-style"));
 });
 
 test("the repo inventory decides all 94 units with a named competitor where it claims conflict", () => {
@@ -173,11 +203,24 @@ test("the repo inventory decides all 94 units with a named competitor where it c
     if (r.outcome === "SUPPRESSES_LATER") assert.ok(r.inert === true || r.laterFlip === true);
   }
   const earlier = rows.filter((r) => r.outcome === "SUPPRESSES_EARLIER");
-  // The standing belief was that these units suppress EARLIER sheets. If a
-  // future change makes one appear, this fails and the belief must be
-  // re-adjudicated rather than re-assumed.
-  assert.equal(earlier.length, 0, `units suppressing earlier sheets: ${earlier.map((r) => `${r.file}:${r.line}`).join(", ")}`);
+  // Sheet position is not what makes these units load-bearing; one is decided
+  // against an EARLIER sheet, and only because `animation` writes
+  // `animation-play-state`. Any new entry here means the layer-ranked reading
+  // below has to be re-adjudicated rather than re-assumed.
+  assert.deepEqual(
+    earlier.map((r) => `${r.file}:${r.line}<${r.competitor}`),
+    ["GUI/desktop-tauri/src/styles/studio.css:863<GUI/desktop-tauri/src/styles/app.css:3927#2"],
+    "units suppressing an earlier sheet",
+  );
   const inert = rows.filter((r) => r.inert);
+  // Nothing in the recorded budget is provably inert: every unit names a
+  // competitor that wins the moment the knob is dropped. A unit landing here is
+  // debt that can be paid, so the pull request deletes it instead of pinning it.
+  assert.deepEqual(
+    inert.map((r) => `${r.file}:${r.line}#${r.prop}`),
+    [],
+    "inert !important units must be removed rather than recorded",
+  );
   const laterFlips = rows.filter((r) => r.laterFlip).length;
   const conflicts = rows.filter((r) => r.outcome === "CONFLICTS_WITHIN_SHEET").length;
   const unresolved = rows.filter((r) => r.outcome === "UNRESOLVED").length;
