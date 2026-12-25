@@ -26,6 +26,9 @@ pub type ConnectFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Arc<dyn EstablishedSession>, DialError>> + Send + 'a>>;
 pub type SubsystemFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Box<dyn ByteStream>, SubsystemError>> + Send + 'a>>;
+pub type KeepaliveFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<(), crate::error::KeepaliveMiss>> + Send + 'a>>;
+pub type LostFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// The byte stream a handshake runs over: a direct TCP connection or a
 /// channel forwarded through the previous hop.
@@ -65,6 +68,22 @@ pub trait EstablishedSession: Send + Sync {
     /// runs, and `None` says there is no SSH transport behind this session.
     fn ssh(&self) -> Option<&SessionHandle> {
         None
+    }
+
+    /// One `keepalive@openssh.com` global request with `want_reply = true`, and
+    /// the typed reason it did not come back answered. Go's `keepaliveOK`
+    /// (client.go:530); the watch loop decides what a miss costs, never the
+    /// wording. A session lending no handle says so rather than claiming the far
+    /// side refused.
+    fn keepalive<'a>(&'a self) -> KeepaliveFuture<'a> {
+        Box::pin(async { Err(crate::error::KeepaliveMiss::NoHandle) })
+    }
+
+    /// Resolves when the transport ends of its own accord, which is Go's
+    /// `cl.Wait()` returning (client.go:501-504). A session with no way to learn
+    /// that never resolves, and its watch falls back on probe misses.
+    fn lost(&self) -> LostFuture<'_> {
+        Box::pin(std::future::pending())
     }
 
     /// One session channel with `name` claimed as a subsystem, as the same byte
