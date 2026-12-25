@@ -340,6 +340,25 @@ fn load_recorded(root: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether the read of the recorded table can be trusted, judged from its shape: a real
+/// read carries rows and one row per code. The row count proves nothing — retiring an
+/// orphan whose producer landed shrinks it by design, and a row lost by accident is
+/// separately named as an unrecorded orphan.
+fn orphan_read_defect(rows: &[String]) -> Option<String> {
+    if rows.is_empty() {
+        return Some(format!(
+            "{ORPHAN_TABLE} is unreadable, so the reverse direction has no recorded \
+                debt to compare against"
+        ));
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let duplicate = rows.iter().find(|row| !seen.insert(row.as_str()))?;
+    Some(format!(
+        "{ORPHAN_TABLE} records \"{duplicate}\" twice, so a row the anchors lost reads \
+            exactly like a row the burn-down retired"
+    ))
+}
+
 fn broken(path: &str, detail: String) -> Finding {
     Finding {
         file: path.to_string(),
@@ -439,16 +458,11 @@ pub fn check(root: &Path, files: &[String]) -> Vec<Finding> {
     let Some(said) = said else {
         return Vec::new();
     };
-    let recorded: BTreeSet<String> = load_recorded(root).into_iter().collect();
-    if recorded.is_empty() {
-        return vec![broken(
-            ORPHAN_TABLE,
-            format!(
-                "{ORPHAN_TABLE} is unreadable, so the reverse direction has no recorded \
-                    debt to compare against"
-            ),
-        )];
+    let rows = load_recorded(root);
+    if let Some(defect) = orphan_read_defect(&rows) {
+        return vec![broken(ORPHAN_TABLE, defect)];
     }
+    let recorded: BTreeSet<String> = rows.into_iter().collect();
     intersection(&declared, &said, &producers, &recorded)
 }
 
@@ -630,18 +644,21 @@ mod tests {
             &strip_comments(&fs::read_to_string(root.join(REFUSE_TABLE)).unwrap()),
             REFUSE_TABLE,
         );
+        // The declared side is the producer vocabulary: it grows as codes land, so a floor
+        // under it is a read check, unlike the recorded table's shrinking row count.
         assert!(
             declared.len() > 250,
             "only {} declared codes read",
             declared.len()
         );
-        let recorded = load_recorded(&root);
+        // What makes a clean run mean something on the recorded side is the read's shape,
+        // never its size: burn-down retires rows until the table reaches zero.
+        let rows = load_recorded(&root);
         assert!(
-            recorded.len() > 300,
-            "only {} orphans recorded",
-            recorded.len()
+            orphan_read_defect(&rows).is_none(),
+            "the recorded read is not a credible read"
         );
-        assert_eq!(recorded_count(&root), recorded.len());
+        assert_eq!(recorded_count(&root), rows.len());
     }
 
     /// The rule's own universe for a real-tree read: the crate sources, from disk.
@@ -670,5 +687,148 @@ mod tests {
         }
         out.sort();
         out
+    }
+
+    fn orphans(count: usize) -> Vec<String> {
+        (0..count)
+            .map(|index| format!("orph.code_{index}"))
+            .collect()
+    }
+
+    fn write(root: &Path, rel: &str, content: &str) {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    /// A tree whose three reads agree: `orphans` are worded, `landed` among them also have a
+    /// producer, and `rows` are recorded — so the rule can be judged at a size the real
+    /// table need never be.
+    fn written_root(
+        tag: &str,
+        orphans: &[String],
+        landed: &[String],
+        rows: &[String],
+    ) -> (std::path::PathBuf, Vec<String>) {
+        let root = std::env::temp_dir().join(format!("xtask-refusal-{tag}"));
+        let _ = fs::remove_dir_all(&root);
+        let mut declared = String::new();
+        for index in 0..200 {
+            declared.push_str(&format!(
+                "pub const R{index}: &str = \"gen.code_{index}\";\n"
+            ));
+        }
+        let mut produced = String::new();
+        for index in 0..500 {
+            produced.push_str(&format!(
+                "pub const P{index}: &str = \"prod.code_{index}\";\n"
+            ));
+        }
+        for (index, code) in landed.iter().enumerate() {
+            produced.push_str(&format!("pub const L{index}: &str = \"{code}\";\n"));
+        }
+        let mut said = String::from("const SAID: Record<string, string> = {\n");
+        let worded = (0..200)
+            .map(|index| format!("gen.code_{index}"))
+            .chain((0..500).map(|index| format!("prod.code_{index}")))
+            .chain(orphans.iter().cloned());
+        for code in worded {
+            said.push_str(&format!("  \"{code}\": \"k.{code}\",\n"));
+        }
+        said.push_str("};\n");
+        let body = rows
+            .iter()
+            .map(|code| format!("  \"{code}\","))
+            .collect::<Vec<_>>()
+            .join("\n");
+        write(&root, REFUSE_TABLE, &declared);
+        write(&root, "Core/crates/kernel/src/lib.rs", &produced);
+        write(&root, SAID_TABLE, &said);
+        write(&root, ORPHAN_TABLE, &format!("[\n{body}\n]\n"));
+        let files = vec![
+            REFUSE_TABLE.to_string(),
+            "Core/crates/kernel/src/lib.rs".to_string(),
+        ];
+        (root, files)
+    }
+
+    #[test]
+    fn a_burned_down_orphan_table_is_a_clean_read_at_any_size() {
+        let owed = orphans(302);
+        let (root, files) = written_root("burned-full", &owed, &[], &owed);
+        let held = check(&root, &files);
+        assert!(held.is_empty(), "a consistent table owes nothing: {held:?}");
+
+        // Three producers landed and three rows retired: the same worded keys, three rows
+        // fewer recorded — exactly the shape a burn-down wave leaves behind.
+        let landed = owed[owed.len() - 3..].to_vec();
+        let kept = &owed[..owed.len() - 3];
+        let (shrunk, shrunk_files) = written_root("burned-short", &owed, &landed, kept);
+        let verdict = check(&shrunk, &shrunk_files);
+        assert!(
+            verdict.is_empty(),
+            "retiring rows must not read as a broken gate: {verdict:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&shrunk);
+    }
+
+    #[test]
+    fn a_row_dropped_from_the_table_is_named_as_an_unrecorded_orphan() {
+        let owed = orphans(40);
+        let kept = &owed[..37];
+        let (root, files) = written_root("dropped-row", &owed, &[], kept);
+        let findings = check(&root, &files);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(
+            findings.len(),
+            3,
+            "each lost row is its own finding: {findings:?}"
+        );
+        for index in 37..40 {
+            let code = format!("orph.code_{index}");
+            assert!(
+                findings.iter().any(|f| f.message.contains(&code)),
+                "{code} was dropped without being named"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folded_orphan_table_reports_the_read_broken() {
+        let owed = orphans(40);
+        let mut rows = owed.clone();
+        let repeated = rows[7].clone();
+        rows.push(repeated);
+        let (root, files) = written_root("folded", &owed, &[], &rows);
+        let findings = check(&root, &files);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(
+            findings.len(),
+            1,
+            "the shape, not the size, is the hole: {findings:?}"
+        );
+        assert_eq!(findings[0].file, ORPHAN_TABLE);
+        assert!(
+            findings[0].message.contains("twice")
+                && findings[0].message.contains("burn-down retired"),
+            "the finding must name what the read can no longer prove: {}",
+            findings[0].message
+        );
+    }
+
+    #[test]
+    fn an_empty_orphan_table_still_reports_itself_broken() {
+        let owed = orphans(40);
+        let (root, files) = written_root("emptied", &owed, &[], &[]);
+        let findings = check(&root, &files);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].file, ORPHAN_TABLE);
+        assert!(
+            findings[0].message.contains("is unreadable"),
+            "{}",
+            findings[0].message
+        );
     }
 }
