@@ -26,5 +26,6 @@ pub mod knownhosts_managed;
 pub mod pool;
 pub mod sftpfs;
 pub mod sshconfig;
+pub mod supervise;
 pub mod target;
 pub mod volume;

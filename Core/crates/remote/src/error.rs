@@ -314,3 +314,22 @@ pub enum DialError {
         source: Box<DialError>,
     },
 }
+
+/// Why a supervised connect did not hand back a usable link. `Failed` carries the
+/// dial's own class rather than restating it, so the caller tells an authentication
+/// refusal from a dropped socket by variant. Go answers the same three states with
+/// `errors.New("remote: client closed")`, `ctx.Err()` and the dial error
+/// (client.go:368, :378, :447).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LifecycleExit {
+    /// The supervisor was closed, so it dials nothing further.
+    #[error("remote: client closed")]
+    Closed,
+    /// The caller stopped waiting; Go returns the context's own error.
+    #[error("remote: the caller stopped waiting")]
+    Cancelled,
+    /// The dial refused. An unrecoverable refusal and a transient first failure share
+    /// this arm and differ only in the source they carry.
+    #[error("remote: {source}")]
+    Failed { source: Box<DialError> },
+}
