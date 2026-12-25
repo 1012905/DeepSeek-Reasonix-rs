@@ -9,7 +9,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use reasonix_contract::provider::Message;
+use reasonix_contract::provider::{Message, Role};
 
 use super::dag::{DagError, load_session_dag_tail_with_limits};
 use super::eventlog::SessionReplayLimits;
@@ -104,11 +104,68 @@ pub fn load_session_tail_with_limits(
     Err(io::Error::from(io::ErrorKind::NotFound).into())
 }
 
+/// Tells the model, in the first user message it will see, that earlier turns
+/// were not carried over (Go `noteOmittedHistory`). The bracketed sentence
+/// persists inside the transcript, so it is copied byte for byte.
+pub fn note_omitted_history(messages: &mut [Message], dropped: usize) {
+    let Some(message) = messages
+        .iter_mut()
+        .find(|message| message.role == Role::USER)
+    else {
+        return;
+    };
+    message.content = format!(
+        "[Host note: this conversation continues from its most recent part; {dropped} earlier \
+         messages were too large to carry over and are not shown to you.]\n\n{}",
+        message.content
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sessionstore::eventlog::test_support::tempdir;
     use std::fs;
+
+    fn message(role: Role, content: &str) -> Message {
+        Message {
+            role,
+            content: content.to_owned(),
+            ..Message::default()
+        }
+    }
+
+    #[test]
+    fn the_host_note_prefixes_the_first_user_message_with_the_exact_bytes() {
+        let mut msgs = vec![
+            message(Role::SYSTEM, "sys"),
+            message(Role::USER, "first"),
+            message(Role::ASSISTANT, "mid"),
+            message(Role::USER, "second"),
+        ];
+        note_omitted_history(&mut msgs, 7);
+        assert_eq!(
+            msgs[1].content,
+            "[Host note: this conversation continues from its most recent part; 7 earlier \
+             messages were too large to carry over and are not shown to you.]\n\nfirst"
+        );
+        assert_eq!(msgs[0].content, "sys");
+        assert_eq!(msgs[2].content, "mid");
+        assert_eq!(msgs[3].content, "second");
+        let noted = msgs
+            .iter()
+            .filter(|msg| msg.content.starts_with("[Host note:"))
+            .count();
+        assert_eq!(noted, 1, "the note is written exactly once");
+    }
+
+    #[test]
+    fn a_tail_without_a_user_message_carries_no_note() {
+        let mut msgs = vec![message(Role::SYSTEM, "sys"), message(Role::ASSISTANT, "a")];
+        note_omitted_history(&mut msgs, 3);
+        assert_eq!(msgs[0].content, "sys");
+        assert_eq!(msgs[1].content, "a");
+    }
 
     fn transcript(dir: &Path) -> PathBuf {
         let path = dir.join("s.jsonl");
