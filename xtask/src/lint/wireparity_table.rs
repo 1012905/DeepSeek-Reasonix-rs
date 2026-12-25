@@ -2677,8 +2677,8 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: BOUNDARY,
         ts_type: "PeerReceipt",
     },
-    // `/rewind/undo` is unmounted the same way, and `available_undo` reaches no
-    // handler: only `RewindResult` rides a mounted answer.
+    // `GET /rewind/undo` is mounted and `checkpoint::RewindUndo` carries the
+    // mirror's three names, so only the declared move into `READY` is owed.
     PendingRow {
         go_file: "internal/state/checkpoint/types.go",
         go_type: "RewindUndo",
