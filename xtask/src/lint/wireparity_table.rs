@@ -2650,6 +2650,39 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/git/repos"),
     },
+    ReadyPair {
+        go_file: "internal/frontend/serve/changes.go",
+        go_type: "gitHistoryView",
+        ts_file: WORKSPACE,
+        ts_type: "GitHistory",
+        rust_file: "Core/crates/serve/src/workspace_git.rs",
+        rust_type: "HistoryView",
+        reason: "the history lane's page (GET /workspace/git/log)",
+        fields: None,
+        emitter: route("/workspace/git/log"),
+    },
+    ReadyPair {
+        go_file: "internal/platform/gitstatus/history.go",
+        go_type: "Commit",
+        ts_file: WORKSPACE,
+        ts_type: "GitCommit",
+        rust_file: "Core/crates/platform/src/git/history.rs",
+        rust_type: "Commit",
+        reason: "one lane of the history page (GET /workspace/git/log)",
+        fields: None,
+        emitter: route("/workspace/git/log"),
+    },
+    ReadyPair {
+        go_file: "internal/platform/gitpush/plan.go",
+        go_type: "Plan",
+        ts_file: WORKSPACE,
+        ts_type: "PushPlan",
+        rust_file: "Core/crates/platform/src/git/gitpush.rs",
+        rust_type: "Plan",
+        reason: "the push preview's answer and the confirm's body (GET+POST /git/push)",
+        fields: None,
+        emitter: route("/git/push"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2804,18 +2837,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "AskAnswer",
         ts_file: WIRE,
         ts_type: "AskAnswer",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/changes.go",
-        go_type: "gitHistoryView",
-        ts_file: WORKSPACE,
-        ts_type: "GitHistory",
-    },
-    PendingRow {
-        go_file: "internal/platform/gitstatus/history.go",
-        go_type: "Commit",
-        ts_file: WORKSPACE,
-        ts_type: "GitCommit",
     },
     // The only goal-runtime shape the kernel serialises is the ACP extension's
     // (acp/status.rs:44), a different boundary; no serve route answers this
@@ -3110,12 +3131,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "File",
         ts_file: WORKSPACE,
         ts_type: "CommitFile",
-    },
-    PendingRow {
-        go_file: "internal/platform/gitpush/plan.go",
-        go_type: "Plan",
-        ts_file: WORKSPACE,
-        ts_type: "PushPlan",
     },
     PendingRow {
         go_file: "internal/platform/gitpush/push.go",
