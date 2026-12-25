@@ -321,6 +321,21 @@ impl Manager {
         out.dedup();
         out
     }
+
+    /// Takes back a rule a prompt allowed, or every rule when `rule` is empty.
+    /// Drops each pair deriving the rule, since a kept pair would keep both the
+    /// listing and the allowance (Go: `revokeSessionGrant`). Counts pairs.
+    fn revoke_session_grant(&mut self, rule: &str) -> usize {
+        let before = self.grants.len();
+        if rule.is_empty() {
+            self.grants.clear();
+        } else {
+            self.grants.retain(|(tool, subject)| {
+                reasonix_safety::permission::session_grant_rule_for_scope(tool, subject) != rule
+            });
+        }
+        before - self.grants.len()
+    }
 }
 
 fn random_prefix() -> String {
@@ -606,6 +621,16 @@ impl ApprovalBroker {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .session_grants()
+    }
+
+    /// Takes back a rule a prompt allowed for this session alone, or every one
+    /// of them when `rule` is empty, answering how many grants it removed
+    /// (Go: `Controller.RevokeSessionGrant`).
+    pub fn revoke_session_grant(&self, rule: &str) -> usize {
+        self.manager
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .revoke_session_grant(rule)
     }
 
     /// Subscribes a client and reads the pending prompts as one handoff (Go
