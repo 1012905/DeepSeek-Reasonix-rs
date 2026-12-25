@@ -300,6 +300,70 @@ fn a_message_validates_its_identity_size_and_body() {
     );
 }
 
+/// `boundary.ts`' `PeerReceipt` and the `PeerView` it carries: the send answer
+/// names the id and the destination peer, and a peer with no project omits the
+/// field rather than sending the empty string the panel would print.
+#[test]
+fn the_receipt_view_serializes_under_the_shell_mirror_names() {
+    use reasonix_session::peers::views::{PeerReceiptView, PeerRow};
+    let receipt = PeerReceiptView {
+        id: "m-7".to_owned(),
+        to: PeerRow {
+            key: "s-x".to_owned(),
+            title: "other session".to_owned(),
+            project: String::new(),
+        },
+    };
+    let wire = serde_json::to_string(&receipt).unwrap();
+    assert_eq!(
+        wire,
+        r#"{"id":"m-7","to":{"key":"s-x","title":"other session"}}"#,
+        "{wire}"
+    );
+    let filled = PeerReceiptView {
+        to: PeerRow {
+            key: "s-x".to_owned(),
+            title: "other session".to_owned(),
+            project: "ws".to_owned(),
+        },
+        ..receipt.clone()
+    };
+    assert_eq!(
+        serde_json::to_string(&filled).unwrap(),
+        r#"{"id":"m-7","to":{"key":"s-x","title":"other session","project":"ws"}}"#
+    );
+    assert_eq!(
+        serde_json::from_str::<PeerReceiptView>(&wire).unwrap(),
+        receipt,
+        "the view round-trips, so a mount can read back what it served"
+    );
+
+    // The mirror is produced by the directory rather than only declarable: what a
+    // real send answers with converts into the row the panel shows.
+    let tmp = fixture();
+    let spool = open_spool(&tmp.path().join("receipt-peers"));
+    let me = PeerMail::open(PeerMailInput {
+        spool: spool.clone(),
+        session_path: "/state/sessions/me.jsonl".to_owned(),
+        title: "mine".to_owned(),
+        project: "proj".to_owned(),
+        standby: false,
+    });
+    me.publish().unwrap();
+    spool
+        .publish_live(&live("s-target", "target", now_rfc3339(), "hold"))
+        .unwrap();
+    let sent = me.send_peer_message("target", "the build is red").unwrap();
+    let view = PeerReceiptView::from(&sent);
+    assert_eq!(view.id, sent.id);
+    assert_eq!(
+        (view.to.key.as_str(), view.to.title.as_str()),
+        ("s-target", "target"),
+        "the receipt names the peer it resolved, not the text the user typed"
+    );
+    std::mem::drop(me);
+}
+
 /// Go `Dir.Ack` then `Dir.Seen`, across a fresh `Open` of the same root: the
 /// taken-in id outlives the process, and the file is gone.
 #[test]

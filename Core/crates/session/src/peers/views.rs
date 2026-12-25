@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use reasonix_tools::builtin::peer::PeerView;
+use reasonix_tools::builtin::peer::{PeerReceipt, PeerView};
 
 use crate::peers::threads::PeerThread;
 
@@ -94,6 +94,23 @@ impl From<&PeerView> for PeerRow {
             key: p.key.clone(),
             title: p.title.clone(),
             project: p.project.clone(),
+        }
+    }
+}
+
+/// Says a message reached the receiver's spool, not that it was read (Go
+/// `tool.PeerReceipt`). The tools return prose; this is what a panel shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerReceiptView {
+    pub id: String,
+    pub to: PeerRow,
+}
+
+impl From<&PeerReceipt> for PeerReceiptView {
+    fn from(r: &PeerReceipt) -> Self {
+        Self {
+            id: r.id.clone(),
+            to: PeerRow::from(&r.to),
         }
     }
 }

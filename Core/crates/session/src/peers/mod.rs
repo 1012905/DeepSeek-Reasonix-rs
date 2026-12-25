@@ -32,7 +32,9 @@ pub use mail::{
 };
 pub use spool::{Spool, SpoolError};
 pub use threads::{PeerThread, PeerThreadState, threads_from};
-pub use views::{PeerHeldView, PeerProject, PeerRow, PeerSwitches, PeersSettings, PeersState};
+pub use views::{
+    PeerHeldView, PeerProject, PeerReceiptView, PeerRow, PeerSwitches, PeersSettings, PeersState,
+};
 
 use crate::seams::PeerDirectoryPort;
 
