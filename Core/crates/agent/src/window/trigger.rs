@@ -119,6 +119,13 @@ impl Window {
         self.probe.window()
     }
 
+    /// The capacity share this session was assembled with (Go: the agent's
+    /// `compactRatio`). Raw on purpose: a zero means nobody declared one, which
+    /// is not the fallback `capacity_compact_trigger` substitutes.
+    pub fn compact_ratio(&self) -> f64 {
+        self.config.compact_ratio
+    }
+
     /// Records a provider-counted prompt size as a lower bound on the
     /// window. It applies the same trust rule as prompt calibration: an
     /// estimate is our own arithmetic (Go: `noteAcceptedPromptTokens`).

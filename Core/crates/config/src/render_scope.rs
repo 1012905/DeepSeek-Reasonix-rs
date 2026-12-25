@@ -25,7 +25,7 @@ use crate::plugin::PluginEntry;
 use crate::provider::ProviderEntry;
 use crate::sandbox::{PermissionsSection, SandboxSection};
 use crate::toml_lex::{quote_toml_string, render_toml_key_part};
-use crate::tools::ToolsSection;
+use crate::tools::{ShellSection, ToolsSection};
 use crate::ui::UiSection;
 
 /// Which config file a render targets (`render.go:36-51`).
@@ -245,7 +245,7 @@ pub fn render_toml_project_delta(c: &Config) -> String {
     render_ui_delta(&mut out, &c.ui, &defaults.ui);
     render_agent_delta(&mut out, &c.agent, &defaults.agent, false);
     render_providers_delta(&mut out, &c.providers, &defaults.providers);
-    render_tools_delta(&mut out, &c.tools, &defaults.tools);
+    render_tools_delta(&mut out, &c.tools, &defaults.tools, false);
     render_permissions_delta(&mut out, &c.permissions, &defaults.permissions);
     render_sandbox_delta(&mut out, &c.sandbox, &defaults.sandbox);
     render_plugins_delta(&mut out, &c.plugins);
@@ -902,7 +902,7 @@ fn render_any_value(value: &toml::Value) -> Option<String> {
     }
 }
 
-fn render_tools_delta(buf: &mut String, c: &ToolsSection, d: &ToolsSection) {
+fn render_tools_delta(buf: &mut String, c: &ToolsSection, d: &ToolsSection, user: bool) {
     let mut section = String::new();
     if !c.enabled.is_empty() && c.enabled != d.enabled {
         section.push_str(&format!("enabled = {}\n", render_string_array(&c.enabled)));
@@ -982,6 +982,38 @@ fn render_tools_delta(buf: &mut String, c: &ToolsSection, d: &ToolsSection) {
                 "{} = {}\n",
                 render_toml_key_part(name),
                 quote_toml_string(mode)
+            ));
+        }
+        buf.push('\n');
+    }
+    // `render.go:542-553`: the delta compares prefer/path only. Args and env are
+    // the user's alone, so a project file never carries them.
+    render_shell_delta(buf, &c.shell, &d.shell, user);
+}
+
+fn render_shell_delta(buf: &mut String, c: &ShellSection, d: &ShellSection, user: bool) {
+    let mut shell = String::new();
+    if c.prefer != d.prefer {
+        shell.push_str(&format!("prefer = {}\n", quote_toml_string(&c.prefer)));
+    }
+    if c.path != d.path {
+        shell.push_str(&format!("path = {}\n", quote_toml_string(&c.path)));
+    }
+    if user && !c.args.is_empty() {
+        shell.push_str(&format!("args = {}\n", render_string_array(&c.args)));
+    }
+    if !shell.is_empty() {
+        buf.push_str("[tools.shell]\n");
+        buf.push_str(&shell);
+        buf.push('\n');
+    }
+    if user && !c.env.is_empty() {
+        buf.push_str("[tools.shell.env]\n");
+        for (name, value) in &c.env {
+            buf.push_str(&format!(
+                "{} = {}\n",
+                render_toml_key_part(name),
+                quote_toml_string(value)
             ));
         }
         buf.push('\n');
@@ -1643,7 +1675,7 @@ pub fn render_toml_for_scope(
     // render carries all three (render.go:188-192).
     if scope != RenderScope::Project {
         render_agent_delta(&mut out, &c.agent, &defaults.agent, true);
-        render_tools_delta(&mut out, &c.tools, &defaults.tools);
+        render_tools_delta(&mut out, &c.tools, &defaults.tools, true);
         render_permissions_delta(&mut out, &c.permissions, &defaults.permissions);
     }
     out
@@ -2426,6 +2458,34 @@ mod tests {
         assert!(full.contains("recall_max_chars = 3000"));
         assert!(!full.contains("# proactive = \"ask\""));
         assert!(render_toml_project_delta(&changed).trim().is_empty());
+    }
+
+    /// `[tools.shell]` decoded but never rendered, so a pane that pinned the
+    /// interpreter saved a file the next read contradicted (`render.go:542-553`).
+    #[test]
+    fn a_shell_pin_renders_and_a_project_delta_keeps_the_user_keys_out() {
+        let mut c = Config::default();
+        c.tools.shell.prefer = "pwsh".to_owned();
+        c.tools.shell.path = "C:/Program Files/PowerShell/7/pwsh.exe".to_owned();
+        c.tools.shell.args = vec!["-NoProfile".to_owned()];
+        c.tools.shell.env.insert("LANG".to_owned(), "C".to_owned());
+
+        let user = render_toml_for_scope(&c, RenderScope::User, "/u/config.toml");
+        assert!(user.contains("[tools.shell]\n"), "{user}");
+        assert!(user.contains("prefer = \"pwsh\""), "{user}");
+        assert!(user.contains("args = [\"-NoProfile\"]"), "{user}");
+        assert!(user.contains("[tools.shell.env]\nLANG = \"C\""), "{user}");
+
+        // Args and env are the user's alone: a project file that carried them
+        // would let a repository pick the interpreter its own commands run in.
+        let delta = render_toml_project_delta(&c);
+        assert!(delta.contains("prefer = \"pwsh\""), "{delta}");
+        assert!(delta.contains("[tools.shell]\n"), "{delta}");
+        assert!(
+            !delta.contains("-NoProfile"),
+            "args reached a project: {delta}"
+        );
+        assert!(!delta.contains("LANG"), "env reached a project: {delta}");
     }
 
     #[test]

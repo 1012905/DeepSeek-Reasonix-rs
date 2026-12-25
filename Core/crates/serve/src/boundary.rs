@@ -17,8 +17,12 @@ use axum::routing::get;
 use serde::{Deserialize, Serialize};
 
 use reasonix_config::Config;
+use reasonix_config::MutatorError;
 use reasonix_config::RootEnv;
 use reasonix_config::root_load::{LoadForRootOptions, load_for_root};
+use reasonix_safety::sandbox::shell::{Shell as HostShell, ShellKind as HostShellKind};
+use reasonix_tools::builtin::descriptor_from_shell;
+use reasonix_tools::shell::ShellName;
 
 use crate::refuse::{self, Reason, read_lenient_bounded, refuse_response, save_refusal};
 use crate::router::{RouterState, write_json};
@@ -83,6 +87,10 @@ pub(crate) fn boundary_routes() -> Router<RouterState> {
             get(read_present_files)
                 .post(save_present_files)
                 .fallback(wrong_method),
+        )
+        .route(
+            "/shell",
+            get(read_shell).post(save_shell).fallback(wrong_method),
         )
         .route(
             "/browser-tools",
@@ -646,4 +654,179 @@ async fn save_present_files(State(state): State<RouterState>, request: Request) 
         Ok(()) => write_json(&present_files_view(&config, path)),
         Err(error) => save_refusal(refuse::PRESENT_FILES_SAVE_FAILED, &error),
     }
+}
+
+// ---------------------------------------------------------------------------
+// /shell (Go shell.go:10-11)
+// ---------------------------------------------------------------------------
+
+/// Go `control.ShellOption` (`shell.go:14-22`): one interpreter this machine has.
+/// The identity comes from the descriptor a run would carry, never from the word
+/// in the file, and `prefer` is the value `set_shell` takes back to select it.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShellOptionView {
+    name: String,
+    path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    supports_and_and: bool,
+    prefer: &'static str,
+}
+
+/// Go `control.ShellSettings` (`shell.go:28-42`). `effective` is what a command is
+/// handed to now, which no assembly in this build takes from `[tools.shell]`
+/// (`confine_bash` reads `Spec::shell`): a stored pin stays in `prefer` and `path`
+/// rather than being shown as the live interpreter.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShellView {
+    prefer: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    path: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    args: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    argv: Vec<String>,
+    effective: ShellOptionView,
+    auto: ShellOptionView,
+    options: Vec<ShellOptionView>,
+    platform: String,
+}
+
+/// Go `shellOption` (`shell.go:140-155`): only PowerShell answers its own
+/// selection word, so a Git Bash row keeps `bash` as its `prefer`.
+fn shell_option(shell: &HostShell) -> ShellOptionView {
+    let descriptor = descriptor_from_shell(shell);
+    ShellOptionView {
+        name: descriptor
+            .shell
+            .map(|name| name.as_str().to_owned())
+            .unwrap_or_default(),
+        path: shell.path.clone(),
+        version: descriptor
+            .shell_version
+            .map(|version| version.as_str().to_owned()),
+        supports_and_and: descriptor.supports_and_and,
+        prefer: match descriptor.shell {
+            Some(ShellName::Pwsh) => "pwsh",
+            Some(ShellName::PowerShell) => "powershell",
+            _ => "bash",
+        },
+    }
+}
+
+/// The interpreters the bash tool could be handed. Go lists what
+/// `sandbox.DetectShells()` finds; this build's installed-interpreter probe is the
+/// terminal one, so a `cmd`, `wsl`, `zsh` or `fish` row is dropped: `set_shell`
+/// has no word for it, and offering one draws a button that saves a refusal.
+fn shell_options() -> Vec<ShellOptionView> {
+    reasonix_platform::terminal::shells()
+        .into_iter()
+        .filter(|choice| matches!(choice.kind.as_str(), "bash" | "powershell" | "pwsh"))
+        .map(|choice| {
+            shell_option(&HostShell {
+                kind: if choice.kind == "bash" {
+                    HostShellKind::Bash
+                } else {
+                    HostShellKind::PowerShell
+                },
+                path: choice.path,
+                launcher_args: choice.args.unwrap_or_default().join("\0"),
+                ..HostShell::default()
+            })
+        })
+        .collect()
+}
+
+/// Go `ShellSettings()` (`shell.go:47-77`): the declaration from the user file,
+/// the interpreter from the sandbox resolver. Go's `Argv` is the verified command
+/// line (`shell.go:66-68`), and the launcher probe that proves it has no
+/// counterpart here, so the line is reported from the resolution that stands.
+fn shell_view(config: &Config) -> ShellView {
+    let prefer = config.tools.shell.prefer.trim().to_lowercase();
+    let auto = reasonix_safety::sandbox::shell::resolve_shell();
+    let option = shell_option(&auto);
+    let launcher = auto.args();
+    let argv = if launcher.is_empty() {
+        Vec::new()
+    } else {
+        std::iter::once(auto.path.clone()).chain(launcher).collect()
+    };
+    ShellView {
+        prefer: if prefer.is_empty() {
+            String::from("auto")
+        } else {
+            prefer
+        },
+        path: config.tools.shell.path.trim().to_owned(),
+        args: config.tools.shell.args.clone(),
+        argv,
+        effective: option.clone(),
+        auto: option,
+        options: shell_options(),
+        platform: descriptor_from_shell(&auto).platform.unwrap_or_default(),
+    }
+}
+
+/// Go `shellSettings` (`shell.go:14-16`): what runs is not a secret a caller has
+/// to earn, so the read carries no grant check on either side.
+async fn read_shell(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    write_json(&shell_view(&Config::load_for_edit(path)))
+}
+
+/// Go's cap on this body (`shell.go:29`): one word, a path, and a launcher.
+const SHELL_BODY_LIMIT: usize = 8 << 10;
+
+#[derive(Deserialize)]
+struct ShellBody {
+    #[serde(default)]
+    prefer: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    args: Vec<String>,
+}
+
+/// Go `saveShellSettings` (`shell.go:23-46`): the grant rides the table, the file
+/// is the state, and the answer names the rebinding `rebuildInPlace` would have
+/// done rather than returning the fresh read as though the running tool had
+/// adopted the pin.
+async fn save_shell(State(state): State<RouterState>, request: Request) -> Response {
+    let body: ShellBody = match read_lenient_bounded(request, SHELL_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    match config.set_shell(&body.prefer, &body.path, &body.args) {
+        Ok(()) => {}
+        // `edit_shell.go:13-29` has the one rejection, and the word is the
+        // caller's mistake; any other error is this build's, not theirs.
+        Err(error @ MutatorError::ShellPreferInvalid { .. }) => {
+            return refuse_response(
+                StatusCode::BAD_REQUEST,
+                &Reason::new(refuse::SHELL_REJECTED, error.to_string()),
+            );
+        }
+        Err(error) => {
+            return refuse_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &Reason::new(refuse::INTERNAL_FAILED, error.to_string())
+                    .with_param("detail", error.to_string()),
+            );
+        }
+    }
+    if let Err(error) = config.save_to_in(binding, path) {
+        return save_refusal(refuse::SHELL_SAVE_FAILED, &error);
+    }
+    refuse_response(
+        StatusCode::CONFLICT,
+        &Reason::new(
+            refuse::SHELL_REBUILD_UNAVAILABLE,
+            "the interpreter was saved; it binds the next time this machine's runtime is assembled",
+        ),
+    )
 }

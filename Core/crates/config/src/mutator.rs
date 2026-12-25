@@ -556,6 +556,21 @@ impl Config {
         self.tools.present_files = enabled;
     }
 
+    /// Writes `tools.shell` (`edit_shell.go:12-29`): the prefer through the one
+    /// table the validator has, and an empty path keeps auto-detection of the
+    /// executable so a host without the custom install still resolves.
+    pub fn set_shell(
+        &mut self,
+        prefer: &str,
+        path: &str,
+        args: &[String],
+    ) -> Result<(), MutatorError> {
+        self.tools.shell.prefer = normalize_shell_prefer(prefer)?.to_owned();
+        self.tools.shell.path = path.trim().to_owned();
+        self.tools.shell.args = args.to_vec();
+        Ok(())
+    }
+
     /// Writes `serve.share_port` (`serve_share_port.go:35-41`).
     pub fn set_share_port(&mut self, port: i64) -> Result<(), MutatorError> {
         if port == 0 || (bounds::SHARE_PORT_MIN..=bounds::SHARE_PORT_MAX).contains(&port) {
@@ -1438,5 +1453,31 @@ mod tests {
         for (error, ident) in cases {
             assert_eq!(error.ident(), ident, "{error:?}");
         }
+    }
+
+    /// `edit_shell.go:12-29`: the prefer is stored normalized, an empty path
+    /// keeps detection in charge, and a word outside the table is refused
+    /// before any field moves.
+    #[test]
+    fn set_shell_stores_the_normalized_word_and_leaves_the_path_trimmed() {
+        let mut config = Config::default();
+        config
+            .set_shell("  PWsh ", "  C:/sh/pwsh.exe ", &["-NoLogo".to_owned()])
+            .expect("pwsh is in the table");
+        assert_eq!(config.tools.shell.prefer, "pwsh");
+        assert_eq!(config.tools.shell.path, "C:/sh/pwsh.exe");
+        assert_eq!(config.tools.shell.args, vec!["-NoLogo".to_owned()]);
+        config.set_shell("", "", &[]).expect("empty is auto");
+        assert_eq!(config.tools.shell.prefer, "auto");
+        assert!(config.tools.shell.path.is_empty());
+        assert!(config.tools.shell.args.is_empty());
+
+        let before = config.tools.shell.clone();
+        let error = config.set_shell("cmd", "/bin/sh", &[]).unwrap_err();
+        assert_eq!(error.ident(), "ShellPreferInvalid");
+        assert_eq!(
+            config.tools.shell, before,
+            "a refused setter moved the section"
+        );
     }
 }

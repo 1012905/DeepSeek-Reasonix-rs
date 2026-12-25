@@ -26,9 +26,9 @@ use crate::refuse::{
     BROWSER_TOOLS_EDITING_DISABLED, CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED,
     MCP_EDITING_DISABLED, MODS_EDITING_DISABLED, OBSERVABILITY_EDITING_DISABLED,
     PLAN_APPROVAL_EDITING_DISABLED, PRESENT_FILES_EDITING_DISABLED, PROVIDER_EDITING_DISABLED,
-    Reason, SCHEDULE_EDITING_DISABLED, STORAGE_MOVING_DISABLED, SUBAGENT_CLAIMS_EDITING_DISABLED,
-    TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED,
-    WRITE_LEASE_EDITING_DISABLED, refuse_response,
+    Reason, SCHEDULE_EDITING_DISABLED, SHELL_EDITING_DISABLED, STORAGE_MOVING_DISABLED,
+    SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED,
+    WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED, refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -151,6 +151,7 @@ const WEB_ACCESS_DISABLED: &str =
 const WORKSPACE_ROOTS_DISABLED_MSG: &str = "workspace folder editing is not enabled on this server";
 const SCHEDULES_DISABLED_MSG: &str = "scheduled runs are not editable by this client";
 const STORAGE_MOVE_DISABLED: &str = "moving data is not enabled on this server";
+const SHELL_EDITING_MSG: &str = "shell editing is not enabled on this server";
 
 const fn gated(
     path: &'static str,
@@ -399,6 +400,14 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         STORAGE_MOVING_DISABLED,
         STORAGE_MOVE_DISABLED,
+    ),
+    // shell.go:24-25: which program the agent's commands are handed to is the
+    // machine's own config; the read half (shell.go:14) is ungated on both sides.
+    gated(
+        "/shell",
+        GrantField::ProviderEdit,
+        SHELL_EDITING_DISABLED,
+        SHELL_EDITING_MSG,
     ),
 ];
 

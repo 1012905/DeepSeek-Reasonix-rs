@@ -351,6 +351,9 @@ pub const WORKSPACE_ROOTS_EDITING_DISABLED: &str = "workspace_roots.editing_disa
 /// The schedules grant refusal (schedules.go:33): pause and delete narrow and
 /// stay open; creating, resuming, renewing widen unattended spending.
 pub const SCHEDULE_EDITING_DISABLED: &str = "schedule.editing_disabled";
+/// The interpreter pane's grant refusal (`shell.go:24-25`): the gate is the
+/// same `providerEdit`, but Go spells the family's own code at the handler.
+pub const SHELL_EDITING_DISABLED: &str = "shell.editing_disabled";
 
 /// The storage pane's own refusals (`storage.go:191`, `:204`): moving data is a
 /// surface a host opens, and one move at a time is the journal's rule.
@@ -367,6 +370,10 @@ pub const WRITE_LEASE_NO_CHOICE: &str = "write_lease.no_choice";
 pub const WRITE_LEASE_BAD_WAIT: &str = "write_lease.bad_wait";
 pub const PLAN_APPROVAL_NO_CHOICE: &str = "plan_approval.no_choice";
 pub const DEFAULT_MODE_NO_CHOICE: &str = "default_mode.no_choice";
+/// A `prefer` outside `edit_shell.go:13-29`, the only rejection this build's
+/// setter has: Go folds its launcher probe into the same code, and this build
+/// has no launcher probe to fold.
+pub const SHELL_REJECTED: &str = "shell.rejected";
 
 /// The user config would not take the write (boundary.go:227, :268,
 /// plan_approval.go:32, default_mode_settings.go:32, present_files_settings.go:29),
@@ -377,6 +384,7 @@ pub const SUBAGENT_CLAIMS_SAVE_FAILED: &str = "subagent_claims.save_failed";
 pub const WRITE_LEASE_SAVE_FAILED: &str = "write_lease.save_failed";
 pub const PLAN_APPROVAL_SAVE_FAILED: &str = "plan_approval.save_failed";
 pub const DEFAULT_MODE_SAVE_FAILED: &str = "default_mode.save_failed";
+pub const SHELL_SAVE_FAILED: &str = "shell.save_failed";
 
 /// The three display panes' write failure (changed_files_settings.go:26,
 /// fold_work_settings.go:26, turn_narration_settings.go:30). They have no
@@ -390,6 +398,10 @@ pub const TURN_NARRATION_SAVE_FAILED: &str = "turn_narration.save_failed";
 /// and this build has no in-place rebuild, so a live session keeps the one it
 /// was assembled with. No params, as there.
 pub const RUNTIME_SAVED_WHILE_RUNNING: &str = "runtime.saved_while_running";
+/// The interpreter write landed in the file and nothing rebound the tool
+/// (`shell.go:42-44` rebuilds in place): the same shape
+/// `workspace_roots.rebuild_unavailable` carries for the same missing rebuild.
+pub const SHELL_REBUILD_UNAVAILABLE: &str = "shell.rebuild_unavailable";
 
 /// The wire log's coverage read failed (wirelog.go:82). Not "the session has
 /// no frames": that answer is a claim, and a log this handler could not read

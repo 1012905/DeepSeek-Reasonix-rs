@@ -72,3 +72,18 @@ fn the_refold_floor_tracks_the_trigger() {
     let window = crate::window::testing::window(0, 0.0);
     assert_eq!(window.refold_min_tokens(), MIN_REFOLD_TOKENS);
 }
+
+/// The read model shows the share the session was assembled with, never the
+/// fallback the trigger substitutes: a pane reporting 0.7 that nobody declared
+/// teaches the reader that the declared number was ignored.
+#[test]
+fn the_live_ratio_is_the_assembled_one_even_when_the_trigger_falls_back() {
+    let window = crate::window::testing::window(100_000, 0.0);
+    assert_eq!(window.compact_ratio(), 0.0);
+    assert!(
+        window.capacity_compact_trigger() > 0,
+        "an unset ratio still folds somewhere"
+    );
+    let window = crate::window::testing::window(100_000, 0.9);
+    assert_eq!(window.compact_ratio(), 0.9);
+}

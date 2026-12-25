@@ -100,6 +100,7 @@ mod tests {
         "/write-lease",
         "/browser-tools",
         "/present-files",
+        "/shell",
         // The window/desktop config panes: tray and notifications on the hub
         // host mux (tray.go, notifications.go), trace-export, mods and the
         // surface slots on the runtime mux (observability.go, mods.go,
@@ -215,6 +216,7 @@ mod tests {
         "/todos",
         "/context",
         "/context/window",
+        "/compaction",
         "/execution-graph",
         // The rewind picker's checkpoint list (routes.go:86).
         "/checkpoints",

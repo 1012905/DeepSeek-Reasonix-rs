@@ -268,6 +268,13 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/present-files",
     },
+    // shell.go:10-11: the same one-user-file write shape, gated on the same
+    // surface, with a read that stays open.
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/shell",
+    },
     // mcp.go: the server directory and the settings verbs the card drives.
     CensusEntry {
         family: "mcp",
@@ -857,6 +864,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/context/window",
     },
+    CensusEntry {
+        family: "readmodels",
+        methods: &["GET"],
+        path: "/compaction",
+    },
     // execution-graph bootstrap (executiongraph.go:24)
     CensusEntry {
         family: "readmodels",
@@ -1403,7 +1415,7 @@ mod tests {
             counts,
             vec![
                 ("auto_archive", 1),
-                ("boundary", 9),
+                ("boundary", 10),
                 ("commands", 10),
                 ("events", 2),
                 ("feedback", 7),
@@ -1419,7 +1431,7 @@ mod tests {
                 ("plugins", 6),
                 ("presets", 3),
                 ("providers", 10),
-                ("readmodels", 8),
+                ("readmodels", 9),
                 ("remote", 13),
                 ("roots", 2),
                 ("schedules", 9),
