@@ -481,16 +481,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         crate::ext_runtime::ExtensionRuntimeBridge::for_launch(&root.to_string_lossy())
             .map(Arc::new);
     publish_extension_runtimes(&mut spec, extensions.as_deref());
-    // The peer spool opens before the first runtime does: Go's boot logs the
-    // refusal and leaves the session unreachable rather than failing the launch.
-    crate::peers::publish_peers(
-        &mut spec,
-        &config,
-        &RootEnv::process(),
-        Some(&|error| {
-            on_log(&format!("messages between sessions are off: {error}"));
-        }),
-    );
+    crate::peers::publish_peers_at_launch(&mut spec, &config, on_log.as_ref());
     let legacy_rescue = Arc::new(crate::legacy_rescue::LegacyRescue::for_launch());
     let hub = Arc::new(Hub::with_options(
         hub_paths,

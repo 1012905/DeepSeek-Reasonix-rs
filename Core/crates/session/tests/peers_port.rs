@@ -316,8 +316,7 @@ fn the_receipt_view_serializes_under_the_shell_mirror_names() {
     };
     let wire = serde_json::to_string(&receipt).unwrap();
     assert_eq!(
-        wire,
-        r#"{"id":"m-7","to":{"key":"s-x","title":"other session"}}"#,
+        wire, r#"{"id":"m-7","to":{"key":"s-x","title":"other session"}}"#,
         "{wire}"
     );
     let filled = PeerReceiptView {

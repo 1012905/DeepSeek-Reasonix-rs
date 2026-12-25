@@ -51,6 +51,24 @@ pub fn publish_peers(
     };
 }
 
+/// Publishes the spool for a launch. Go's boot logs the spool's own refusal and
+/// leaves the session unreachable rather than failing the launch, so the host
+/// hears why its message cards are absent.
+pub fn publish_peers_at_launch(
+    spec: &mut RuntimeSpec,
+    config: &serve::boot::Config,
+    on_log: &(dyn Fn(&str) + Send + Sync),
+) {
+    publish_peers(
+        spec,
+        config,
+        &RootEnv::process(),
+        Some(&|error| {
+            on_log(&format!("messages between sessions are off: {error}"));
+        }),
+    );
+}
+
 /// `[peers]` as the session side carries it. The two ceilings travel as the file
 /// states them: a negative value is refused where it is saved, never clamped here.
 fn peer_switches(config: &serve::boot::Config) -> PeerSwitches {
