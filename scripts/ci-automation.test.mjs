@@ -1822,6 +1822,81 @@ test("no change this suite pins can merge without running it", () => {
   assert.deepEqual(widened, [], `the scripts legs now run on unrelated changes: ${widened.join(" | ")}`);
 });
 
+// The same hole under a third surface: `scripts/css-cascade.test.mjs` adjudicates the
+// `!important` and layer order of the Studio sheets, and both scripts legs are its only runners.
+// The filter named neither stylesheet directory nor the two sheets the checker reads outside
+// them, so a pull request confined to the change class the suite exists to judge skipped it.
+const CASCADE_DIRS = ["GUI/desktop-tauri/src/styles", "GUI/desktop-tauri/src/design"];
+// Inputs outside both directories, read unconditionally by buildRepoCascade: a reworded
+// bootstrap <style> or a moved tooltip sheet moves the model the suite reports on.
+const CASCADE_INPUTS = ["GUI/desktop-tauri/index.html", "GUI/desktop-tauri/src/ui/tooltip.css"];
+
+test("a pull request that only changes the Studio stylesheets runs the cascade suite", () => {
+  const outputs = classify(["GUI/desktop-tauri/src/styles/app.css", "GUI/desktop-tauri/src/design/design.css"]);
+  // The whole table, not just the new column: the shell is built by no Rust leg and tested by
+  // studio-tauri.yml, so an arm that also moved `code` or `platform` would spend kernel
+  // runners on a stylesheet and leave the shell's own legs deciding it twice.
+  assert.deepEqual(
+    outputs,
+    { code: "false", scripts: "true", platform: "false", studio: "true", remote: "false", crash: "false", accounts: "false", forum: "false" },
+    `a stylesheet-only pull request is classified ${JSON.stringify(outputs)}`,
+  );
+  for (const leg of SCRIPT_LEGS) {
+    assert.equal(runsAsPull(leg, outputs), true, `a stylesheet-only pull request does not run ${leg}`);
+  }
+  // Non-vacuity, one clause at a time: each addition has to carry its own paths, or the
+  // assertions above are reading the clauses that were already there.
+  const dropDirs = classify(["GUI/desktop-tauri/src/styles/app.css"], {
+    mutate: (shell) => shell.split("|GUI/desktop-tauri/src/(styles|design)/").join(""),
+  });
+  assert.equal(dropDirs.scripts, "false",
+    "the stylesheet-directory clause this lane added is not what runs the legs for a .css path");
+  const dropInputs = classify([CASCADE_INPUTS[0]], {
+    mutate: (shell) => shell.split("|GUI/desktop-tauri/index\\.html$|GUI/desktop-tauri/src/ui/tooltip\\.css$").join(""),
+  });
+  assert.equal(dropInputs.scripts, "false",
+    "the checker-input clause this lane added is not what runs the legs for those two files");
+  // The other direction: widening the leg to the sheets must not turn it into a leg that
+  // burns two runners on prose. The reset line, not this arm, is what keeps docs out, and
+  // dropping one word of it proves the assertion below reads the filter rather than YAML.
+  const always = classify(["docs/adr/0006-new-lane.md"], {
+    mutate: (shell) => shell.replace("code=false; scripts=false;", "code=false;"),
+  });
+  assert.equal(always.scripts, "true",
+    "this suite's own mutation failed to let documentation reach the scripts legs, so the check below reads YAML");
+  assert.equal(runsAsPull("release-notes-scripts", classify(["docs/adr/0006-new-lane.md"])), false,
+    "the scripts legs run on a documentation-only pull request, so their green says nothing");
+});
+
+test("no committed Studio stylesheet file escapes the cascade suite that adjudicates it", () => {
+  for (const leg of SCRIPT_LEGS) {
+    const steps = stepsOf(job(workflow("ci"), leg));
+    const lists = commandLines(steps).flat().filter((line) => line.includes("node --test"));
+    assert.ok(lists.some((line) => line.includes("scripts/css-cascade.test.mjs")),
+      `${leg} no longer runs the cascade suite, so the arm above gates a leg that never adjudicates it`);
+  }
+  const files = [
+    ...CASCADE_DIRS.flatMap((dir) => tracked(dir)),
+    ...CASCADE_INPUTS.filter((file) => existsSync(new URL(`../${file}`, import.meta.url))),
+  ];
+  assert.ok(files.length > 100, `the stylesheet surface is ${files.length} files: the directories were read wrong`);
+  assert.ok(files.filter((file) => file.endsWith(".css")).length > 90, "the sweep holds almost no .css file");
+  const classified = files.map((file) => [file, classify([file])]);
+  for (const leg of SCRIPT_LEGS) {
+    const missed = classified.filter(([, outputs]) => !runsAsPull(leg, outputs)).map(([file]) => file);
+    assert.deepEqual(missed, [], `ci.yml's scripts filter misses ${leg}: ${missed.join(", ")}`);
+  }
+  // Widening to the sheets must not widen past them: the shell's components and specs are
+  // covered by studio-tauri.yml, and every other Studio path keeps its old classification.
+  const stayedOut = [
+    "GUI/desktop-tauri/src/ui/tooltip.vue",
+    "GUI/desktop-tauri/package.json",
+    "GUI/desktop-tauri/src/main.ts",
+    "GUI/desktop-tauri/src-tauri/Cargo.toml",
+  ].filter((file) => runsAsPull("release-notes-scripts", classify([file])));
+  assert.deepEqual(stayedOut, [], `the scripts legs now run on Studio paths the suite never reads: ${stayedOut.join(", ")}`);
+});
+
 test("an unrelated pull request spends nothing on the worker job", () => {
   const cases = [
     ["docs/adr/0006-new-lane.md", { remote: "false", code: "false", studio: "false", accounts: "false", forum: "false" }],

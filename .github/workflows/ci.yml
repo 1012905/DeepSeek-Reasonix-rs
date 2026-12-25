@@ -77,7 +77,10 @@ jobs:
               # workflow-expressions.test.mjs parses every file under .github/workflows/, so both
               # directories are named — a workflow edit, or an edit to the install step every Rust
               # leg shares, must not merge while its only parser skips.
-              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|workers/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/(actions|workflows)/)'; then scripts=true; fi
+              # css-cascade.test.mjs models the Studio shell's sheet order, and the two scripts
+              # legs are its only runners: the directories it adjudicates plus the two inputs it
+              # reads from outside them are in scope, and no other Studio path is.
+              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|workers/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/(actions|workflows)/|GUI/desktop-tauri/src/(styles|design)/|GUI/desktop-tauri/index\.html$|GUI/desktop-tauri/src/ui/tooltip\.css$)'; then scripts=true; fi
               # The Studio shell is its own Cargo workspace, so its legs run only
               # for the shell surface, the kernel wire it mirrors, and the files that
               # decide how it compiles: the shared cargo config, this workflow, and the
