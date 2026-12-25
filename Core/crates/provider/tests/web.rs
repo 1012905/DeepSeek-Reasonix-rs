@@ -79,7 +79,10 @@ fn a_post_carries_the_body_and_caller_headers_to_the_target_path() {
     let reply = client
         .post(
             &format!("{}/v1/tools/search", relay.base),
-            &[("authorization", "Bearer key-1"), ("content-type", "application/json")],
+            &[
+                ("authorization", "Bearer key-1"),
+                ("content-type", "application/json"),
+            ],
             body,
             1 << 20,
             Duration::from_secs(10),

@@ -49,20 +49,11 @@ pub struct WebInputs {
 
 /// The three ports the assembly binds. `Debug` reports presence only: a
 /// backend arc must not leak into a frontend that logs the spec.
+#[derive(Default)]
 pub struct WebPorts {
     pub host: Option<Arc<dyn WebHost>>,
     pub search: Option<Arc<dyn WebSearchProvider>>,
     pub fetch: Option<Arc<dyn Tool>>,
-}
-
-impl Default for WebPorts {
-    fn default() -> Self {
-        Self {
-            host: None,
-            search: None,
-            fetch: None,
-        }
-    }
 }
 
 impl Clone for WebPorts {

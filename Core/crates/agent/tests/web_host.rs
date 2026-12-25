@@ -39,7 +39,9 @@ fn a_web_search_answer_names_the_backend_that_served_it() {
         searxng_url: Some(relay.base.clone()),
         ..WebInputs::default()
     });
-    let chain = ports.search.expect("a configured searxng instance is a backend");
+    let chain = ports
+        .search
+        .expect("a configured searxng instance is a backend");
     let answer = chain.search("deep work").expect("the relay answers");
     assert!(
         answer.summary.contains("searxng"),
@@ -79,7 +81,9 @@ fn a_redirect_that_leaves_the_permitted_scope_is_refused() {
         workspace_root: "C:/scope-test".to_owned(),
         ..WebInputs::default()
     });
-    let host = ports.host.expect("a non-offline launch builds the fetch host");
+    let host = ports
+        .host
+        .expect("a non-offline launch builds the fetch host");
     let err = host
         .fetch_page(&relay.base)
         .expect_err("a redirect out of scope must not land");
@@ -102,7 +106,11 @@ fn a_local_fetch_reduces_html_and_lists_image_candidates() {
     let page = "<html><head><title>T</title></head><body><h1>Head</h1><p>Body \
                 text &amp; more.</p><img src=\"/a.png\" alt=\"A\"><script>x()</script>\
                 </body></html>";
-    let relay = relay::threaded(vec![http_response("200 OK", "text/html; charset=utf-8", page)]);
+    let relay = relay::threaded(vec![http_response(
+        "200 OK",
+        "text/html; charset=utf-8",
+        page,
+    )]);
     let ports = build(WebInputs {
         fetch_backends: vec!["local".to_owned()],
         workspace_root: "C:/scope-test".to_owned(),
@@ -118,7 +126,11 @@ fn a_local_fetch_reduces_html_and_lists_image_candidates() {
     assert_eq!(found.content_type, "text/html; charset=utf-8");
     assert!(found.text.contains("Head"), "{}", found.text);
     assert!(found.text.contains("Body text & more."), "{}", found.text);
-    assert!(!found.text.contains("x()"), "script bodies drop: {}", found.text);
+    assert!(
+        !found.text.contains("x()"),
+        "script bodies drop: {}",
+        found.text
+    );
     assert!(
         found.text.contains("Image candidates") && found.text.contains("/a.png"),
         "the import_web_image candidate list must ride the page: {}",

@@ -125,13 +125,13 @@ fn start_tag(out: &mut String, tag: &str) {
 fn end_tag(out: &mut String, tag: &str, links: &mut Vec<String>) {
     match tag {
         "a" => {
-            if let Some(href) = links.pop() {
-                if !href.is_empty() {
-                    out.push(' ');
-                    out.push('(');
-                    out.push_str(&href);
-                    out.push(')');
-                }
+            if let Some(href) = links.pop()
+                && !href.is_empty()
+            {
+                out.push(' ');
+                out.push('(');
+                out.push_str(&href);
+                out.push(')');
             }
         }
         "title" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" => {
@@ -469,7 +469,7 @@ impl<'a> TokenStream<'a> {
                     break;
                 }
                 _ => {
-                    let key = self.take_until(&[b'=', b'>', b'/', b' ', b'\t', b'\n', b'\r']);
+                    let key = self.take_until(b"=>/ \t\n\r");
                     if !key.is_empty() {
                         let value = self.read_value();
                         attrs.push((key, value));
@@ -498,7 +498,7 @@ impl<'a> TokenStream<'a> {
             _ => 0,
         };
         if quote == 0 {
-            let value = self.take_until(&[b'>', b' ', b'\t', b'\n', b'\r']);
+            let value = self.take_until(b"> \t\n\r");
             return unescape_entities(&value);
         }
         self.at += 1;
@@ -544,8 +544,20 @@ impl<'a> TokenStream<'a> {
 fn is_void_element(name: &str) -> bool {
     matches!(
         name.to_lowercase().as_str(),
-        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta"
-            | "param" | "source" | "track" | "wbr"
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
     )
 }
 
@@ -677,7 +689,9 @@ fn resolve_relative(base: &str, reference: &str) -> Option<String> {
     let authority_end = rest.find('/').unwrap_or(rest.len());
     let authority = &rest[..authority_end];
     let base_path = &rest[authority_end..];
-    let target = reference.split_once('#').map_or(reference, |(path, _)| path);
+    let target = reference
+        .split_once('#')
+        .map_or(reference, |(path, _)| path);
     let (target_path, target_query) = match target.split_once('?') {
         Some((path, q)) => (path.to_owned(), Some(q.to_owned())),
         None => (target.to_owned(), None),

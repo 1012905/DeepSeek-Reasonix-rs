@@ -328,9 +328,7 @@ fn publish_web_ports(spec: &mut reasonix_session::hub::RuntimeSpec, config: &ser
 /// Go `config.ResolveDeepSeekAPI`: only the official API origin with a
 /// configured key may be billed — https, the hostname exactly
 /// `api.deepseek.com`, no port and no userinfo ride that authority match.
-fn resolve_deepseek_api(
-    config: &serve::boot::Config,
-) -> Option<reasonix_agent::web::DeepSeekApi> {
+fn resolve_deepseek_api(config: &serve::boot::Config) -> Option<reasonix_agent::web::DeepSeekApi> {
     config.providers.iter().find_map(|entry| {
         let key = entry.resolved_api_key.clone();
         if key.trim().is_empty() {

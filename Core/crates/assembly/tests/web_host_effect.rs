@@ -82,7 +82,10 @@ fn binding(home: &Path) -> reasonix_serve::boot::reasonix_config::RootEnv {
     let mut vars = std::collections::BTreeMap::new();
     #[cfg(windows)]
     {
-        vars.insert("USERPROFILE".to_owned(), home.to_string_lossy().into_owned());
+        vars.insert(
+            "USERPROFILE".to_owned(),
+            home.to_string_lossy().into_owned(),
+        );
         vars.insert(
             "APPDATA".to_owned(),
             home.join("config").to_string_lossy().into_owned(),
@@ -122,11 +125,7 @@ async fn a_turn_searches_through_the_backend_the_preset_names() {
     // synchronous tool call inside the turn cannot starve it.
     let relay = relay::threaded(vec![
         chunked_sse(&[
-            &tool_call_frame(
-                "call_1",
-                "web_search",
-                r#"{"query":"deep work adoption"}"#,
-            ),
+            &tool_call_frame("call_1", "web_search", r#"{"query":"deep work adoption"}"#),
             &usage_frame(20, 15, "tool_calls"),
             "[DONE]",
         ]),
@@ -160,7 +159,10 @@ async fn a_turn_searches_through_the_backend_the_preset_names() {
     let model_config = Config::load_for_edit(&config);
     let spec = runtime_spec(&model_config, &root);
     let debug = format!("{spec:?}");
-    assert!(debug.contains("search: true"), "spec never carried a search backend: {debug}");
+    assert!(
+        debug.contains("search: true"),
+        "spec never carried a search backend: {debug}"
+    );
 
     let hub = Arc::new(Hub::with_options(
         HubPaths {
@@ -180,10 +182,16 @@ async fn a_turn_searches_through_the_backend_the_preset_names() {
     })
     .expect("runtime open");
 
-    let ctrl = hub.turn_controller(RuntimeId("r1".to_owned())).expect("ctrl");
-    let broadcaster = hub.broadcaster(RuntimeId("r1".to_owned())).expect("fan-out");
+    let ctrl = hub
+        .turn_controller(RuntimeId("r1".to_owned()))
+        .expect("ctrl");
+    let broadcaster = hub
+        .broadcaster(RuntimeId("r1".to_owned()))
+        .expect("fan-out");
     let mut sub = broadcaster.subscribe(SubscriptionMode::From(0));
-    ctrl.submit("search the web please").await.expect("turn admitted");
+    ctrl.submit("search the web please")
+        .await
+        .expect("turn admitted");
     loop {
         let frame = tokio::time::timeout(std::time::Duration::from_secs(30), sub.recv())
             .await
@@ -236,16 +244,18 @@ async fn a_turn_searches_through_the_backend_the_preset_names() {
 /// web backend keeps today's refusal on the running card.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unbound_launch_still_refuses_at_the_registry() {
-    let relay = relay::threaded(vec![chunked_sse(&[
-        &tool_call_frame("call_1", "web_search", r#"{"query":"anything"}"#),
-        &usage_frame(20, 15, "tool_calls"),
-        "[DONE]",
-    ]),
+    let relay = relay::threaded(vec![
+        chunked_sse(&[
+            &tool_call_frame("call_1", "web_search", r#"{"query":"anything"}"#),
+            &usage_frame(20, 15, "tool_calls"),
+            "[DONE]",
+        ]),
         chunked_sse(&[
             &text_frame("it refused, fine"),
             &usage_frame(60, 4, "stop"),
             "[DONE]",
-        ])]);
+        ]),
+    ]);
 
     let root_dir = scratch("unbound");
     let home = root_dir.join("home");
@@ -265,7 +275,10 @@ async fn an_unbound_launch_still_refuses_at_the_registry() {
     let model_config = Config::load_for_edit(&config);
     let spec = runtime_spec(&model_config, &root);
     let debug = format!("{spec:?}");
-    assert!(debug.contains("search: false"), "an unbound config built a backend: {debug}");
+    assert!(
+        debug.contains("search: false"),
+        "an unbound config built a backend: {debug}"
+    );
 
     let hub = Arc::new(Hub::with_options(
         HubPaths {
@@ -285,8 +298,12 @@ async fn an_unbound_launch_still_refuses_at_the_registry() {
     })
     .expect("runtime open");
 
-    let ctrl = hub.turn_controller(RuntimeId("r1".to_owned())).expect("ctrl");
-    let broadcaster = hub.broadcaster(RuntimeId("r1".to_owned())).expect("fan-out");
+    let ctrl = hub
+        .turn_controller(RuntimeId("r1".to_owned()))
+        .expect("ctrl");
+    let broadcaster = hub
+        .broadcaster(RuntimeId("r1".to_owned()))
+        .expect("fan-out");
     let mut sub = broadcaster.subscribe(SubscriptionMode::From(0));
     ctrl.submit("search anyway").await.expect("turn admitted");
     loop {

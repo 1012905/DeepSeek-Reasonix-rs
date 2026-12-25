@@ -121,12 +121,8 @@ impl WebHost for NetHost {
             ))));
         }
         let data = fetched.reply.body;
-        let sniffed = image::sniff(&data)
-            .map_err(|reason| invalid_image(&reason))?;
-        if sniffed.width < 1
-            || sniffed.height < 1
-            || sniffed.width * sniffed.height > 40_000_000
-        {
+        let sniffed = image::sniff(&data).map_err(|reason| invalid_image(&reason))?;
+        if sniffed.width < 1 || sniffed.height < 1 || sniffed.width * sniffed.height > 40_000_000 {
             return Err(Box::new(std::io::Error::other(
                 "image dimensions exceed limit",
             )));
@@ -214,10 +210,8 @@ impl NetHost {
             let next = web_image_url(&redirect, &current).ok_or_else(|| {
                 std::io::Error::other(format!("invalid redirect URL {redirect:?}"))
             })?;
-            let next_target =
-                TargetUrl::parse(&next).ok_or_else(|| {
-                    std::io::Error::other(format!("invalid redirect URL {next:?}"))
-                })?;
+            let next_target = TargetUrl::parse(&next)
+                .ok_or_else(|| std::io::Error::other(format!("invalid redirect URL {next:?}")))?;
             stay_on_origin().check(Some(&origin), Some(&next_target), hops)?;
             hops += 1;
             current = next;
@@ -230,7 +224,7 @@ impl NetHost {
 /// refuse. Names pass — resolution belongs to the transport.
 fn blocked_fetch_host(hostname: &str) -> bool {
     let host = hostname.trim_matches(['[', ']']);
-    if let Some(v4) = host.parse::<std::net::Ipv4Addr>().ok() {
+    if let Ok(v4) = host.parse::<std::net::Ipv4Addr>() {
         let octets = v4.octets();
         return !v4.is_loopback()
             && (v4.is_private()
@@ -379,8 +373,8 @@ impl FetchBackend for DeepSeekFetch {
         if self.api.api_key.is_empty() {
             return Err(Box::new(BackendFailure::code("fetch.unauthorized")));
         }
-        let body = serde_json::to_vec(&serde_json::json!({ "url": url }))
-            .expect("a string map encodes");
+        let body =
+            serde_json::to_vec(&serde_json::json!({ "url": url })).expect("a string map encodes");
         let endpoint = format!("{}/v1/tools/fetch", self.api.base_url.trim_end_matches('/'));
         let auth = format!("Bearer {}", self.api.api_key);
         let reply = self
@@ -401,8 +395,8 @@ impl FetchBackend for DeepSeekFetch {
                 reply.status,
             ))));
         }
-        let parsed: Value = serde_json::from_slice(&reply.body)
-            .map_err(|_| BackendFailure::decode())?;
+        let parsed: Value =
+            serde_json::from_slice(&reply.body).map_err(|_| BackendFailure::decode())?;
         let mut text = parsed
             .get("content")
             .and_then(Value::as_str)

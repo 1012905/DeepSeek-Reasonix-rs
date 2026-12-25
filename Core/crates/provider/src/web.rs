@@ -65,7 +65,7 @@ impl WebReply {
 /// Bounded GET/POST with caller-supplied headers: one public type owning the
 /// request and response shape, never following a redirect itself.
 pub struct WebClient {
-    jobs: Sender<Job>,
+    jobs: Option<Sender<Job>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -76,7 +76,7 @@ impl WebClient {
         let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
         let worker = std::thread::spawn(move || serve(inbox, proxy));
         WebClient {
-            jobs,
+            jobs: Some(jobs),
             worker: Some(worker),
         }
     }
@@ -133,11 +133,14 @@ impl WebClient {
             timeout,
             reply: reply_tx,
         };
-        self.jobs
-            .send(job)
-            .map_err(|_| ProviderError::Config {
+        let Some(jobs) = self.jobs.as_ref() else {
+            return Err(ProviderError::Config {
                 message: "openai: web client runtime is gone".to_owned(),
-            })?;
+            });
+        };
+        jobs.send(job).map_err(|_| ProviderError::Config {
+            message: "openai: web client runtime is gone".to_owned(),
+        })?;
         reply_rx
             .recv()
             .map_err(|_| ProviderError::Config {
@@ -149,9 +152,9 @@ impl WebClient {
 
 impl Drop for WebClient {
     fn drop(&mut self) {
-        // Dropping the sender ends the worker loop once queued jobs drain;
-        // the join turns a worker panic into a silent detach, which is the
-        // honest answer: no caller is left holding a half-written reply.
+        // `Drop::drop` runs before the field destructors, so the sender must
+        // be closed here or the worker's recv never ends and the join hangs.
+        self.jobs = None;
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -187,16 +190,14 @@ fn serve(inbox: Receiver<Job>, proxy: Option<Endpoint>) {
                 timeout,
                 reply,
             } = job;
-            let outcome = tokio::time::timeout(
-                timeout,
-                exchange(&client, method, url, headers, body, cap),
-            )
-            .await
-            .unwrap_or_else(|_| {
-                Err(ProviderError::Timeout {
-                    message: "openai: web request timed out".to_owned(),
-                })
-            });
+            let outcome =
+                tokio::time::timeout(timeout, exchange(&client, method, url, headers, body, cap))
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(ProviderError::Timeout {
+                            message: "openai: web request timed out".to_owned(),
+                        })
+                    });
             let _ = reply.send(outcome);
         }
     });
@@ -214,6 +215,11 @@ async fn exchange(
         message: format!("openai: invalid web URL {url:?}: {err}"),
     })?;
     let mut builder = Request::builder().method(method).uri(uri);
+    // Go's web clients post a `bytes.Reader`, so the wire says Content-Length;
+    // without this a bodyless-size hyper frame would land chunked instead.
+    if let Some(bytes) = &body {
+        builder = builder.header("content-length", bytes.len().to_string());
+    }
     for (name, value) in &headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
@@ -222,12 +228,14 @@ async fn exchange(
         .map_err(|err| ProviderError::Config {
             message: format!("openai: build web request: {err}"),
         })?;
-    let response = client.request(request).await.map_err(|err| {
-        ProviderError::StreamInterrupted {
-            reason: STREAM_INTERRUPT_CONNECTION_RESET.to_owned(),
-            message: format!("openai: web request failed: {err}"),
-        }
-    })?;
+    let response =
+        client
+            .request(request)
+            .await
+            .map_err(|err| ProviderError::StreamInterrupted {
+                reason: STREAM_INTERRUPT_CONNECTION_RESET.to_owned(),
+                message: format!("openai: web request failed: {err}"),
+            })?;
     let status = response.status().as_u16();
     let reason = response
         .status()
@@ -237,7 +245,12 @@ async fn exchange(
     let reply_headers = response
         .headers()
         .iter()
-        .map(|(name, value)| (name.as_str().to_owned(), value.to_str().unwrap_or_default().to_owned()))
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                value.to_str().unwrap_or_default().to_owned(),
+            )
+        })
         .collect();
     let (body, spilled) = read_capped(response.into_body(), cap).await?;
     Ok(WebReply {

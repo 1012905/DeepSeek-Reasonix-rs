@@ -11,8 +11,8 @@ use serde_json::Value;
 
 use reasonix_provider::web::WebClient;
 use reasonix_tools::builtin::conditional::{
-    ERR_WEB_QUERY, WEB_SEARCH_QUERY_MAX, WEB_SEARCH_SOURCES_CAP, WEB_SEARCH_SUMMARY_CAP,
-    WEB_SEARCH_TIMEOUT_SECS, SearchResult, WebSearchProvider,
+    ERR_WEB_QUERY, SearchResult, WEB_SEARCH_QUERY_MAX, WEB_SEARCH_SOURCES_CAP,
+    WEB_SEARCH_SUMMARY_CAP, WEB_SEARCH_TIMEOUT_SECS, WebSearchProvider,
 };
 use reasonix_tools::refusal::Refusal;
 
@@ -138,10 +138,16 @@ struct SearchChain {
 }
 
 impl WebSearchProvider for SearchChain {
-    fn search(&self, query: &str) -> Result<SearchResult, Box<dyn std::error::Error + Send + Sync>> {
+    fn search(
+        &self,
+        query: &str,
+    ) -> Result<SearchResult, Box<dyn std::error::Error + Send + Sync>> {
         let query = query.trim();
         if query.is_empty() || query.len() > WEB_SEARCH_QUERY_MAX {
-            return Err(Box::new(Refusal::code("web.search_invalid_query", ERR_WEB_QUERY)));
+            return Err(Box::new(Refusal::code(
+                "web.search_invalid_query",
+                ERR_WEB_QUERY,
+            )));
         }
         let mut needs_consent = false;
         let mut failed: Vec<String> = Vec::new();
@@ -188,7 +194,12 @@ fn render(name: &str, hits: &[Hit]) -> SearchResult {
         };
         push_capped(&mut summary, &line, WEB_SEARCH_SUMMARY_CAP, &mut truncated);
         let source = format!("- [{}]({})\n", hit.title, hit.url);
-        push_capped(&mut sources, &source, WEB_SEARCH_SOURCES_CAP, &mut truncated);
+        push_capped(
+            &mut sources,
+            &source,
+            WEB_SEARCH_SOURCES_CAP,
+            &mut truncated,
+        );
     }
     SearchResult {
         summary: summary.trim_end().to_owned(),
@@ -201,7 +212,7 @@ fn push_capped(target: &mut String, line: &str, cap: usize, truncated: &mut bool
     let remaining = cap.saturating_sub(target.len());
     if line.len() > remaining {
         *truncated = true;
-        target.push_str(&truncate_bytes(line, remaining));
+        target.push_str(truncate_bytes(line, remaining));
     } else {
         target.push_str(line);
     }
@@ -253,9 +264,7 @@ impl Searxng {
         if scheme != "http" && scheme != "https" {
             return None;
         }
-        let authority_end = rest
-            .find(|c| matches!(c, '/' | '?' | '#'))
-            .unwrap_or(rest.len());
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         let authority = &rest[..authority_end];
         let tail = &rest[authority_end..];
         if authority.is_empty() || authority.contains('@') {
@@ -321,10 +330,16 @@ impl SearchBackend for Searxng {
                 continue;
             }
             hits.push(Hit {
-                title: row.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                title: row
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
                 url: url.to_owned(),
                 snippet: truncate_bytes(
-                    row.get("content").and_then(Value::as_str).unwrap_or_default(),
+                    row.get("content")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
                     SEARXNG_MAX_SNIPPET,
                 )
                 .to_owned(),
@@ -425,7 +440,11 @@ impl SearchBackend for DeepSeekSearch {
                         .to_owned();
                 }
                 hits.push(Hit {
-                    title: row.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                    title: row
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
                     url: url.to_owned(),
                     snippet: truncate_bytes(&snippet, SEARXNG_MAX_SNIPPET).to_owned(),
                 });

@@ -83,8 +83,8 @@ fn sniff_webp(data: &[u8]) -> Option<Sniffed> {
     let mut at = 12;
     while at + 8 <= data.len() {
         let tag = &data[at..at + 4];
-        let size = u32::from_le_bytes([data[at + 4], data[at + 5], data[at + 6], data[at + 7]])
-            as usize;
+        let size =
+            u32::from_le_bytes([data[at + 4], data[at + 5], data[at + 6], data[at + 7]]) as usize;
         let body = data.get(at + 8..at + 8 + size)?;
         match tag {
             b"VP8 " => {
@@ -156,7 +156,9 @@ pub(super) fn save(root: &str, path: &str, data: &[u8]) -> Result<(), String> {
 }
 
 fn path_parts(path: &str) -> Vec<&str> {
-    path.split('/').filter(|segment| !segment.is_empty()).collect()
+    path.split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect()
 }
 
 pub(super) fn extension_matches(path: &str, format: &str) -> bool {
