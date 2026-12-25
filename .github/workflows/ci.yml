@@ -510,31 +510,24 @@ jobs:
       - if: env.RUN_STEPS == 'true'
         uses: ./.github/actions/rust-toolchain
 
-      # Instrument, not a gate: measures the default Windows shell (pwsh, no `shell:`
-      # key) at the step boundary right before the check that dies inside it.
+      # Instrument, not a gate: reports the spawn budget of the shell the fmt check runs
+      # in, so a launch failure below reads as a size limit rather than a missing binary.
+      # `set +e` and `exit 0` keep every measurement out of the verdict.
       - name: fmt spawn probe
         if: runner.os == 'Windows' && env.RUN_STEPS == 'true'
+        shell: bash
         run: |
-          $bytes = 0
-          foreach ($entry in @(Get-ChildItem env:)) {
-            $bytes += [Text.Encoding]::UTF8.GetByteCount([string]$entry.Name) + [Text.Encoding]::UTF8.GetByteCount([string]$entry.Value)
-          }
-          "CIEXP1_PATHCHARS=$($env:PATH.Length)"
-          "CIEXP1_ENVVARS=$(@(Get-ChildItem env:).Count)"
-          "CIEXP1_ENVBYTES=$bytes"
-          "CIEXP1_CWDLEN=$($PWD.Path.Length)"
-          try {
-            $spawn = @(& rustfmt --version 2>&1) -join ' '
-            if ($LASTEXITCODE -eq 0) { "CIEXP1_RUSTFMTSPAWN=ok:$spawn" } else { "CIEXP1_RUSTFMTSPAWN=exit$LASTEXITCODE" }
-          } catch {
-            "CIEXP1_RUSTFMTSPAWN=fail:launch-error"
-          }
-          try {
-            $version = @(& cargo fmt --version 2>&1) -join ' '
-            if ($LASTEXITCODE -eq 0) { "CIEXP1_CARGOFMTVERSION=ok:$version" } else { "CIEXP1_CARGOFMTVERSION=exit$LASTEXITCODE" }
-          } catch {
-            "CIEXP1_CARGOFMTVERSION=fail:launch-error"
-          }
+          set +e
+          echo "CIEXP1_PATHCHARS=${#PATH}"
+          echo "CIEXP1_ENVBYTES=$(env | wc -c | tr -d '[:space:]')"
+          echo "CIEXP1_CWDLEN=$(pwd -W | tr -d '[:space:]' | wc -c)"
+          spawn="$(rustfmt --version 2>&1)"
+          rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "CIEXP1_RUSTFMTSPAWN=ok:$spawn"
+          else
+            echo "CIEXP1_RUSTFMTSPAWN=exit$rc"
+          fi
           exit 0
 
       - name: fmt
@@ -542,16 +535,33 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Git Bash, not the pwsh default: pwsh's environment block pushed the cargo ->
-          # rustfmt spawn past CreateProcess's command+env limit (os error 206), and this
-          # job's neighbouring bash step already spawns through the same toolchain.
-          cargo fmt --all --check
-          # Control telling "fmt ran" from "fmt found nothing": cargo -v names every
-          # rustfmt it spawns, and those lines re-measure the arg-length hypothesis.
-          cargo fmt --all --check --verbose 2>&1 | awk '
-            BEGIN { n = 0; m = 0 }
-            /Running .*rustfmt/ { n++; if (length($0) > m) m = length($0) }
-            END { print "CIEXP1_RUSTFMTINVOKES=" n; print "CIEXP1_FMTARGLENMAX=" m }'
+          # CreateProcess caps a command line at 32 767 chars; `cargo fmt --all` hands every
+          # workspace file to ONE rustfmt spawn (353 files: 32 522 chars at a 45-char root,
+          # 32 875 at CIEXP1_CWDLEN=46), so the same check runs once per workspace member.
+          # A Windows-native jq writes CRLF, and a CR inside a name is not a member.
+          members="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name' | tr -d '\r' | sort)"
+          if [ -z "$members" ]; then
+            echo "::error::cargo metadata listed no workspace member to check"
+            exit 1
+          fi
+          cmdlines="${RUNNER_TEMP:?}/fmt-cmdlines.txt"
+          : >"$cmdlines"
+          failed=""
+          for pkg in $members; do
+            log="${RUNNER_TEMP}/fmt-${pkg}.log"
+            if cargo fmt -p "$pkg" --check --verbose >"$log" 2>&1; then
+              grep "rustfmt --" "$log" >>"$cmdlines" || true
+            else
+              cat "$log"
+              failed="$failed $pkg"
+            fi
+          done
+          echo "CIEXP1_RUSTFMTINVOKES=$(grep -c . "$cmdlines" | tr -d '[:space:]' || true)"
+          echo "CIEXP1_FMTARGLENMAX=$(wc -L <"$cmdlines" | tr -d '[:space:]')"
+          if [ -n "$failed" ]; then
+            echo "::error::cargo fmt --check failed for:$failed"
+            exit 1
+          fi
 
       - name: clippy
         if: env.RUN_STEPS == 'true'
