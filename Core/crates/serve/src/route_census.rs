@@ -1288,6 +1288,17 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/surfaces",
     },
+    // hub.go:557-558, hub_picker.go: the window's own machine behind the page.
+    CensusEntry {
+        family: "window",
+        methods: &["GET"],
+        path: "/host/capabilities",
+    },
+    CensusEntry {
+        family: "window",
+        methods: &["POST"],
+        path: "/host/pick-folder",
+    },
     // web_access_settings.go:14-16, which rides the machine-settings mux.
     CensusEntry {
         family: "machine",
@@ -1451,7 +1462,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: thirty-seven families, two hundred
-        // forty-four mounted templates, each number the sum of the vec below.
+        // forty-six mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1489,7 +1500,7 @@ mod tests {
                 ("trust", 1),
                 ("update", 8),
                 ("usage", 2),
-                ("window", 5),
+                ("window", 7),
                 ("wirelog", 2),
                 ("workspace", 7),
                 ("worktree", 4),

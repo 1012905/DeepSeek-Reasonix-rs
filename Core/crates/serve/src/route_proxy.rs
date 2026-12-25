@@ -111,6 +111,10 @@ mod tests {
         "/observability",
         "/mods/settings",
         "/surfaces",
+        // The window's own machine (hub.go:557-558, hub_picker.go): what it can
+        // do, and the one folder it is asked for.
+        "/host/capabilities",
+        "/host/pick-folder",
         "/web-access-settings",
         // The machine-config settings panes (persona_settings.go and the four
         // sibling handlers, changed_settings.go, tool_settings.go,

@@ -321,6 +321,11 @@ pub const TRAY_REJECTED: &str = "tray.rejected";
 /// file refused. Go has no bounded read here; the bounded read's own refusal is
 /// the shared `request.bad_body`.
 pub const NOTIFICATIONS_REJECTED: &str = "notifications.rejected";
+/// The host folder picker's two answers (`hub_picker.go:27-33`): this OS has no
+/// dialog at all, and a dialog that produced no folder because the helper
+/// failed. A dismissal is neither — it answers an empty path with a 200.
+pub const PICKER_UNSUPPORTED: &str = "picker.unsupported";
+pub const PICKER_FAILED: &str = "picker.failed";
 /// The trace-export pane's arms (`observability.go:44-55`): the grant site, the
 /// four endpoint/header judgements the config layer names, and a write the file
 /// refused.
