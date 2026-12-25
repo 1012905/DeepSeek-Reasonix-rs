@@ -801,6 +801,17 @@ impl TurnController {
         *self.legacy_listings.lock().expect("listings mount lock") = Some(mount);
     }
 
+    /// Serializes a synchronous management operation against turn admission.
+    pub fn while_idle<T>(&self, operation: impl FnOnce() -> T) -> Result<T, SubmitRefusal> {
+        let admission = self.admission.lock().expect("admission lock");
+        if admission.phase != TurnPhase::Idle {
+            return Err(SubmitRefusal::Busy);
+        }
+        let result = operation();
+        drop(admission);
+        Ok(result)
+    }
+
     /// Invokes the installed legacy migration caller (Go `migrateLegacySources`
     /// in boot assembly). `None` answers `Ok(0)`: the boot lane owns the call
     /// site, not this controller.

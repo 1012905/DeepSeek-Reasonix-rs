@@ -147,11 +147,34 @@ pub(crate) async fn import_legacy_sessions(
         }
         Some(dir)
     };
+    let view = import_sources(&sources, &fallback, &note);
+    let routed = routed.into_inner().unwrap_or_default();
+    for root in &routed {
+        if let Err(error) = crate::workspace_list::add_remembered_workspace(&state.workspaces, root)
+        {
+            tracing::warn!(root = %root, error = %error, "serve: could not list an imported project");
+        }
+    }
+    write_json(&view)
+}
+
+#[allow(clippy::result_large_err)]
+pub(crate) fn rescue_into(picked: &str, fallback: &Path) -> Result<String, Response> {
+    let root = readable_directory(picked)?;
+    let sources = legacy_sources(&root);
+    Ok(import_sources(&sources, fallback, &|_| None).summary)
+}
+
+fn import_sources(
+    sources: &[Source],
+    fallback: &Path,
+    note: &(dyn Fn(&Path) -> Option<PathBuf> + Send + Sync),
+) -> LegacyImportView {
     let mut imported = 0usize;
     let mut errors = 0usize;
     let mut skipped: Vec<LegacySkipView> = Vec::new();
 
-    for source in &sources {
+    for source in sources {
         if source.v4 {
             let archived = &source.archived;
             let imported_as = |id: &str| desktop_start_meta(id, archived);
@@ -159,14 +182,14 @@ pub(crate) async fn import_legacy_sessions(
             let report = if source.desktop {
                 v4_import::import_v4_from_routed(
                     &source.dir,
-                    &fallback,
+                    fallback,
                     |origin: V4Origin| desktop_placement(origin, owners, &note),
                     imported_as,
                 )
             } else {
                 v4_import::import_v4_from_routed(
                     &source.dir,
-                    &fallback,
+                    fallback,
                     |_| V4Placement {
                         dir: PathBuf::new(),
                         known: true,
@@ -192,8 +215,8 @@ pub(crate) async fn import_legacy_sessions(
         }
         match legacy_migration::import_legacy_sessions_from_explicit_dir(
             &source.dir,
-            &fallback,
-            Some(&note),
+            fallback,
+            Some(note),
         ) {
             Ok(result) => {
                 imported += result.imported;
@@ -205,24 +228,14 @@ pub(crate) async fn import_legacy_sessions(
         }
     }
 
-    let routed = routed.into_inner().unwrap_or_default();
-    for root in &routed {
-        // A project the import routed conversations back into is a folder the
-        // person had in 1.x; without a place in the list they are unreachable.
-        if let Err(error) = crate::workspace_list::add_remembered_workspace(&state.workspaces, root)
-        {
-            tracing::warn!(root = %root, error = %error, "serve: could not list an imported project");
-        }
-    }
-
     let warnings = errors + skipped.len();
-    write_json(&LegacyImportView {
+    LegacyImportView {
         summary: summary(imported, warnings),
         imported,
         warnings,
-        recognised: true,
+        recognised: !sources.is_empty(),
         skipped,
-    })
+    }
 }
 
 /// Go `importNativeSession`: one exported session file, handed over as it is.
@@ -320,19 +333,16 @@ fn v4_reason(reason: V4SkipReason) -> &'static str {
 }
 
 fn summary(imported: usize, warnings: usize) -> String {
-    if warnings > 0 {
-        return format!(
-            "migration rescue completed with {warnings} warning(s): imported {imported} past session(s)"
-        );
+    reasonix_state::rescue::RescueSummary {
+        sessions_imported: imported,
+        warnings,
+        ..Default::default()
     }
-    if imported > 0 {
-        return format!("migration rescue complete: imported {imported} past session(s)");
-    }
-    no_data_summary()
+    .summary()
 }
 
 fn no_data_summary() -> String {
-    "migration rescue complete: no legacy data needed migration".to_owned()
+    reasonix_state::rescue::RescueSummary::default().summary()
 }
 
 /// The remembered folders plus the ones an open pane drives; a workspace the

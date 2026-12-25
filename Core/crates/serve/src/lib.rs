@@ -34,6 +34,7 @@ pub mod inprocess;
 pub mod listen;
 pub mod machine;
 pub mod machine_settings;
+mod management;
 pub mod mcp_routes;
 pub mod memory;
 pub(crate) mod network;

@@ -259,10 +259,7 @@ pub(crate) async fn runtime_submit(
         return not_in_this_build("shell execution is not part of this build");
     }
     if trimmed.starts_with('/') {
-        // Go intercepts three settings verbs at this handler and hands the
-        // rest to the controller's slash machine; neither is ported, and the
-        // model must not read a management verb as a turn.
-        return not_in_this_build("slash commands are not part of this build");
+        return crate::management::submit(&ctrl, trimmed);
     }
     if !ctrl.provider_configured() {
         // Go refuses at the turn boundary with 409 `provider.none_configured`;
@@ -802,6 +799,127 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn management_slash_refusals_are_typed_and_do_not_start_a_turn() {
+        let ctrl = dead_controller();
+        for (input, status, code) in [
+            (
+                "/migrate --from",
+                StatusCode::BAD_REQUEST,
+                crate::refuse::MISSING_FIELD,
+            ),
+            (
+                "/migration --wrong",
+                StatusCode::BAD_REQUEST,
+                crate::refuse::BAD_VALUE,
+            ),
+            (
+                "/not-a-command",
+                StatusCode::NOT_FOUND,
+                crate::refuse::NOT_FOUND,
+            ),
+            (
+                "/memory",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                crate::refuse::INTERNAL_FAILED,
+            ),
+        ] {
+            let raw = serde_json::json!({"input": input}).to_string();
+            let (actual, json) = envelope_of(
+                drive_mounted(
+                    Some(ctrl.clone()),
+                    axum::http::Method::POST,
+                    "/submit",
+                    raw.as_bytes(),
+                )
+                .await,
+            )
+            .await;
+            assert_eq!(actual, status, "{input}");
+            assert_eq!(json["code"], code, "{input}");
+            assert!(!ctrl.running());
+        }
+    }
+
+    #[tokio::test]
+    async fn management_migration_summary_branches_reach_the_submit_boundary() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let dest = temp.path().join("destination");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        let notices = Arc::new(Notices::default());
+        let ctrl = controller_with_sink(temp.path(), &dest, notices.clone());
+        let raw = serde_json::json!({"input": format!("/migration --from '{}'", source.display())})
+            .to_string();
+        let submit = || {
+            drive_mounted(
+                Some(ctrl.clone()),
+                axum::http::Method::POST,
+                "/submit",
+                raw.as_bytes(),
+            )
+        };
+        let response = submit().await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        assert!(text_of(response).await.is_empty());
+        assert_eq!(
+            notices.0.lock().unwrap().last().unwrap(),
+            &reasonix_state::rescue::RescueSummary::default().summary()
+        );
+        let transcript = "{\"role\":\"user\",\"content\":\"old\"}\n";
+        std::fs::write(source.join("chat.jsonl"), transcript).unwrap();
+        assert_eq!(submit().await.status(), StatusCode::ACCEPTED);
+        assert_eq!(
+            notices.0.lock().unwrap().last().unwrap(),
+            "migration rescue complete: imported 1 past session(s)"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dest.join("chat.jsonl")).unwrap(),
+            transcript
+        );
+        std::fs::write(source.join("broken.jsonl"), "broken").unwrap();
+        assert_eq!(submit().await.status(), StatusCode::ACCEPTED);
+        assert!(
+            notices
+                .0
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .starts_with("migration rescue completed with")
+        );
+        assert_eq!(
+            std::fs::read_to_string(source.join("chat.jsonl")).unwrap(),
+            transcript
+        );
+        assert!(!ctrl.running());
+    }
+
+    #[tokio::test]
+    async fn management_slash_busy_and_method_are_transport_refusals() {
+        let ctrl = dead_controller();
+        assert!(ctrl.try_admit());
+        let (status, json) = envelope_of(
+            drive_mounted(
+                Some(ctrl.clone()),
+                axum::http::Method::POST,
+                "/submit",
+                br#"{"input":"/migrate --from nowhere"}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(json["code"], crate::refuse::SESSION_BUSY);
+        ctrl.run_admitted("release").await;
+        let (status, json) =
+            envelope_of(drive_mounted(Some(ctrl), axum::http::Method::GET, "/submit", b"").await)
+                .await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
     async fn submit_answers_202_and_carries_no_body() {
         let response = drive(Some(dead_controller()), "/submit", br#"{"input":"hello"}"#).await;
         assert_eq!(response.status(), StatusCode::ACCEPTED);
@@ -867,10 +985,9 @@ mod tests {
         assert_eq!(json["code"], crate::refuse::SHELL_UNAVAILABLE);
         // A slash line: the dispatch machine is unported — typed refusal.
         let response = drive(Some(ctrl.clone()), "/submit", br#"{"input":"/new"}"#).await;
-        assert_eq!(
-            text_of(response).await,
-            "slash commands are not part of this build\n"
-        );
+        let (status, json) = envelope_of(response).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["code"], crate::refuse::NOT_FOUND);
         // Unknown fields ride through, as Go's plain Decode does here.
         let response = drive(
             Some(ctrl.clone()),
@@ -1122,13 +1239,33 @@ mod tests {
     }
 
     fn controller_over(root: &Path, session_dir: &Path) -> Arc<TurnController> {
+        controller_with_sink(root, session_dir, Arc::new(BlackHole))
+    }
+
+    #[derive(Default)]
+    struct Notices(std::sync::Mutex<Vec<String>>);
+
+    impl Sink for Notices {
+        fn emit(&self, event: Event) {
+            if event.kind == "notice" {
+                self.0.lock().unwrap().push(event.text);
+            }
+        }
+        fn record_memory_recall(&self, _: MemoryRecallAudit) {}
+    }
+
+    fn controller_with_sink(
+        root: &Path,
+        session_dir: &Path,
+        sink: Arc<dyn Sink>,
+    ) -> Arc<TurnController> {
         TurnController::new(TurnControllerParts {
             config: AgentConfig::default(),
             provider: Arc::new(
                 build_client(&ClientConfig::new("t", "http://127.0.0.1:1", "m")).expect("client"),
             ),
             registry: Arc::new(Registry::new()),
-            sink: Arc::new(BlackHole),
+            sink,
             workspace_root: root.to_string_lossy().into_owned(),
             session_dir: session_dir.to_string_lossy().into_owned(),
             label: "t".to_owned(),

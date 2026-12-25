@@ -26,6 +26,7 @@ pub mod hub;
 mod inbox_run;
 pub mod listing;
 pub mod maintenance;
+pub mod management;
 pub mod memory;
 mod memory_prompt;
 #[cfg(test)]
