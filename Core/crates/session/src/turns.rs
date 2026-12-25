@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 use reasonix_agent::approval::{
     ApprovalBroker, ApprovalConfig, BrokerAsker, HeadlessGate, InteractiveGate, PendingPrompts,
 };
+use reasonix_agent::cancel::CancelToken;
+use reasonix_agent::commitmsg::CommitDrafter;
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::seams::{HostContext, MutationObserverSeam, SteerInbox, TranscriptSaver};
 use reasonix_agent::sink::Sink;
@@ -293,6 +295,9 @@ pub struct TurnController {
     /// repository search and its settled identity (Go `Controller.repos` and
     /// `Controller.repo`).
     git: Arc<crate::git_reads::WorkspaceGit>,
+    /// The commit-message drafter `propose_commit` writes with (Go
+    /// `Controller.committer`); the composition root binds it.
+    commit_draft: Arc<Mutex<Option<Arc<dyn CommitDrafter>>>>,
 }
 
 impl TurnController {
@@ -427,6 +432,7 @@ impl TurnController {
             surface_provider: Arc::new(Mutex::new(None)),
             legacy_migration: Arc::new(Mutex::new(None)),
             legacy_listings: Arc::new(Mutex::new(None)),
+            commit_draft: Arc::new(Mutex::new(None)),
             git,
         });
         ctrl.agent
@@ -499,6 +505,34 @@ impl TurnController {
         dir: &str,
     ) -> Result<reasonix_platform::git::Repo, crate::model::GitReadRefusal> {
         self.git.repo_for(dir)
+    }
+
+    /// Installs the commit-message drafter `propose_commit` writes with (Go
+    /// `Controller.committer`). A controller without one still answers with the
+    /// staged set and the reason no message came.
+    pub fn set_commit_drafter(&self, drafter: Arc<dyn CommitDrafter>) {
+        *self.commit_draft.lock().expect("commit drafter lock") = Some(drafter);
+    }
+
+    /// Reads the staged changes and proposes a message for them (Go
+    /// `Controller.ProposeCommit`). Nothing is staged, committed, or pushed.
+    pub async fn propose_commit(
+        &self,
+        repo_dir: &str,
+        cancel: Option<&CancelToken>,
+    ) -> Result<crate::commitdraft::CommitProposal, crate::commitdraft::ProposeError> {
+        let installed = self
+            .commit_draft
+            .lock()
+            .expect("commit drafter lock")
+            .clone();
+        crate::commitdraft::propose(
+            &self.git,
+            crate::commitdraft::bound(installed.as_ref()),
+            repo_dir,
+            cancel,
+        )
+        .await
     }
 
     /// The canonical task list (Go `Controller.Todos` = the agent's
