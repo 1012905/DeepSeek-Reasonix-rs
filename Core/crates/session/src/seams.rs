@@ -372,7 +372,6 @@ impl std::fmt::Debug for ExtensionRuntimePort {
     }
 }
 
-// --- manager read ports ------------------------------------------------------
 // The three binds below mirror [`McpDispatchPort`]: a construction input the
 // composition root fills, empty until then. `reasonix-tools` owns the managers;
 // this crate names only the holders so the hub can read them.
@@ -381,7 +380,9 @@ impl std::fmt::Debug for ExtensionRuntimePort {
 /// [`RuntimeSpec`](crate::hub::RuntimeSpec) keeps its derives. Empty until the
 /// composition root binds a session that listens for peer messages.
 #[derive(Clone, Default)]
-pub struct PeerDirectoryPort(Option<std::sync::Arc<dyn reasonix_tools::builtin::peer::PeerDirectory>>);
+pub struct PeerDirectoryPort(
+    Option<std::sync::Arc<dyn reasonix_tools::builtin::peer::PeerDirectory>>,
+);
 
 impl PeerDirectoryPort {
     pub fn new(dir: std::sync::Arc<dyn reasonix_tools::builtin::peer::PeerDirectory>) -> Self {
@@ -405,7 +406,9 @@ impl std::fmt::Debug for PeerDirectoryPort {
 /// browser session. A read with no host answers like Go's nil controller:
 /// the tab list is empty and an open fails with the port's own typed reason.
 #[derive(Clone, Default)]
-pub struct BrowserHostPort(Option<std::sync::Arc<dyn reasonix_tools::builtin::browser::BrowserHost>>);
+pub struct BrowserHostPort(
+    Option<std::sync::Arc<dyn reasonix_tools::builtin::browser::BrowserHost>>,
+);
 
 impl BrowserHostPort {
     pub fn new(host: std::sync::Arc<dyn reasonix_tools::builtin::browser::BrowserHost>) -> Self {
@@ -490,7 +493,10 @@ mod port_tests {
 
     #[test]
     fn debug_names_binding_without_leaking_state() {
-        assert_eq!(format!("{:?}", PeerDirectoryPort::default()), "PeerDirectoryPort(None)");
+        assert_eq!(
+            format!("{:?}", PeerDirectoryPort::default()),
+            "PeerDirectoryPort(None)"
+        );
         let bound = PeerDirectoryPort::new(Arc::new(NoPeers));
         assert_eq!(format!("{bound:?}"), "PeerDirectoryPort(Some(\"bound\"))");
     }

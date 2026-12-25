@@ -198,7 +198,10 @@ fn send_message_carries_the_receipt_or_the_typed_reason() {
     assert_eq!(send_message(&*ok, "Dock", "hi").as_ref(), Ok(&receipt));
     let bad: Arc<dyn PeerDirectory> = Arc::new(StubDir {
         peers: Vec::new(),
-        send: Err(PrefixedError::new(CODE_PEER_NOT_FOUND, "no session answers")),
+        send: Err(PrefixedError::new(
+            CODE_PEER_NOT_FOUND,
+            "no session answers",
+        )),
     });
     assert_eq!(
         send_message(&*bad, "Ghost", "hi"),
@@ -237,7 +240,10 @@ fn open_page_passthrough_and_the_unbound_answer() {
     // sentence; serve maps that default arm to `browser.open_failed`.
     let err = open_page(None, "https://example.com/", "", true)
         .expect_err("an unbound session has no browser");
-    assert_eq!(err.code, reasonix_tools::builtin::browser::CODE_BROWSER_OPEN_FAILED);
+    assert_eq!(
+        err.code,
+        reasonix_tools::builtin::browser::CODE_BROWSER_OPEN_FAILED
+    );
     assert_eq!(
         err.detail,
         reasonix_tools::builtin::browser::MSG_NO_BROWSER_SESSION

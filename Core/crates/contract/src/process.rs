@@ -13,7 +13,10 @@ pub enum Kind {
 
 impl Kind {
     pub fn as_str(self) -> &'static str {
-        ""
+        match self {
+            Kind::Subagent => "subagent",
+            Kind::Job => "job",
+        }
     }
 }
 
@@ -34,12 +37,25 @@ pub enum State {
 
 impl State {
     pub fn as_str(self) -> &'static str {
-        ""
+        match self {
+            State::Pending => "pending",
+            State::Queued => "queued",
+            State::Running => "running",
+            State::Waiting => "waiting",
+            State::Completed => "completed",
+            State::Failed => "failed",
+            State::Stopped => "stopped",
+            State::Interrupted => "interrupted",
+            State::Skipped => "skipped",
+        }
     }
 
     /// Whether a unit in this state will not change state again.
     pub fn terminal(self) -> bool {
-        false
+        matches!(
+            self,
+            State::Completed | State::Failed | State::Stopped | State::Interrupted | State::Skipped
+        )
     }
 }
 
@@ -72,7 +88,16 @@ pub enum Cause {
 
 impl Cause {
     pub fn as_str(self) -> &'static str {
-        ""
+        match self {
+            Cause::None => "",
+            Cause::Slots => "slots",
+            Cause::Writers => "writers",
+            Cause::Claim => "claim",
+            Cause::Held => "held",
+            Cause::Adopted => "adopted",
+            Cause::Budget => "budget",
+            Cause::Parked => "parked",
+        }
     }
 }
 
@@ -86,7 +111,7 @@ pub struct Class {
 /// Builds the process id for an owner's own id: `"<kind>:<owner>"`, stable for
 /// as long as the owner keeps the unit (`ID` in `process.go:78`).
 pub fn process_id(kind: Kind, owner: &str) -> String {
-    owner.to_owned()
+    format!("{}:{owner}", kind.as_str())
 }
 
 /// One running unit as a reader sees it (`Process` in `process.go`).

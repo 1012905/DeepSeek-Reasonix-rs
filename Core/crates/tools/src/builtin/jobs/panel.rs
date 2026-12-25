@@ -6,12 +6,14 @@
 //! The tool seam `bgjobs::JobManager` stays what the model's tools call; this
 //! module binds the same table for a person looking at it.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use reasonix_contract::process::{Kind, Process, process_id};
+use reasonix_contract::process::{Cause, Kind, Process, State, process_id};
 
-use super::views::{Peek, View};
-use super::{Manager, Status};
+use super::session_matches;
+use super::views::{Peek, View, backfill_exit_code, last_line, peek_from_tail};
+use super::{Job, Manager, Status};
 
 /// What one cancel request answered, as the caller must tell it apart.
 /// Go splits the same three answers across `jobs.go:cancelJob` and its
@@ -38,34 +40,112 @@ pub(crate) fn first_non_blank<'a>(vals: impl IntoIterator<Item = &'a str>) -> &'
 }
 
 impl Manager {
-    /// `RunningForSession` (`jobs_view.go:30-52`).
+    /// The scope's jobs, start order first. Table lock only for the snapshot;
+    /// job state is read under each job's own lock afterwards.
+    fn scoped_jobs(&self, session: &str) -> Vec<Arc<Job>> {
+        let inner = self.inner.lock().expect("manager lock");
+        let by_id: HashMap<&str, &Arc<Job>> =
+            inner.jobs.values().map(|j| (j.id.as_str(), j)).collect();
+        inner
+            .order
+            .iter()
+            .filter_map(|id| by_id.get(id.as_str()))
+            .filter(|j| session_matches(session, &j.session_id))
+            .map(|j| Arc::clone(*j))
+            .collect()
+    }
+
+    /// `RunningForSession` (`jobs_view.go:30-52`): a requested stop keeps the
+    /// row here until its tree has gone, so the status is pinned Running.
     pub fn running_for_session(&self, session: &str) -> Vec<View> {
-        let _ = session;
-        Vec::new()
+        self.scoped_jobs(session)
+            .into_iter()
+            .filter(|j| !j.is_done())
+            .map(|j| {
+                let job = j.inner.lock().expect("job lock");
+                View {
+                    id: j.id.clone(),
+                    kind: j.kind.clone(),
+                    label: j.label.clone(),
+                    description: j.presentation.description.clone(),
+                    detail: j.presentation.detail.clone(),
+                    status: Status::Running,
+                    started_at: job.times.started,
+                    ended_at: None,
+                    exit_code: None,
+                    tail: last_line(&job.tail),
+                }
+            })
+            .collect()
     }
 
-    /// `EndedForSession` (`jobs_view.go:57-80`).
+    /// `EndedForSession` (`jobs_view.go:57-80`): finished jobs with how each
+    /// ended, oldest first. The tail falls back to the last line of the
+    /// in-memory ring until the artifact writer records its own.
     pub fn ended_for_session(&self, session: &str) -> Vec<View> {
-        let _ = session;
-        Vec::new()
+        self.scoped_jobs(session)
+            .into_iter()
+            .filter(|j| j.is_done())
+            .map(|j| {
+                let job = j.inner.lock().expect("job lock");
+                let tail = if job.last.is_empty() {
+                    last_line(&job.tail)
+                } else {
+                    job.last.clone()
+                };
+                View {
+                    id: j.id.clone(),
+                    kind: j.kind.clone(),
+                    label: j.label.clone(),
+                    description: j.presentation.description.clone(),
+                    detail: j.presentation.detail.clone(),
+                    status: job.status,
+                    started_at: job.times.started,
+                    ended_at: Some(job.times.finished),
+                    exit_code: backfill_exit_code(&j.kind, job.status, job.exit_code),
+                    tail,
+                }
+            })
+            .collect()
     }
 
-    /// `PeekForSession` (`peek.go:22-40`).
+    /// `PeekForSession` (`peek.go:22-40`): the last `max` tail bytes, reading
+    /// nothing away from the model's own reader. The artifact file-end branch
+    /// arrives with the artifact writer; the path never lands output today.
     pub fn peek_for_session(&self, session: &str, id: &str, max: i64) -> Option<Peek> {
-        let _ = (session, id, max);
-        None
+        let job = self.find(session, id)?;
+        let inner = job.inner.lock().expect("job lock");
+        Some(peek_from_tail(&inner.tail, max, inner.status))
     }
 
-    /// The `CancelJob` + running-list pair from `jobs.go:cancelJob`.
+    /// The `CancelJob` + running-list pair from `jobs.go:cancelJob`, folded
+    /// into one typed answer.
     pub fn request_cancel_for_session(&self, session: &str, id: &str) -> CancelOutcome {
-        let _ = (session, id);
+        if self.kill_for_session(session, id) {
+            return CancelOutcome::Stopped;
+        }
+        if self.running_for_session(session).iter().any(|v| v.id == id) {
+            return CancelOutcome::StopInProgress;
+        }
         CancelOutcome::NotRunning
     }
 
-    /// The jobs half of `control.Processes` (`process_view.go:12-33`).
+    /// The jobs half of `control.Processes` (`process_view.go:12-33`). The
+    /// sub-agent rows wait on a live-runs registry the kernel lacks; that
+    /// gap belongs to the `/subagents` port.
     pub fn processes_for_session(&self, session: &str) -> Vec<Process> {
-        let _ = session;
-        Vec::new()
+        self.running_for_session(session)
+            .iter()
+            .map(|v| Process {
+                id: process_id(Kind::Job, &v.id),
+                kind: Kind::Job,
+                parent: String::new(),
+                name: first_non_blank([v.description.as_str(), v.label.as_str()]).to_owned(),
+                state: State::Running,
+                cause: Cause::None,
+                started_at_ms: v.started_at,
+            })
+            .collect()
     }
 }
 
@@ -80,8 +160,14 @@ mod tests {
     }
 
     fn started(m: &Arc<Manager>, session: &str, kind: &str, label: &str) -> Arc<Job> {
-        m.start(session, kind, label, Presentation::default(), 1_700_000_000_000)
-            .expect("start validates")
+        m.start(
+            session,
+            kind,
+            label,
+            Presentation::default(),
+            1_700_000_000_000,
+        )
+        .expect("start validates")
     }
 
     #[test]
@@ -160,9 +246,7 @@ mod tests {
         let job = started(&m, "s1", "bash", "seq");
         job.write(b"0123456789", 1_700_000_000_500);
 
-        let peek = m
-            .peek_for_session("s1", "bash-1", 4)
-            .expect("known job");
+        let peek = m.peek_for_session("s1", "bash-1", 4).expect("known job");
         // Oracle: peek.go:26-38 — last max bytes, bytes is the tail length,
         // truncated says Text is only the last part.
         assert_eq!(peek.text, "6789");
