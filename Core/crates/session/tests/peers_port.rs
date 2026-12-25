@@ -96,6 +96,17 @@ fn record(decision: Decision, sender: &str, receiver: &str, id: &str, at: &str) 
     }
 }
 
+/// One directory symlink, spelled the way each platform names it.
+#[cfg(windows)]
+fn link_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
+}
+
+#[cfg(not(windows))]
+fn link_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
 /// Go `peermail.Open`: the sub-directories exist, and a root that is a link or
 /// a file is refused rather than created through.
 #[test]
@@ -111,7 +122,7 @@ fn opening_the_spool_lays_its_subdirectories_and_refuses_an_unsafe_root() {
     let link_target = tmp.path().join("real");
     std::fs::create_dir_all(&link_target).unwrap();
     let link = tmp.path().join("linked");
-    std::os::windows::fs::symlink_dir(&link_target, &link).expect("test symlink");
+    link_dir(&link_target, &link).expect("test symlink");
     match Spool::open(&link) {
         Err(SpoolError::UnsafeDir(_)) => {}
         other => panic!("a linked spool root is refused, got {other:?}"),
