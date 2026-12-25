@@ -41,8 +41,9 @@ pub(crate) fn first_non_blank<'a>(vals: impl IntoIterator<Item = &'a str>) -> &'
 
 impl Manager {
     /// The scope's jobs, start order first. Table lock only for the snapshot;
-    /// job state is read under each job's own lock afterwards.
-    fn scoped_jobs(&self, session: &str) -> Vec<Arc<Job>> {
+    /// job state is read under each job's own lock afterwards. `bridge.rs`
+    /// resolves a wait's targets over the same list.
+    pub(super) fn scoped_jobs(&self, session: &str) -> Vec<Arc<Job>> {
         let inner = self.inner.lock().expect("manager lock");
         let by_id: HashMap<&str, &Arc<Job>> =
             inner.jobs.values().map(|j| (j.id.as_str(), j)).collect();
