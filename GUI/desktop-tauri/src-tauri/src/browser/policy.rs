@@ -326,22 +326,8 @@ pub fn private_host(host: &str) -> bool {
             return true;
         }
         let first = v6.split(':').next().unwrap_or("");
-        if first.len() == 4 {
-            let b = first.as_bytes();
-            if b[0] == b'f'
-                && matches!(b[1], b'c' | b'd')
-                && b[2].is_ascii_hexdigit()
-                && b[3].is_ascii_hexdigit()
-            {
-                return true;
-            }
-            if b[0] == b'f'
-                && b[1] == b'e'
-                && matches!(b[2], b'8' | b'9' | b'a' | b'b')
-                && b[3].is_ascii_hexdigit()
-            {
-                return true;
-            }
+        if private_v6_group(first) {
+            return true;
         }
         return false;
     }
@@ -361,6 +347,24 @@ pub fn private_host(host: &str) -> bool {
             || (a == 100 && (64..=127).contains(&b));
     }
     h == "localhost" || h.ends_with(".localhost") || !h.contains('.')
+}
+
+/// The first group of an IPv6 literal, read as bytes so a prefix is a shape and
+/// not a string comparison: `fc00::/7` is unique-local, `fe80::/10` link-local.
+fn private_v6_group(first: &str) -> bool {
+    if first.len() != 4 {
+        return false;
+    }
+    let b = first.as_bytes();
+    let unique_local = b[0] == b'f'
+        && matches!(b[1], b'c' | b'd')
+        && b[2].is_ascii_hexdigit()
+        && b[3].is_ascii_hexdigit();
+    let link_local = b[0] == b'f'
+        && b[1] == b'e'
+        && matches!(b[2], b'8' | b'9' | b'a' | b'b')
+        && b[3].is_ascii_hexdigit();
+    unique_local || link_local
 }
 
 #[cfg(test)]
@@ -510,6 +514,9 @@ mod tests {
             "[::1]",
             "[fd00::1]",
             "[fe80::1]",
+            "[fc00::1]",
+            "[fdff::1]",
+            "[febf::1]",
         ] {
             assert!(private_host(host), "{host}");
         }
@@ -519,6 +526,9 @@ mod tests {
             "100.128.0.1",
             "example.com",
             "[2001:db8::1]",
+            "[fbff::1]",
+            "[fec0::1]",
+            "[fe8::1]",
         ] {
             assert!(!private_host(host), "{host}");
         }
