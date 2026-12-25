@@ -1,208 +1,23 @@
-//! Hand-written Go top-level declaration scanner (delete_symbol.go
-//! `collectSymbols`). The Go oracle parses with `go/ast`; this crate stays
-//! pure Rust, so the scanner recognizes the declaration shapes delete_symbol
-//! removes — functions, methods, types, interfaces, const and var specs —
-//! and reports byte offsets into the exact source bytes the caller edits.
-//! Strings, runes, raw strings and comments are skipped so punctuation inside
-//! them never counts as a code bracket.
+//! The top-level declaration scanner: it places each Go declaration the shape
+//! of its token stream, and reports offsets into the caller's exact bytes.
 
-#![forbid(unsafe_code)]
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TokKind {
-    Ident,
-    Punct,
-    Str,
-    Comment,
-    Newline,
-    Space,
-    Number,
-}
-
-#[derive(Debug, Clone)]
-struct Token {
-    kind: TokKind,
-    text: String,
-    start: usize,
-    end: usize,
-}
-
-/// One matched top-level symbol, mirroring `symbolMatch` in delete_symbol.go.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Symbol {
-    pub name: String,
-    pub kind: String,
-    pub parent: String,
-    pub start: usize,
-    pub doc_start: Option<usize>,
-    pub end: usize,
-    pub siblings: Vec<String>,
-    pub line: usize,
-}
-
-fn tokenize(src: &str) -> Vec<Token> {
-    let bytes = src.as_bytes();
-    let mut tokens = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i];
-        let start = i;
-        let kind = match c {
-            b' ' | b'\t' => {
-                i = scan_run(bytes, i, is_space_byte);
-                TokKind::Space
-            }
-            b'\n' => {
-                i += 1;
-                TokKind::Newline
-            }
-            b'/' if matches!(bytes.get(i + 1), Some(b'/')) => {
-                i = scan_run(bytes, i, |b| b != b'\n');
-                TokKind::Comment
-            }
-            b'/' if matches!(bytes.get(i + 1), Some(b'*')) => {
-                i = scan_block_comment(bytes, i);
-                TokKind::Comment
-            }
-            b'"' | b'\'' => {
-                i = scan_quoted(bytes, i, c);
-                TokKind::Str
-            }
-            b'`' => {
-                i = (scan_run(bytes, i + 1, |b| b != b'`') + 1).min(bytes.len());
-                TokKind::Str
-            }
-            b'A'..=b'Z' | b'a'..=b'z' | b'_' => {
-                i = scan_run(bytes, i, is_ident_byte);
-                TokKind::Ident
-            }
-            b'0'..=b'9' => {
-                i = scan_run(bytes, i, is_number_byte);
-                TokKind::Number
-            }
-            _ => {
-                i += 1;
-                TokKind::Punct
-            }
-        };
-        tokens.push(Token {
-            kind,
-            text: src[start..i].to_owned(),
-            start,
-            end: i,
-        });
-    }
-    tokens
-}
-
-/// Past the run of bytes `keep` accepts, starting at `from`.
-fn scan_run(bytes: &[u8], mut from: usize, keep: impl Fn(u8) -> bool) -> usize {
-    while from < bytes.len() && keep(bytes[from]) {
-        from += 1;
-    }
-    from
-}
-
-/// Past a quoted run: the closing quote is consumed, an escaped one is not, and
-/// an unterminated run stops at the end of the source.
-fn scan_quoted(bytes: &[u8], start: usize, quote: u8) -> usize {
-    let mut i = start + 1;
-    let mut escaped = false;
-    while i < bytes.len() {
-        if escaped {
-            escaped = false;
-        } else if bytes[i] == b'\\' {
-            escaped = true;
-        } else if bytes[i] == quote {
-            i += 1;
-            break;
-        }
-        i += 1;
-    }
-    i
-}
-
-/// Past a `/* … */` run, including the terminator when there is one.
-fn scan_block_comment(bytes: &[u8], start: usize) -> usize {
-    let mut i = start + 2;
-    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-        i += 1;
-    }
-    (i + 2).min(bytes.len())
-}
-
-fn is_space_byte(byte: u8) -> bool {
-    byte == b' ' || byte == b'\t'
-}
-
-fn is_ident_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-fn is_number_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'_'
-}
-
-fn is_open(c: &str) -> bool {
-    matches!(c, "(" | "{" | "[")
-}
-
-fn close_for(c: &str) -> &'static str {
-    match c {
-        "(" => ")",
-        "{" => "}",
-        "[" => "]",
-        _ => "",
-    }
-}
-
-/// Finds the index of the punct matching the opener at `open`, respecting
-/// nested brackets. Strings and comments are already separate tokens.
-fn match_bracket(tokens: &[Token], open: usize) -> Option<usize> {
-    let want = close_for(tokens[open].text.as_str());
-    let mut depth = 1;
-    let mut i = open + 1;
-    while i < tokens.len() {
-        if tokens[i].kind == TokKind::Punct {
-            if tokens[i].text == tokens[open].text {
-                depth += 1;
-            } else if tokens[i].text == want {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Whether the next non-trivia token after `from` opens a brace block, so a
-/// newline before a body/struct/interface brace does not end the spec early.
-fn next_is_brace(tokens: &[Token], from: usize) -> bool {
-    let mut i = from;
-    while i < tokens.len() {
-        match tokens[i].kind {
-            TokKind::Space | TokKind::Newline | TokKind::Comment => i += 1,
-            _ => return tokens[i].text == "{",
-        }
-    }
-    false
-}
+use super::Symbol;
+use super::lex::{
+    TokKind, Token, is_block, is_close, is_open, match_bracket, next_is_brace, tokenize,
+};
 
 fn line_of(src: &str, offset: usize) -> usize {
     src[..offset.min(src.len())].matches('\n').count() + 1
 }
 
-struct Parser<'a> {
+pub(super) struct Parser<'a> {
     src: &'a str,
     tokens: Vec<Token>,
     i: usize,
 }
 
 impl<'a> Parser<'a> {
-    fn new(src: &'a str) -> Self {
+    pub(super) fn new(src: &'a str) -> Self {
         Self {
             src,
             tokens: tokenize(src),
@@ -290,10 +105,10 @@ impl<'a> Parser<'a> {
             if t.kind == TokKind::Punct {
                 if is_open(&t.text) {
                     depth += 1;
-                    if depth == 1 && t.text == "{" {
+                    if depth == 1 && is_block(&t.text) {
                         brace = Some(k);
                     }
-                } else if matches!(t.text.as_str(), ")" | "}" | "]") {
+                } else if is_close(&t.text) {
                     depth -= 1;
                 }
             }
@@ -369,9 +184,7 @@ impl<'a> Parser<'a> {
                             newlines = 0;
                             if t.kind == TokKind::Punct && is_open(&t.text) {
                                 depth += 1;
-                            } else if t.kind == TokKind::Punct
-                                && matches!(t.text.as_str(), ")" | "}" | "]")
-                            {
+                            } else if t.kind == TokKind::Punct && is_close(&t.text) {
                                 depth -= 1;
                             }
                         }
@@ -459,7 +272,7 @@ impl<'a> Parser<'a> {
             if t.kind == TokKind::Punct {
                 if is_open(&t.text) {
                     depth += 1;
-                } else if matches!(t.text.as_str(), ")" | "}" | "]") {
+                } else if is_close(&t.text) {
                     depth -= 1;
                 }
             }
@@ -497,7 +310,7 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    fn run(&mut self) -> Result<Vec<Symbol>, String> {
+    pub(super) fn run(&mut self) -> Result<Vec<Symbol>, String> {
         let mut out = Vec::new();
         while self.i < self.tokens.len() {
             let (doc, _) = self.skip_trivia().unwrap_or((None, false));
@@ -536,7 +349,7 @@ impl<'a> Parser<'a> {
             if t.kind == TokKind::Punct {
                 if is_open(&t.text) {
                     depth += 1;
-                } else if matches!(t.text.as_str(), ")" | "}" | "]") {
+                } else if is_close(&t.text) {
                     depth -= 1;
                 }
             }
@@ -545,161 +358,5 @@ impl<'a> Parser<'a> {
             }
             self.i += 1;
         }
-    }
-}
-
-/// Collects the top-level declarations of a Go source file. A malformed file
-/// the scanner cannot place returns a parse error, mirroring go/parser.
-pub fn collect_symbols(src: &str) -> Result<Vec<Symbol>, String> {
-    Parser::new(src).run()
-}
-
-/// Deletes the line range covering `[start, end)` (Go `deleteLines`): the
-/// range is expanded to whole lines, and an attached doc comment starts the
-/// range so it is not left orphaned above the next symbol.
-pub fn delete_lines(content: &str, start: usize, end: usize) -> String {
-    let bytes = content.as_bytes();
-    let mut line_start = start.min(bytes.len());
-    while line_start > 0 && bytes[line_start - 1] != b'\n' {
-        line_start -= 1;
-    }
-    let mut line_end = end.min(bytes.len());
-    while line_end < bytes.len() && bytes[line_end] != b'\n' {
-        line_end += 1;
-    }
-    if line_end < bytes.len() {
-        line_end += 1;
-    }
-    let mut out = String::with_capacity(content.len().saturating_sub(line_end - line_start));
-    out.push_str(&content[..line_start]);
-    out.push_str(&content[line_end..]);
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_interface_group_alias_and_doc() {
-        let src = "\
-package example
-
-// Greeter greets.
-type Greeter interface {
-\tGreet() string
-}
-
-type (
-\tA struct{}
-\tB int
-)
-
-type Name = string
-
-const (
-\tX = 1
-\tY = 2
-)
-";
-        let syms = collect_symbols(src).expect("parse");
-        let by: std::collections::BTreeMap<&str, &Symbol> =
-            syms.iter().map(|s| (s.name.as_str(), s)).collect();
-
-        assert_eq!(by["Greeter"].kind, "interface");
-        assert!(
-            by["Greeter"].doc_start.is_some(),
-            "doc comment must attach to the interface"
-        );
-        assert_eq!(by["A"].kind, "type");
-        assert_eq!(by["B"].kind, "type");
-        assert_eq!(by["Name"].kind, "type");
-        assert_eq!(by["X"].kind, "const");
-        assert_eq!(by["Y"].kind, "const");
-        assert_eq!(syms.len(), 6);
-    }
-
-    #[test]
-    fn method_receiver_parent_is_the_type_base() {
-        let src = "package example\n\ntype Server struct{}\n\nfunc (s *Server) Start() {}\n";
-        let syms = collect_symbols(src).expect("parse");
-        let start = syms.iter().find(|s| s.name == "Start").expect("Start");
-        assert_eq!(start.kind, "method");
-        assert_eq!(start.parent, "Server");
-    }
-
-    fn shapes(src: &str) -> Vec<(TokKind, String)> {
-        tokenize(src)
-            .into_iter()
-            .map(|t| (t.kind, t.text))
-            .collect()
-    }
-
-    #[test]
-    fn a_token_spans_the_bytes_it_matched() {
-        let src = "func add(a, b int) int";
-        for t in tokenize(src) {
-            assert_eq!(t.text, &src[t.start..t.end], "offsets track the text");
-        }
-        assert_eq!(
-            shapes("func add"),
-            vec![
-                (TokKind::Ident, "func".to_owned()),
-                (TokKind::Space, " ".to_owned()),
-                (TokKind::Ident, "add".to_owned()),
-            ]
-        );
-        assert_eq!(
-            shapes("123 0x1f 1.5 _a9"),
-            vec![
-                (TokKind::Number, "123".to_owned()),
-                (TokKind::Space, " ".to_owned()),
-                (TokKind::Number, "0x1f".to_owned()),
-                (TokKind::Space, " ".to_owned()),
-                (TokKind::Number, "1.5".to_owned()),
-                (TokKind::Space, " ".to_owned()),
-                (TokKind::Ident, "_a9".to_owned()),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_string_or_comment_is_one_token_and_hides_its_brackets() {
-        assert_eq!(
-            shapes("\"a\\\"b\" `raw` '// c' /* x */ y"),
-            vec![
-                (TokKind::Str, "\"a\\\"b\"".to_owned()),
-                (TokKind::Space, " ".to_owned()),
-                (TokKind::Str, "`raw`".to_owned()),
-                (TokKind::Space, " ".to_owned()),
-                (TokKind::Str, "'// c'".to_owned()),
-                (TokKind::Space, " ".to_owned()),
-                (TokKind::Comment, "/* x */".to_owned()),
-                (TokKind::Space, " ".to_owned()),
-                (TokKind::Ident, "y".to_owned()),
-            ]
-        );
-        for unterminated in ["\"abc", "`raw", "/* rest", "// rest"] {
-            let toks = tokenize(unterminated);
-            assert_eq!(toks.len(), 1, "{unterminated} is one run");
-            assert_eq!(toks[0].end, unterminated.len());
-        }
-    }
-
-    #[test]
-    fn the_run_predicates_own_their_byte_classes() {
-        assert_eq!(scan_run(b"  \tx", 0, is_space_byte), 3);
-        assert_eq!(scan_run(b"\n", 0, is_space_byte), 0);
-        assert_eq!(scan_run(b"ab)c", 0, is_ident_byte), 2);
-        assert_eq!(scan_run(b"1.5_x)", 0, is_number_byte), 5);
-        assert_eq!(scan_run(b"", 0, is_ident_byte), 0);
-    }
-
-    #[test]
-    fn a_brace_inside_a_string_does_not_close_the_body() {
-        let src = "package example\n\nfunc f() {\n\ts := \"}\"\n\tc := /* { */ 1\n\treturn\n}\n";
-        let syms = collect_symbols(src).expect("parse");
-        assert_eq!(syms.len(), 1, "one function, trivia aside");
-        assert_eq!(syms[0].name, "f");
     }
 }

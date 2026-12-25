@@ -10,7 +10,7 @@
     "doc-owner": 0,
     "doc-prose": 7,
     "file-size": 0,
-    "function-size": 90,
+    "function-size": 86,
     "instruction-budget": 0,
     "refusal-studio-keys": 0,
     "release-note": 0,
@@ -31,7 +31,7 @@
       "complexity": 15
     },
     "Core/crates/serve/src/router.rs": {
-      "function-size": 90
+      "function-size": 86
     },
     "GUI/apps/reasonix-studio-host/src/args.rs": {
       "complexity": 4
