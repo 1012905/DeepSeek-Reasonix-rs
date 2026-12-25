@@ -8,6 +8,7 @@
 #![deny(unsafe_code)]
 
 pub mod crashreport;
+pub mod editor;
 pub mod fatallog;
 pub mod folder_picker;
 pub mod git;
@@ -16,6 +17,7 @@ pub mod identity;
 pub mod keyring;
 pub mod locale;
 pub mod locks;
+pub mod opendoc;
 pub mod packagegrant;
 pub mod probe;
 pub mod process;
