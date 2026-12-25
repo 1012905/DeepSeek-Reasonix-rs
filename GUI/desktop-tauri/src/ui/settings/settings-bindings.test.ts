@@ -450,7 +450,7 @@ const NO_CONTROLS = new Map<string, string>([
   ["./sections/advanced.vue", "a declared list of what is not in this version yet"],
   ["./parts/data-upload-usage.vue", "figures only; the panel has nothing to set"],
   ["./parts/look-shortcut.vue", "the recorder renders only inside the desktop shell, never a tab"],
-  ["./parts/data-remote-public.vue", "the mock hub reports no public address, so the door stays shut"],
+  ["./parts/data-remote-public.vue", "a readout of the kernel's reachability state; the door's switch is the phone block's"],
 ]);
 
 describe.each(CASES)("the controls of $path", ({ kind, path, view }) => {
