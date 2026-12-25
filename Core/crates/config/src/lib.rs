@@ -83,6 +83,7 @@ pub mod remote;
 pub mod render_scope;
 pub mod resolve;
 pub mod retired;
+pub mod roles;
 pub mod root_load;
 pub mod roots;
 pub mod sandbox;
@@ -252,6 +253,11 @@ pub use render_scope::RenderScope;
 pub use resolve::{ModelError, ResolvedModel, unconfigured_entry, unconfigured_ref};
 pub use retired::{
     RETIRED_KEY_SETS, RetiredKeySet, RetiredMigration, strip_all_retired_keys, strip_toml_key_lines,
+};
+pub use roles::{
+    Answers, OverrideDeclaration, OverrideScope, Role, RoleOverride, RolesError, answers_for_kind,
+    clear_subagent_override, clear_subagent_override_file, resolve_subagent_model, role_models,
+    role_overrides, set_role_model, subagent_model_keys, subagent_override,
 };
 pub use root_load::{load_for_root_read_only, merge_root_mcp_sources};
 pub use roots::{
