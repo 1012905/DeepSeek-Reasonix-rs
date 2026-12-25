@@ -20,6 +20,7 @@ pub mod exec;
 pub mod execfs;
 pub mod forward;
 pub mod host;
+pub mod keepalive;
 pub mod knownhosts;
 pub mod knownhosts_managed;
 pub mod pool;

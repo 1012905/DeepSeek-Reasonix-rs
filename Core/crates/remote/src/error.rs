@@ -243,6 +243,30 @@ pub enum SubsystemError {
     Unsupported { name: String },
 }
 
+/// Why one keepalive probe did not come back answered. Go folds all four into
+/// `keepaliveOK() == false` (client.go:530); the supervisor needs them apart,
+/// because a refusal costs one miss while a dead channel ends the link now.
+/// Classification is by variant, never by the text `Transport` carries.
+// Go: client.go:530 keepaliveOK.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KeepaliveMiss {
+    /// The server answered the request with a failure: it is there, and it said
+    /// no. The connection is unharmed.
+    #[error("remote: the server refused the keepalive request")]
+    Refused,
+    /// No reply arrived before the policy's per-probe limit, so nothing is known
+    /// either way about the far side.
+    #[error("remote: the keepalive reply did not arrive within {limit_ms} ms")]
+    TimedOut { limit_ms: u64 },
+    /// The request could not reach the wire, or the connection ended while it
+    /// waited: the transport, not the server, answered.
+    #[error("remote: the keepalive request failed: {message}")]
+    Transport { message: String },
+    /// This session lends no SSH handle, so the question was never asked.
+    #[error("remote: this session lends no SSH handle to probe")]
+    NoHandle,
+}
+
 /// Why a pooled attach did not end in a usable connection. The dial's own class
 /// travels inside `Dial`, so a caller still tells an elapsed timeout from a
 /// refused host key; the other three say the pool, not the machine, answered.

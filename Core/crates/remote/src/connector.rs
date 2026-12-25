@@ -10,18 +10,22 @@ use russh::client::Handle;
 use russh::keys::agent::AgentIdentity;
 use russh::keys::{Algorithm, HashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, MethodSet, client};
+use tokio::sync::watch;
 
 use crate::agent::{self, AgentFailure};
 use crate::auth::{self, AuthMethodPlan, AuthOptions};
 use crate::dial::{
     ByteStream, CloseFuture, ConnectFuture, Connector, EstablishedSession, HopTransport,
-    OpenStreamFuture, SubsystemFuture,
+    KeepaliveFuture, LostFuture, OpenStreamFuture, SubsystemFuture,
 };
-use crate::error::{AuthError, DialError, HostKeyError, HostKeyRejected, SubsystemError};
+use crate::error::{
+    AuthError, DialError, HostKeyError, HostKeyRejected, KeepaliveMiss, SubsystemError,
+};
 use crate::forward::{
     AcceptFuture, ChannelInbox, ForwardError, InboundQueue, ListenFuture, RemoteListener,
 };
 use crate::host::ResolvedHost;
+use crate::keepalive::REQUEST as KEEPALIVE_REQUEST;
 use crate::knownhosts::{HostKeyCallback, HostKeyPolicy, SshKeyData};
 
 /// What the handshake handler can fail with: the policy's typed refusal, or
@@ -48,6 +52,9 @@ pub struct HostKeyHandler {
     address: String,
     callback: Arc<HostKeyCallback>,
     forwarded: Arc<ChannelInbox>,
+    /// Set once russh's session loop exits, which is the crate's only event-shaped
+    /// answer to "did the transport end".
+    liveness: watch::Sender<bool>,
 }
 
 impl client::Handler for HostKeyHandler {
@@ -102,6 +109,20 @@ impl client::Handler for HostKeyHandler {
             Ok(())
         }
     }
+
+    /// russh calls this on every post-handshake exit, so it is the closest thing
+    /// to Go's `cl.Wait()` returning (client.go:501). The error arm must still
+    /// return it, or the join handle loses the reason.
+    async fn disconnected(
+        &mut self,
+        reason: client::DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        let _ = self.liveness.send(true);
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(_) => Ok(()),
+            client::DisconnectReason::Error(error) => Err(error),
+        }
+    }
 }
 
 /// The handle an established session holds. russh's `Handle` is `Send` but not
@@ -136,10 +157,12 @@ impl Connector for RusshConnector {
             // `check_server_key`.
             let key_order = callback.host_key_algorithms(address);
             let inbox = Arc::new(ChannelInbox::new());
+            let (liveness, gone) = watch::channel(false);
             let handler = HostKeyHandler {
                 address: address.to_string(),
                 callback,
                 forwarded: Arc::clone(&inbox),
+                liveness,
             };
             let config = client_config(key_order);
             let timeout = if timeout.is_zero() {
@@ -167,6 +190,7 @@ impl Connector for RusshConnector {
             Ok(Arc::new(RusshSession {
                 handle: Arc::new(tokio::sync::Mutex::new(established)),
                 inbox,
+                gone,
             }) as Arc<dyn EstablishedSession>)
         })
     }
@@ -540,6 +564,8 @@ fn remaining_names(methods: &MethodSet) -> Vec<String> {
 struct RusshSession {
     handle: Arc<SessionHandle>,
     inbox: Arc<ChannelInbox>,
+    /// Flipped by the handler when russh's loop ends; the sender dies with it.
+    gone: watch::Receiver<bool>,
 }
 
 impl EstablishedSession for RusshSession {
@@ -628,6 +654,30 @@ impl EstablishedSession for RusshSession {
         Some(self.handle.as_ref())
     }
 
+    fn keepalive<'a>(&'a self) -> KeepaliveFuture<'a> {
+        Box::pin(async move {
+            // A busy handle is carrying a channel, which is proof of life rather
+            // than a missed probe: Go's SendRequest never queues behind one.
+            let Ok(handle) = self.handle.try_lock() else {
+                return Ok(());
+            };
+            keepalive_answer(
+                handle
+                    .send_global_request(KEEPALIVE_REQUEST, &[], true)
+                    .await,
+            )
+        })
+    }
+
+    fn lost(&self) -> LostFuture<'_> {
+        let mut gone = self.gone.clone();
+        Box::pin(async move {
+            // The sender's end is the same answer as its flag: russh's loop has
+            // finished, so nothing is left to hold the connection open.
+            let _ = gone.wait_for(|lost| *lost).await;
+        })
+    }
+
     fn subsystem<'a>(&'a self, name: &'a str) -> SubsystemFuture<'a> {
         let name = name.to_string();
         Box::pin(async move {
@@ -666,6 +716,24 @@ fn subsystem_transport(name: &str, source: &russh::Error) -> SubsystemError {
     SubsystemError::Transport {
         name: name.to_string(),
         message: source.to_string(),
+    }
+}
+
+/// Turns one probe's answer into the identity the supervisor weighs. Go collapses
+/// all of it into `keepaliveOK() == false`; a refusal must stay apart from a dead
+/// transport because only one of them costs a miss.
+// Go: client.go:530 keepaliveOK.
+fn keepalive_answer(
+    answer: Result<Option<russh::CryptoVec>, russh::Error>,
+) -> Result<(), KeepaliveMiss> {
+    match answer {
+        // `Ok(None)` is russh's answer when no reply was asked for, and this probe
+        // always asks, so any `Ok` here is the success reply itself.
+        Ok(_) => Ok(()),
+        Err(russh::Error::RequestDenied) => Err(KeepaliveMiss::Refused),
+        Err(other) => Err(KeepaliveMiss::Transport {
+            message: other.to_string(),
+        }),
     }
 }
 
@@ -764,6 +832,7 @@ mod tests {
             address: address.to_string(),
             callback,
             forwarded: Arc::new(ChannelInbox::new()),
+            liveness: watch::channel(false).0,
         };
         let mut handle = client::connect(client_config(Vec::new()), address, handler)
             .await
@@ -830,6 +899,38 @@ mod tests {
         assert_eq!(
             client_config(Vec::new()).preferred.key,
             russh::Preferred::DEFAULT.key
+        );
+    }
+
+    /// russh's own keepalive enqueues a reply slot that nothing ever reads, and it
+    /// shares the one FIFO queue this probe waits on, so the supervisor must stay
+    /// the only sender.
+    #[test]
+    fn the_client_leaves_keepalive_to_the_supervisor() {
+        assert!(client_config(Vec::new()).keepalive_interval.is_none());
+    }
+
+    /// Go answers with one bool; the miss budget needs a server's refusal apart
+    /// from a transport that could not carry the request at all.
+    #[test]
+    fn a_refused_probe_keeps_its_own_identity() {
+        assert_eq!(keepalive_answer(Ok(Some(russh::CryptoVec::new()))), Ok(()));
+        assert_eq!(
+            keepalive_answer(Err(russh::Error::RequestDenied)),
+            Err(KeepaliveMiss::Refused)
+        );
+        assert_eq!(
+            keepalive_answer(Err(russh::Error::Disconnect)),
+            Err(KeepaliveMiss::Transport {
+                message: russh::Error::Disconnect.to_string(),
+            })
+        );
+        assert!(
+            matches!(
+                keepalive_answer(Err(russh::Error::SendError)),
+                Err(KeepaliveMiss::Transport { .. })
+            ),
+            "a request that never reached the wire is not a server answering no"
         );
     }
 }
