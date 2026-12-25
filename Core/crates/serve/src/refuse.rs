@@ -240,6 +240,12 @@ pub const NO_RUNTIME_OPEN: &str = "hub.no_runtime_open";
 pub const SHELL_UNAVAILABLE: &str = "shell.unavailable_over_http";
 pub const PAGE_NOT_BUILT: &str = "page.not_built";
 pub const STREAM_UNSUPPORTED: &str = "stream.unsupported";
+/// `GET /history/search` with nothing to look for (history_search.go:46). Go
+/// trims the query first, so whitespace-only is the same refusal.
+pub const HISTORY_QUERY_REQUIRED: &str = "history.query_required";
+/// The projection could not answer, which covers a hub that holds no
+/// projection at all (history_search.go:52, and Go's nil process catalog).
+pub const HISTORY_SEARCH_FAILED: &str = "history.search_failed";
 
 /// A machine-settings family that belongs to a running session, answered while
 /// no local runtime is open (hub_settings.go `machineSettings`).

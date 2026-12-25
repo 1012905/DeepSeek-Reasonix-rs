@@ -2,12 +2,14 @@
 //! `GET /history` returns the full transcript projection,
 //! `GET /history/page` returns one anchored page with a cursor, and
 //! `GET /history/tool/{call}` returns one window of a call's stored output.
+//! `GET /history/search` is the hub's own read (`serve/history_search.go`):
+//! it asks the hub's projection with no runtime in the picture.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
@@ -17,13 +19,16 @@ use serde::{Deserialize, Serialize};
 use reasonix_contract::provider::{ArgumentNormalization, Message, Role, ToolCall, Via};
 use reasonix_contract::surfacespec::ACTION_MESSAGE_NAME;
 use reasonix_session::turns::TurnController;
+use reasonix_state::historycatalog::SearchRequest;
 use reasonix_state::sessionstore::preview::{steer_kind, user_message_text};
 use reasonix_state::sessionstore::session::{
     HistoryPageError, HistoryPageRead, HistoryPageRequest,
 };
 
-use crate::refuse::{Reason, bad_value, refuse_response};
-use crate::router::{write_json, write_json_cached};
+use crate::refuse::{
+    HISTORY_QUERY_REQUIRED, HISTORY_SEARCH_FAILED, Reason, bad_value, refuse_response,
+};
+use crate::router::{RouterState, write_json, write_json_cached};
 
 // ---------------------------------------------------------------------------
 // Wire DTOs (Go `historyMessage`, `historyToolCall`, `historyPageResponse`).
@@ -162,6 +167,49 @@ fn no_controller() -> Response {
         StatusCode::INTERNAL_SERVER_ERROR,
         "runtime state is not part of this build",
     )
+}
+
+/// The hub mux's transcript search (Go `hub_tree.go:31`, `historySearch`).
+/// It is a hub route, not a runtime one: the rail's search box asks it before
+/// any conversation is open, and the answer covers every root the hub indexed.
+pub(crate) fn history_hub_routes() -> Router<RouterState> {
+    Router::new().route(
+        "/history/search",
+        get(hub_history_search).fallback(wrong_method),
+    )
+}
+
+async fn hub_history_search(State(state): State<RouterState>, RawQuery(raw): RawQuery) -> Response {
+    let query = raw.unwrap_or_default();
+    // Go trims the decoded `q` before it asks, so a whitespace-only rail input
+    // is the wordless refusal rather than a search for the literal spaces.
+    let words = crate::auth::query_param(&query, "q").unwrap_or_default();
+    let words = words.trim();
+    if words.is_empty() {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(HISTORY_QUERY_REQUIRED, "a search needs words to look for"),
+        );
+    }
+    let request = SearchRequest {
+        query: words.to_owned(),
+        limit: crate::auth::query_param(&query, "limit")
+            .and_then(|raw| raw.parse().ok())
+            .unwrap_or(0),
+        ..SearchRequest::default()
+    };
+    match state.hub.history_hits(&request) {
+        Ok(answer) => write_json(&answer),
+        // Go has one error arm here: a hub with no projection and a projection
+        // that could not read are the same answer to the rail.
+        Err(_) => refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new(
+                HISTORY_SEARCH_FAILED,
+                "the conversation index could not answer",
+            ),
+        ),
+    }
 }
 
 // ---------------------------------------------------------------------------

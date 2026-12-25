@@ -507,6 +507,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
 
     // The first build answers before it has examined every transcript: the
     // pending-cleanup sweep runs off the boot path (host.md §6.8).
+    bind_history_projection(&hub, &session_dir, on_log.as_ref());
     serve::session_sweep::spawn_background_cleanup(session_dir);
 
     let bind = bind_launch_listener(&opts)?;
@@ -567,6 +568,16 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         remote,
         share,
     })
+}
+
+/// Binds the projection this launch's history search reads (Go
+/// `processHistoryCatalog`, registered by `NewIndexedSearcher`): the hub never
+/// opens one of its own, and the scan runs off the boot path, so a rail search
+/// that arrives first reports itself partial instead of waiting on the walk.
+fn bind_history_projection(hub: &Hub, session_dir: &Path, on_log: &(dyn Fn(&str) + Send + Sync)) {
+    if serve::history_catalog::install(hub, &RootEnv::process(), session_dir).is_none() {
+        on_log("warning: history projection unavailable; history search cannot answer");
+    }
 }
 
 /// What the loaded config decides for the launch, in the order the boot reads it.
