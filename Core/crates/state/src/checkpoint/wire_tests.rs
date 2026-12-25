@@ -107,3 +107,25 @@ fn file_snap_wire_keeps_content_null_and_omits_v2_zero_fields() {
     .unwrap();
     assert_eq!(value, json!({"path": "created.txt", "content": null}));
 }
+
+/// Go `checkpoint.RewindUndo` carries no `omitempty`, so an offer always answers
+/// with all three names; the shell's `RewindUndo` mirror reads exactly these.
+#[test]
+fn rewind_undo_wire_matches_the_declared_field_set() {
+    let value = serde_json::to_value(RewindUndo {
+        transaction_id: "t1".into(),
+        turn: 3,
+        files: 2,
+    })
+    .unwrap();
+    assert_eq!(value, json!({"transactionId": "t1", "turn": 3, "files": 2}));
+    let offer: RewindUndo = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        offer,
+        RewindUndo {
+            transaction_id: "t1".into(),
+            turn: 3,
+            files: 2,
+        }
+    );
+}

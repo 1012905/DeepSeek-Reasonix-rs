@@ -1153,3 +1153,461 @@ fn the_branch_meta_path_sits_beside_the_transcript() {
     );
     assert!(path.ends_with("b.jsonl"));
 }
+
+/// Two roots, one project-scoped and one global, each with a transcript holding
+/// the same token, so dropping a filter arm from `Catalog::search` answers a hit
+/// the arm was there to keep out.
+fn two_root_fixture() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Root,
+    Root,
+) {
+    let dir = temps();
+    let project = temps();
+    let global = temps();
+    save_messages(
+        &project.path().join("project.jsonl"),
+        &[user("armcrossing marker in the project transcript")],
+    );
+    save_messages(
+        &global.path().join("global.jsonl"),
+        &[user("armcrossing marker in the global transcript")],
+    );
+    let project_root = root_of(project.path());
+    let global_root = Root {
+        path: global.path().to_string_lossy().to_string(),
+        source: "global".to_string(),
+        scope: "global".to_string(),
+        ..Root::default()
+    };
+    (dir, global, project, project_root, global_root)
+}
+
+#[test]
+fn hits_come_back_in_bm25_rank_order() {
+    let dir = temps();
+    let root = temps();
+    save_messages(
+        &root.path().join("dense.jsonl"),
+        &[user("kernelvocabulary kernelvocabulary kernelvocabulary auditword")],
+    );
+    save_messages(
+        &root.path().join("sparse.jsonl"),
+        &[user("kernelvocabulary aside")],
+    );
+    let catalog = catalog_at(dir.path());
+    let target = root_of(root.path());
+    catalog.reconcile_root(target.clone()).expect("reconcile");
+
+    let result = search(
+        &catalog,
+        &SearchRequest {
+            query: "kernelvocabulary auditword".to_string(),
+            kinds: vec!["user_text".to_string()],
+            roots: vec![target.path.clone()],
+            limit: 10,
+            ..SearchRequest::default()
+        },
+    );
+    assert_eq!(result.items.len(), 2);
+    let ranks: Vec<f64> = result.items.iter().map(|item| item.rank).collect();
+    let mut ascending = ranks.clone();
+    ascending.sort_by(|a, b| a.partial_cmp(b).expect("comparable rank"));
+    assert_eq!(ranks, ascending, "the page is ordered by ascending rank");
+    assert_eq!(
+        result.items[0].session_path,
+        root.path().join("dense.jsonl").to_string_lossy(),
+        "the transcript carrying both terms is the better match"
+    );
+    for item in &result.items {
+        let expected = if item.rank < 0.0 {
+            -item.rank
+        } else {
+            1.0 / (1.0 + item.rank)
+        };
+        assert!(
+            (item.score - expected).abs() < f64::EPSILON,
+            "the score is the declared transform of the rank, not a second measure"
+        );
+    }
+}
+
+#[test]
+fn the_cursor_pages_answer_the_same_sequence_as_one_wide_page() {
+    let dir = temps();
+    let root = temps();
+    let path = root.path().join("paged.jsonl");
+    let messages: Vec<Message> = (0..5).map(|_| user("keysetwalk marker")).collect();
+    save_messages(&path, &messages);
+    let catalog = catalog_at(dir.path());
+    let target = root_of(root.path());
+    catalog.reconcile_root(target.clone()).expect("reconcile");
+
+    let wide = search(
+        &catalog,
+        &SearchRequest {
+            query: "keysetwalk".to_string(),
+            kinds: vec!["user_text".to_string()],
+            roots: vec![target.path.clone()],
+            limit: 50,
+            ..SearchRequest::default()
+        },
+    );
+    assert_eq!(wide.items.len(), messages.len());
+    let expected: Vec<i64> = wide.items.iter().map(|item| item.row_id).collect();
+
+    let mut request = SearchRequest {
+        query: "keysetwalk".to_string(),
+        kinds: vec!["user_text".to_string()],
+        roots: vec![target.path.clone()],
+        limit: 2,
+        ..SearchRequest::default()
+    };
+    let mut walked: Vec<i64> = Vec::new();
+    for _ in 0..expected.len() + 2 {
+        let page = search(&catalog, &request);
+        if page.items.is_empty() {
+            break;
+        }
+        for item in &page.items {
+            assert!(
+                !walked.contains(&item.row_id),
+                "a cursor page repeated hit {}",
+                item.row_id
+            );
+            walked.push(item.row_id);
+        }
+        let last = page.items.last().expect("non-empty page");
+        request.after = Some(SearchCursor {
+            rank: last.rank,
+            session_path: last.session_path.clone(),
+            message_index: last.message_index,
+            part_index: last.part_index,
+            row_id: last.row_id,
+        });
+    }
+    assert_eq!(walked, expected, "the keyset cursor leaves no gap between pages");
+}
+
+#[test]
+fn a_query_that_matches_nothing_answers_an_empty_page() {
+    let dir = temps();
+    let root = temps();
+    save_messages(&root.path().join("quiet.jsonl"), &[user("spoken marker")]);
+    let catalog = catalog_at(dir.path());
+    let target = root_of(root.path());
+    catalog.reconcile_root(target.clone()).expect("reconcile");
+
+    let result = search(
+        &catalog,
+        &SearchRequest {
+            query: "neverwrittenatall".to_string(),
+            roots: vec![target.path.clone()],
+            limit: 5,
+            ..SearchRequest::default()
+        },
+    );
+    assert!(result.items.is_empty());
+    assert!(!result.partial, "a complete index that matched nothing is not partial");
+    let value = serde_json::to_value(&result).expect("serialize");
+    assert_eq!(value["items"], serde_json::json!([]), "no hits is [], never null");
+}
+
+#[test]
+fn the_limit_bounds_the_page() {
+    let dir = temps();
+    let root = temps();
+    let messages: Vec<Message> = (0..4).map(|_| user("boundedmarker entry")).collect();
+    save_messages(&root.path().join("bounded.jsonl"), &messages);
+    let catalog = catalog_at(dir.path());
+    let target = root_of(root.path());
+    catalog.reconcile_root(target.clone()).expect("reconcile");
+
+    let result = search(
+        &catalog,
+        &SearchRequest {
+            query: "boundedmarker".to_string(),
+            kinds: vec!["user_text".to_string()],
+            roots: vec![target.path.clone()],
+            limit: 2,
+            ..SearchRequest::default()
+        },
+    );
+    assert_eq!(result.items.len(), 2, "the caller's limit is the page size");
+}
+
+#[test]
+fn the_scope_arm_keeps_a_global_root_out_of_a_project_answer() {
+    let (dir, _project_temp, _global_temp, project_root, global_root) = two_root_fixture();
+    let catalog = catalog_at(dir.path());
+    catalog.reconcile_root(project_root.clone()).expect("project");
+    catalog.reconcile_root(global_root.clone()).expect("global");
+
+    let project = search(
+        &catalog,
+        &SearchRequest {
+            query: "armcrossing".to_string(),
+            scope: "project".to_string(),
+            workspace_root: project_root.workspace_root.clone(),
+            limit: 10,
+            ..SearchRequest::default()
+        },
+    );
+    assert_eq!(project.items.len(), 1, "scope='project' answers for its own root");
+    assert_eq!(project.items[0].scope, "project");
+
+    let unscoped = search(
+        &catalog,
+        &SearchRequest {
+            query: "armcrossing".to_string(),
+            limit: 10,
+            ..SearchRequest::default()
+        },
+    );
+    assert_eq!(
+        unscoped.items.len(),
+        2,
+        "no scope arm spans every root the projection indexed"
+    );
+}
+
+#[test]
+fn the_tool_name_arm_keeps_other_tools_out() {
+    let dir = temps();
+    let root = temps();
+    save_messages(
+        &root.path().join("tools.jsonl"),
+        &[
+            tool("bash", "toolarmmarker from the shell"),
+            tool("read", "toolarmmarker from the reader"),
+        ],
+    );
+    let catalog = catalog_at(dir.path());
+    let target = root_of(root.path());
+    catalog.reconcile_root(target.clone()).expect("reconcile");
+
+    let bash = search(
+        &catalog,
+        &SearchRequest {
+            query: "toolarmmarker".to_string(),
+            kinds: vec!["tool_output".to_string()],
+            tool_name: "bash".to_string(),
+            roots: vec![target.path.clone()],
+            limit: 10,
+            ..SearchRequest::default()
+        },
+    );
+    assert_eq!(bash.items.len(), 1);
+    assert_eq!(bash.items[0].tool_name, "bash");
+
+    let any_tool = search(
+        &catalog,
+        &SearchRequest {
+            query: "toolarmmarker".to_string(),
+            kinds: vec!["tool_output".to_string()],
+            roots: vec![target.path.clone()],
+            limit: 10,
+            ..SearchRequest::default()
+        },
+    );
+    assert_eq!(any_tool.items.len(), 2, "an empty tool name is no filter at all");
+}
+
+#[test]
+fn the_roots_arm_scans_only_the_named_root() {
+    let (dir, _project_temp, _global_temp, project_root, global_root) = two_root_fixture();
+    let catalog = catalog_at(dir.path());
+    catalog.reconcile_root(project_root.clone()).expect("project");
+    catalog.reconcile_root(global_root.clone()).expect("global");
+
+    let one = search(
+        &catalog,
+        &SearchRequest {
+            query: "armcrossing".to_string(),
+            roots: vec![global_root.path.clone()],
+            limit: 10,
+            ..SearchRequest::default()
+        },
+    );
+    assert_eq!(one.items.len(), 1);
+    assert_eq!(one.items[0].root, global_root.path);
+
+    let blank = search(
+        &catalog,
+        &SearchRequest {
+            query: "armcrossing".to_string(),
+            roots: vec!["   ".to_string()],
+            limit: 10,
+            ..SearchRequest::default()
+        },
+    );
+    assert_eq!(
+        blank.items.len(),
+        2,
+        "a roots list of nothing but blanks is no roots list, which is Go's arm"
+    );
+}
+
+#[test]
+fn a_cursor_from_another_projection_pages_past_the_end_without_a_panic() {
+    let dir = temps();
+    let root = temps();
+    save_messages(&root.path().join("mine.jsonl"), &[user("foreigncursor marker")]);
+    let catalog = catalog_at(dir.path());
+    let target = root_of(root.path());
+    catalog.reconcile_root(target.clone()).expect("reconcile");
+
+    let foreign = SearchCursor {
+        rank: -1_000.0,
+        session_path: "Z:\\nowhere\\other.jsonl".to_string(),
+        message_index: 999,
+        part_index: 999,
+        row_id: 9_999,
+    };
+    let result = catalog
+        .search(&SearchRequest {
+            query: "foreigncursor".to_string(),
+            roots: vec![target.path.clone()],
+            after: Some(foreign.clone()),
+            limit: 5,
+            ..SearchRequest::default()
+        })
+        .expect("a keyset is a position, not a claim about this projection");
+    assert!(result.items.is_empty(), "the foreign position is past every hit");
+
+    let unpositioned = catalog
+        .search(&SearchRequest {
+            query: "foreigncursor".to_string(),
+            roots: vec![target.path.clone()],
+            after: Some(SearchCursor::default()),
+            limit: 5,
+            ..SearchRequest::default()
+        })
+        .expect("the zero cursor is a position the keyset can evaluate");
+    assert_eq!(unpositioned.items.len(), 1);
+}
+
+#[test]
+fn the_search_read_model_wire_field_set_is_the_declared_one() {
+    let request = serde_json::to_value(SearchRequest {
+        query: "q".to_string(),
+        scope: "project".to_string(),
+        workspace_root: "W".to_string(),
+        kinds: vec!["user_text".to_string()],
+        tool_name: "bash".to_string(),
+        limit: 5,
+        roots: vec!["R".to_string()],
+        after: Some(SearchCursor::default()),
+    })
+    .expect("serialize request");
+    let mut request_fields: Vec<String> = request
+        .as_object()
+        .expect("object")
+        .keys()
+        .cloned()
+        .collect();
+    request_fields.sort();
+    assert_eq!(
+        request_fields,
+        vec![
+            "after",
+            "kinds",
+            "limit",
+            "query",
+            "roots",
+            "scope",
+            "toolName",
+            "workspaceRoot",
+        ],
+        "the request mirrors Go historycatalog.SearchRequest's field set, camelCased"
+    );
+
+    let cursor = serde_json::to_value(SearchCursor::default()).expect("serialize cursor");
+    let mut cursor_fields: Vec<String> = cursor
+        .as_object()
+        .expect("object")
+        .keys()
+        .cloned()
+        .collect();
+    cursor_fields.sort();
+    assert_eq!(
+        cursor_fields,
+        vec!["messageIndex", "partIndex", "rank", "rowId", "sessionPath"],
+        "the cursor's keyset columns are the ordering keys, named as Go names them"
+    );
+
+    let candidate = serde_json::to_value(Candidate::default()).expect("serialize candidate");
+    let mut candidate_fields: Vec<String> = candidate
+        .as_object()
+        .expect("object")
+        .keys()
+        .cloned()
+        .collect();
+    candidate_fields.sort();
+    assert_eq!(
+        candidate_fields,
+        vec![
+            "contentDigest",
+            "kind",
+            "lastActivityAt",
+            "messageIndex",
+            "partIndex",
+            "rank",
+            "role",
+            "root",
+            "rowId",
+            "score",
+            "scope",
+            "sessionPath",
+            "sessionTitle",
+            "source",
+            "toolName",
+            "topicTitle",
+            "workspaceRoot",
+        ],
+        "the candidate mirrors Go historycatalog.Candidate's field set"
+    );
+
+    let result = serde_json::to_value(SearchResult::default()).expect("serialize result");
+    let mut result_fields: Vec<String> = result
+        .as_object()
+        .expect("object")
+        .keys()
+        .cloned()
+        .collect();
+    result_fields.sort();
+    assert_eq!(result_fields, vec!["items", "partial", "revision"]);
+}
+
+#[test]
+fn a_tampered_cursor_payload_is_refused_before_it_reaches_the_keyset() {
+    for tampered in [
+        serde_json::json!({"rank": "not-a-number", "sessionPath": "p", "messageIndex": 0,
+            "partIndex": 0, "rowId": 0}),
+        serde_json::json!({"sessionPath": "p", "messageIndex": 0, "partIndex": 0, "rowId": 0}),
+        serde_json::json!("just a string"),
+    ] {
+        assert!(
+            serde_json::from_value::<SearchCursor>(tampered.clone()).is_err(),
+            "a cursor missing or misspelling a keyset column is refused: {tampered}"
+        );
+    }
+    let round_trip = serde_json::from_value::<SearchRequest>(
+        serde_json::to_value(SearchRequest {
+            query: "q".to_string(),
+            after: Some(SearchCursor {
+                rank: -1.5,
+                session_path: "p".to_string(),
+                message_index: 2,
+                part_index: 3,
+                row_id: 4,
+            }),
+            ..SearchRequest::default()
+        })
+        .expect("serialize"),
+    )
+    .expect("round trip");
+    assert_eq!(round_trip.after.map(|cursor| cursor.row_id), Some(4));
+}
