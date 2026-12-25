@@ -170,6 +170,30 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: frame("ask_request"),
     },
+    // The shell's decision pane mirrors the same ask body through its own names;
+    // it reads six of the nine, so the subset is what the row compares.
+    ReadyPair {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "DecisionQuestion",
+        ts_file: SESSION,
+        ts_type: "DecisionQuestion",
+        rust_file: "Core/crates/contract/src/eventwire/ask.rs",
+        rust_type: "AskQuestion",
+        reason: "a paused-run question on the ask frame",
+        fields: Some(&["id", "header", "prompt", "reason", "options", "multi"]),
+        emitter: frame("ask_request"),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "DecisionOption",
+        ts_file: SESSION,
+        ts_type: "DecisionOption",
+        rust_file: "Core/crates/contract/src/eventwire/ask.rs",
+        rust_type: "AskOption",
+        reason: "one choice inside that question",
+        fields: None,
+        emitter: frame("ask_request"),
+    },
     // eventwire tool frame
     ReadyPair {
         go_file: "internal/contract/eventwire/wire.go",
@@ -1312,6 +1336,17 @@ pub(crate) const READY: &[ReadyPair] = &[
         emitter: route("/share"),
     },
     ReadyPair {
+        go_file: "internal/frontend/serve/device_share.go",
+        go_type: "ShareStatus",
+        ts_file: SHARE,
+        ts_type: "ShareStatus",
+        rust_file: "Core/crates/serve/src/device_share.rs",
+        rust_type: "ShareStatus",
+        reason: "the paired-device read (GET /share)",
+        fields: None,
+        emitter: route("/share"),
+    },
+    ReadyPair {
         go_file: "internal/frontend/serve/context_window.go",
         go_type: "contextView",
         ts_file: SHELL,
@@ -1332,6 +1367,28 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "one message a context class is made of",
         fields: None,
         emitter: route("/context"),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/shell.go",
+        go_type: "ShellOption",
+        ts_file: SHELL,
+        ts_type: "ShellOption",
+        rust_file: BOUNDARY_RS,
+        rust_type: "ShellOptionView",
+        reason: "one shell the boundary resolved (GET /shell)",
+        fields: None,
+        emitter: route("/shell"),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/shell.go",
+        go_type: "ShellSettings",
+        ts_file: SHELL,
+        ts_type: "ShellSettings",
+        rust_file: BOUNDARY_RS,
+        rust_type: "ShellView",
+        reason: "the resolved shell the run executes through (GET /shell)",
+        fields: None,
+        emitter: route("/shell"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/hub_tree.go",
@@ -1621,6 +1678,17 @@ pub(crate) const READY: &[ReadyPair] = &[
         reason: "model price; subset the model row quotes from",
         fields: Some(&["input", "output", "cacheHit", "currency"]),
         emitter: route("/providers"),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/compaction_settings.go",
+        go_type: "CompactionSettings",
+        ts_file: MODEL,
+        ts_type: "CompactionSettings",
+        rust_file: "Core/crates/serve/src/readmodels.rs",
+        rust_type: "CompactionView",
+        reason: "the window pane's compaction read (GET /compaction)",
+        fields: None,
+        emitter: route("/compaction"),
     },
     ReadyPair {
         go_file: "internal/frontend/serve/provider_presets.go",
@@ -2766,15 +2834,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: SESSION,
         ts_type: "HistoryMessage",
     },
-    // The mirror reads `public`, `certFingerprint` and `publicAddresses`, which no
-    // kernel name answers; a declared subset waives only the sending direction, so
-    // every TS name is still charged against the kernel's readable set.
-    PendingRow {
-        go_file: "internal/frontend/serve/device_share.go",
-        go_type: "ShareStatus",
-        ts_file: SHARE,
-        ts_type: "ShareStatus",
-    },
     // `/share/offer` answers the typed refusal `share.offer_unported`
     // (device_share.rs:624): no Rust struct shapes those three names, so the
     // mirror has no kernel half for the gate to resolve.
@@ -2863,12 +2922,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "McpEntry",
     },
     PendingRow {
-        go_file: "internal/session/control/compaction_settings.go",
-        go_type: "CompactionSettings",
-        ts_file: MODEL,
-        ts_type: "CompactionSettings",
-    },
-    PendingRow {
         go_file: "internal/session/control/model_modes.go",
         go_type: "ModelModeView",
         ts_file: MODEL,
@@ -2942,18 +2995,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "Decision",
         ts_file: SESSION,
         ts_type: "Decision",
-    },
-    PendingRow {
-        go_file: "internal/session/control/decisions.go",
-        go_type: "DecisionQuestion",
-        ts_file: SESSION,
-        ts_type: "DecisionQuestion",
-    },
-    PendingRow {
-        go_file: "internal/session/control/decisions.go",
-        go_type: "DecisionOption",
-        ts_file: SESSION,
-        ts_type: "DecisionOption",
     },
     PendingRow {
         go_file: "internal/frontend/serve/providers.go",
@@ -3312,18 +3353,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "ApprovalDefault",
     },
     // tail: shell
-    PendingRow {
-        go_file: "internal/session/control/shell.go",
-        go_type: "ShellOption",
-        ts_file: SHELL,
-        ts_type: "ShellOption",
-    },
-    PendingRow {
-        go_file: "internal/session/control/shell.go",
-        go_type: "ShellSettings",
-        ts_file: SHELL,
-        ts_type: "ShellSettings",
-    },
     // tail: skill
     // `skillEntry` and `skillSource` moved to READY with the `GET /skills` mount:
     // the removal writer (EXT-051) and the install-source sidecar (EXT-052) supply
