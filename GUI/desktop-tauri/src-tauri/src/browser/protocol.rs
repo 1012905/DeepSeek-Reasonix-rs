@@ -210,31 +210,7 @@ impl Protocol {
             .to_string();
         let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
         if let Some(session) = msg.get("sessionId").and_then(Value::as_str) {
-            let target = session.strip_prefix(PAGE_SESSION).unwrap_or("").to_string();
-            if !known.contains(&target) {
-                return self.refuse(
-                    conn_id,
-                    &id,
-                    format!("no page for session {session}"),
-                    -32000,
-                );
-            }
-            if method == "Page.bringToFront" {
-                self.views.activate(&target);
-                return self.reply(conn_id, &id, json!({}));
-            }
-            let views = self.views.clone();
-            let post = self.post.clone();
-            let conn = conn_id.to_string();
-            std::thread::spawn(move || {
-                let answer = views.send(&target, &method, params);
-                let message = match answer {
-                    Ok(result) => json!({ "id": id, "result": result }),
-                    Err(err) => json!({ "id": id, "error": { "code": -32000, "message": err } }),
-                };
-                let _ = post.send(json!({ "conn": conn, "message": message }));
-            });
-            return;
+            return self.route_session(conn_id, session, id, method, params, known);
         }
         match method.as_str() {
             "Browser.getVersion" => self.reply(
@@ -299,6 +275,44 @@ impl Protocol {
         }
     }
 
+    /// Forwards a command addressed to one page session: an unknown session is
+    /// refused, activation settles inline, every other call is answered off the
+    /// transport thread so a slow view cannot stall the connection.
+    fn route_session(
+        &mut self,
+        conn_id: &str,
+        session: &str,
+        id: Value,
+        method: String,
+        params: Value,
+        known: &HashSet<String>,
+    ) {
+        let target = session.strip_prefix(PAGE_SESSION).unwrap_or("").to_string();
+        if !known.contains(&target) {
+            return self.refuse(
+                conn_id,
+                &id,
+                format!("no page for session {session}"),
+                -32000,
+            );
+        }
+        if method == "Page.bringToFront" {
+            self.views.activate(&target);
+            return self.reply(conn_id, &id, json!({}));
+        }
+        let views = self.views.clone();
+        let post = self.post.clone();
+        let conn = conn_id.to_string();
+        std::thread::spawn(move || {
+            let answer = views.send(&target, &method, params);
+            let message = match answer {
+                Ok(result) => json!({ "id": id, "result": result }),
+                Err(err) => json!({ "id": id, "error": { "code": -32000, "message": err } }),
+            };
+            let _ = post.send(json!({ "conn": conn, "message": message }));
+        });
+    }
+
     fn open(&mut self, conn_id: &str, partition: &str, url: &str) -> Result<String, String> {
         let target = uuid::Uuid::new_v4().to_string();
         let hooks = Hooks {
@@ -325,6 +339,7 @@ mod tests {
         created: Mutex<Vec<(String, String, String)>>,
         sent: Mutex<Vec<(String, String)>>,
         closed: Mutex<Vec<String>>,
+        activated: Mutex<Vec<String>>,
     }
 
     impl Views for FakeViews {
@@ -354,7 +369,9 @@ mod tests {
         fn main_frame(&self, _target: &str) -> String {
             "frame-1".into()
         }
-        fn activate(&self, _target: &str) {}
+        fn activate(&self, target: &str) {
+            self.activated.lock().expect("lock").push(target.into());
+        }
     }
 
     fn rig() -> (
@@ -445,6 +462,22 @@ mod tests {
                 .expect("msg")
                 .contains("no page for session")
         );
+    }
+
+    #[test]
+    fn bringing_a_page_to_front_activates_it_without_a_send() {
+        let (mut protocol, views, post, _notify) = rig();
+        protocol.receive(json!({ "conn": "c1", "open": "p1" }));
+        protocol.receive(json!({ "conn": "c1", "message": { "id": 1, "method": "Target.createTarget", "params": {} } }));
+        let target = drained(&post)[0]["message"]["result"]["targetId"]
+            .as_str()
+            .expect("id")
+            .to_string();
+        protocol.receive(json!({ "conn": "c1", "message": { "id": 2, "sessionId": format!("page:{target}"), "method": "Page.bringToFront" } }));
+        let frames = drained(&post);
+        assert_eq!(frames[0]["message"]["result"], json!({}));
+        assert_eq!(*views.activated.lock().expect("lock"), vec![target]);
+        assert!(views.sent.lock().expect("lock").is_empty());
     }
 
     #[test]
