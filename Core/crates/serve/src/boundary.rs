@@ -6,6 +6,9 @@
 //!
 //! The 403 an ungranted caller gets is not here: it rides `GRANT_ROUTES`, so the
 //! route and every verb added later inherit one judgement.
+//!
+//! The window's own two machine routes ride the same registrations for a
+//! different reason: they answer what this OS can do, and write no config.
 
 use std::path::Path;
 
@@ -13,13 +16,14 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 
 use reasonix_config::Config;
 use reasonix_config::MutatorError;
 use reasonix_config::RootEnv;
 use reasonix_config::root_load::{LoadForRootOptions, load_for_root};
+use reasonix_platform::folder_picker::{self, FolderPickerError, Picked};
 use reasonix_safety::sandbox::shell::{Shell as HostShell, ShellKind as HostShellKind};
 use reasonix_tools::builtin::descriptor_from_shell;
 use reasonix_tools::shell::ShellName;
@@ -97,6 +101,16 @@ pub(crate) fn boundary_routes() -> Router<RouterState> {
             get(read_browser_tools)
                 .post(save_browser_tools)
                 .fallback(wrong_method),
+        )
+        // Go registers the host pair on the window's own mux (hub.go:557-558);
+        // `reach::host_only_split` is what turns a paired device away from them.
+        .route(
+            "/host/capabilities",
+            get(read_host_capabilities).fallback(wrong_method),
+        )
+        .route(
+            "/host/pick-folder",
+            post(pick_local_folder).fallback(wrong_method),
         )
 }
 
@@ -829,4 +843,228 @@ async fn save_shell(State(state): State<RouterState>, request: Request) -> Respo
             "the interpreter was saved; it binds the next time this machine's runtime is assembled",
         ),
     )
+}
+
+// ---------------------------------------------------------------------------
+// /host/capabilities, /host/pick-folder (Go hub.go:557-558, hub_picker.go)
+// ---------------------------------------------------------------------------
+
+/// Go `hostCapabilities` (`hub_picker.go:44-49`). `addWorkspace` is the
+/// path-based workspace API, a kernel capability rather than a host one, so it
+/// stays true on a machine that cannot show a dialog.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HostCapabilitiesView {
+    pick_folder: bool,
+    add_workspace: bool,
+}
+
+/// The read answers from the platform's availability entry and nothing else:
+/// asking the OS would put a modal window behind a page's first fetch.
+async fn read_host_capabilities() -> Response {
+    write_json(&HostCapabilitiesView {
+        pick_folder: folder_picker::available(),
+        add_workspace: true,
+    })
+}
+
+/// Go's cap is none — the handler decodes whatever arrives. One body cannot
+/// name more than a folder, so the read is bounded and an over-long body loses
+/// `startIn` rather than the answer.
+const PICK_BODY_LIMIT: usize = 4 << 10;
+
+/// Go's `struct { StartIn string }` (`hub_picker.go:20-22`): a name the body
+/// never gave is the empty string, which is the OS's own default folder.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct PickFolderBody {
+    #[serde(default)]
+    start_in: String,
+}
+
+/// Go ignores both a nil body and a failed decode (`hub_picker.go:23-25`), so a
+/// page that posts nothing still gets a dialog rather than a 400.
+async fn start_in_of(request: Request) -> String {
+    read_lenient_bounded::<PickFolderBody>(request, PICK_BODY_LIMIT)
+        .await
+        .unwrap_or_default()
+        .start_in
+}
+
+/// Go's success body (`hub_picker.go:36-38`): the one name the shell reads.
+#[derive(Serialize)]
+struct PickedFolderView {
+    path: String,
+}
+
+/// Go `pickLocalFolderHTTP` (`hub_picker.go:19-39`). The dialog blocks for as
+/// long as the person takes, so it runs off the runtime's threads.
+async fn pick_local_folder(request: Request) -> Response {
+    let start_in = start_in_of(request).await;
+    let Ok(outcome) = tokio::task::spawn_blocking(move || folder_picker::pick(&start_in)).await
+    else {
+        return picker_failure("the folder picker stopped before it answered");
+    };
+    pick_response(outcome)
+}
+
+/// What each picker outcome is worth to the caller. A dismissal answers an empty
+/// path: Go's script writes nothing and exits zero when the dialog is dismissed
+/// (`hub_picker_windows.go:18`, `:24-28`), so its handler reaches the success arm
+/// with `""` — declining a folder is not a broken machine.
+fn pick_response(outcome: Result<Picked, FolderPickerError>) -> Response {
+    match outcome {
+        Ok(Picked::Selected(path)) => write_json(&PickedFolderView { path }),
+        Ok(Picked::Cancelled) => write_json(&PickedFolderView {
+            path: String::new(),
+        }),
+        // Go's `errors.Is(err, errFolderPickerUnsupported)` arm, and the same
+        // sentence: the platform's `Unsupported` Display is Go's error text.
+        Err(error @ FolderPickerError::Unsupported) => refuse_response(
+            StatusCode::NOT_IMPLEMENTED,
+            &Reason::new(refuse::PICKER_UNSUPPORTED, error.to_string()),
+        ),
+        Err(error) => picker_failure(&error.to_string()),
+    }
+}
+
+fn picker_failure(detail: &str) -> Response {
+    refuse_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &Reason::new(refuse::PICKER_FAILED, detail.to_owned()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+
+    /// The status and the exact bytes a handler answered: the shell compares the
+    /// body's names, not only their values.
+    async fn answered(response: Response) -> (StatusCode, String) {
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("body");
+        (status, String::from_utf8(bytes.to_vec()).expect("utf-8"))
+    }
+
+    fn body_request(body: &'static str) -> Request {
+        Request::builder()
+            .method(axum::http::Method::POST)
+            .uri("/host/pick-folder")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("request")
+    }
+
+    #[tokio::test]
+    async fn a_body_that_says_anything_still_names_a_start() {
+        for (body, want) in [
+            (r#"{"startIn":"D:\\work"}"#, "D:\\work"),
+            // Go decodes into a value it never checks (hub_picker.go:23-25), so
+            // every case below asks the OS default rather than refusing.
+            ("", ""),
+            ("not json at all", ""),
+            ("null", ""),
+            ("{}", ""),
+            (r#"{"startIn":7}"#, ""),
+            (r#"{"elsewhere":"x"}"#, ""),
+            (r#"{"startIn":"","unknown":1}"#, ""),
+        ] {
+            let got = start_in_of(body_request(body)).await;
+            assert_eq!(got, want, "body {body:?}");
+        }
+    }
+
+    /// The decoded value is what the producer is handed: it arrives as the one
+    /// positional the script reads, after the fixed options and the fixed body.
+    #[tokio::test]
+    async fn the_named_start_reaches_the_producer_as_its_only_positional() {
+        let argv = folder_picker::picker_argv(
+            &start_in_of(body_request(r#"{"startIn":"D:\\work","ignored":true}"#)).await,
+        );
+        assert_eq!(argv.len(), 8, "seven fixed elements plus the caller's one");
+        assert_eq!(argv[7], "D:\\work");
+        assert!(
+            !argv[6].contains("D:\\work"),
+            "the script body stays the platform's bytes"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chosen_folder_answers_only_the_path_name() {
+        let (status, body) = answered(pick_response(Ok(Picked::Selected(
+            "D:\\work\\project".to_owned(),
+        ))))
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body, "{\"path\":\"D:\\\\work\\\\project\"}\n",
+            "Go's encoder writes the object and one newline"
+        );
+    }
+
+    /// The settlement for a dismissal, read from Go's arms rather than invented:
+    /// `hub_picker_windows.go:18` writes nothing and `:24-28` returns no error,
+    /// so `hub_picker.go:35-38` answers `{"path": ""}` with a 200.
+    #[tokio::test]
+    async fn a_declined_dialog_is_an_empty_answer_and_not_a_failure() {
+        let (status, body) = answered(pick_response(Ok(Picked::Cancelled))).await;
+        assert_eq!(status, StatusCode::OK, "declining is not a failure");
+        assert_eq!(body, "{\"path\":\"\"}\n");
+        let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+        assert!(
+            parsed.get("code").is_none(),
+            "the shell reads `body.path ?? \"\"` (port/hub.ts:655), so a refusal \
+             envelope here would be a different answer: {parsed}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_os_without_a_dialog_refuses_by_its_own_code() {
+        let (status, body) = answered(pick_response(Err(FolderPickerError::Unsupported))).await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["code"], refuse::PICKER_UNSUPPORTED);
+        assert_eq!(parsed["error"], "native folder picker is unavailable");
+        assert!(
+            parsed.get("params").is_none(),
+            "Go passes nil params (hub_picker.go:28): {parsed}"
+        );
+    }
+
+    /// A helper that never started and one that exited non-zero are two causes
+    /// with one caller-facing answer: the picker produced no folder.
+    #[tokio::test]
+    async fn a_picker_that_failed_refuses_by_its_own_code() {
+        for error in [
+            FolderPickerError::Launch {
+                reason: "program not found".to_owned(),
+            },
+            FolderPickerError::Exited { code: Some(1) },
+        ] {
+            let detail = error.to_string();
+            let (status, body) = answered(pick_response(Err(error))).await;
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "body: {body}");
+            let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+            assert_eq!(parsed["code"], refuse::PICKER_FAILED);
+            assert_eq!(parsed["error"], detail, "Go carries err.Error() (:32)");
+            assert!(parsed.get("params").is_none(), "body: {parsed}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_capability_read_names_the_two_booleans_and_no_folder() {
+        let (status, body) = answered(read_host_capabilities().await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            format!(
+                "{{\"pickFolder\":{},\"addWorkspace\":true}}\n",
+                folder_picker::available()
+            )
+        );
+    }
 }

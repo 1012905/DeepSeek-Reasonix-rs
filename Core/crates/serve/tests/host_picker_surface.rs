@@ -175,7 +175,10 @@ async fn call(app: &Router, method: Method, path: &str, body: &str) -> (u16, ser
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .expect("body");
-    (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
 }
 
 /// The same call marked as having arrived through a pairing (Go `withDeviceReach`).
@@ -193,36 +196,56 @@ async fn device_call(app: &Router, method: Method, path: &str) -> (u16, serde_js
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .expect("body");
-    (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
 }
 
 // ---------------------------------------------------------------------------
 // GET /host/capabilities
 // ---------------------------------------------------------------------------
 
+/// The same call with the body kept as bytes: `serde_json::Value` sorts an
+/// object's names, so only the raw text can pin what the encoder wrote.
+async fn raw_call(app: &Router, method: Method, path: &str) -> (u16, String) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(COOKIE, format!("{TOKEN_COOKIE}={TOKEN}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("router call");
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Go `hostCapabilities` (hub_picker.go:44-49) answers two names, and
 /// `port/hub.ts:625-634` reads `pickFolder` as a bool and nothing else.
 #[tokio::test]
 async fn the_capabilities_route_answers_the_two_names_the_shell_reads() {
     let case = surface("caps-shape");
-    let (status, body) = call(&case.app, Method::GET, "/host/capabilities", "").await;
+    let (status, body) = raw_call(&case.app, Method::GET, "/host/capabilities").await;
     assert_eq!(status, 200, "the capability read answers: {body}");
-    let names: Vec<String> = body
-        .as_object()
-        .expect("object")
-        .keys()
-        .cloned()
-        .collect();
     assert_eq!(
-        names,
-        vec!["pickFolder".to_owned(), "addWorkspace".to_owned()],
+        body,
+        format!(
+            "{{\"pickFolder\":{},\"addWorkspace\":true}}\n",
+            reasonix_platform::folder_picker::available()
+        ),
         "Go's struct is two bools in this order, and no folder name appears"
     );
-    assert!(body["pickFolder"].is_boolean());
     assert!(
-        body["addWorkspace"].as_bool() == Some(true),
-        "the path-based workspace API is a kernel capability, so it stays true \
-         whatever the picker can do (hub_picker.go:41-43)"
+        !body.contains("\"path\""),
+        "the capability read is not a picked folder: {body}"
     );
 }
 
@@ -303,7 +326,10 @@ async fn the_headless_machine_reports_no_picker_and_refuses_one() {
     assert_eq!(status, 200, "body: {body}");
     assert_eq!(body["pickFolder"], false);
     let (status, _) = call(&case.app, Method::POST, "/host/pick-folder", "").await;
-    assert_eq!(status, 501, "an empty body still reaches the picker (nil-body arm)");
+    assert_eq!(
+        status, 501,
+        "an empty body still reaches the picker (nil-body arm)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +412,10 @@ async fn the_census_declares_both_host_paths() {
 async fn the_hub_mux_answers_a_mounted_window_pane_in_this_harness() {
     let case = surface("control-tray");
     let (status, body) = call(&case.app, Method::GET, "/tray/prefs", "").await;
-    assert_eq!(status, 200, "the harness drives a mounted window route: {body}");
+    assert_eq!(
+        status, 200,
+        "the harness drives a mounted window route: {body}"
+    );
     let (status, _) = call(&case.app, Method::GET, "/no-such-host-route", "").await;
     assert_eq!(status, 404, "an unmounted path stays a 404");
 }

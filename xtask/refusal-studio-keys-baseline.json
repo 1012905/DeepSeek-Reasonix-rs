@@ -181,8 +181,6 @@
   "phones.not_registered",
   "phones.refused",
   "phones.unavailable",
-  "picker.failed",
-  "picker.unsupported",
   "plan.decision_stale",
   "plugin.export_failed",
   "plugin.not_installed",
