@@ -351,7 +351,9 @@ pub enum Payload {
 }
 
 impl Payload {
-    /// The kind this payload variant renders as.
+    /// The kind this payload variant renders as. The host-state frames answer
+    /// through [`Payload::published_kind`]; both matches list the whole enum,
+    /// so a new variant is a compile error until it is placed in one half.
     pub fn kind(&self) -> Kind {
         match self {
             Self::TurnStarted(_) => Kind::TurnStarted,
@@ -369,9 +371,36 @@ impl Payload {
             Self::CompactionStarted(_) => Kind::CompactionStarted,
             Self::CompactionDone(_) => Kind::CompactionDone,
             Self::ToolProgress(_) => Kind::ToolProgress,
-            Self::McpSurfaceReady(_) => Kind::McpSurfaceReady,
             Self::Retrying(_) => Kind::Retrying,
             Self::Steer(_) => Kind::Steer,
+            Self::TurnPhase(_) => Kind::TurnPhase,
+            Self::CompletionSummary(_) => Kind::CompletionSummary,
+            Self::CompactionProgress(_) => Kind::CompactionProgress,
+            Self::McpSurfaceReady(_)
+            | Self::GuardianAssessment(_)
+            | Self::ExtensionSurface(_)
+            | Self::ExtensionStatus(_)
+            | Self::StreamAttempt(_)
+            | Self::ContextMaintenance(_)
+            | Self::TodoProgress(_)
+            | Self::WorkspaceLeaseEvent(_)
+            | Self::WorkspaceChanged(_)
+            | Self::InboxChanged
+            | Self::GraphDelta(_)
+            | Self::AdjudicationsChanged
+            | Self::BrowserTabsChanged
+            | Self::ProgressWatch(_)
+            | Self::RewindChanged
+            | Self::AskEngaged(_) => self.published_kind(),
+        }
+    }
+
+    /// The half of the kind table that reports host state — a surface, a
+    /// registry, a read model, or a taken-over ask — rather than what a run
+    /// streams. Its arms mirror the delegation list of [`Payload::kind`].
+    fn published_kind(&self) -> Kind {
+        match self {
+            Self::McpSurfaceReady(_) => Kind::McpSurfaceReady,
             Self::GuardianAssessment(_) => Kind::GuardianAssessment,
             Self::ExtensionSurface(_) => Kind::ExtensionSurface,
             Self::ExtensionStatus(_) => Kind::ExtensionStatus,
@@ -380,9 +409,6 @@ impl Payload {
             Self::TodoProgress(_) => Kind::TodoProgressEvent,
             Self::WorkspaceLeaseEvent(_) => Kind::WorkspaceLeaseEvent,
             Self::WorkspaceChanged(_) => Kind::WorkspaceChanged,
-            Self::TurnPhase(_) => Kind::TurnPhase,
-            Self::CompletionSummary(_) => Kind::CompletionSummary,
-            Self::CompactionProgress(_) => Kind::CompactionProgress,
             Self::InboxChanged => Kind::InboxChanged,
             Self::GraphDelta(_) => Kind::GraphDelta,
             Self::AdjudicationsChanged => Kind::AdjudicationsChanged,
@@ -390,6 +416,26 @@ impl Payload {
             Self::ProgressWatch(_) => Kind::ProgressWatchEvent,
             Self::RewindChanged => Kind::RewindChanged,
             Self::AskEngaged(_) => Kind::AskEngaged,
+            Self::TurnStarted(_)
+            | Self::Reasoning(_)
+            | Self::Text(_)
+            | Self::Message(_)
+            | Self::ToolDispatch(_)
+            | Self::ToolResult(_)
+            | Self::Usage(_)
+            | Self::Notice(_)
+            | Self::Phase(_)
+            | Self::ApprovalRequest(_)
+            | Self::AskRequest(_)
+            | Self::TurnDone(_)
+            | Self::CompactionStarted(_)
+            | Self::CompactionDone(_)
+            | Self::ToolProgress(_)
+            | Self::Retrying(_)
+            | Self::Steer(_)
+            | Self::TurnPhase(_)
+            | Self::CompletionSummary(_)
+            | Self::CompactionProgress(_) => unreachable!(),
         }
     }
 
@@ -400,6 +446,51 @@ impl Payload {
                 progress.channel != crate::eventwire::vocab::subagent_channel::STATUS
             }
             other => other.kind().is_droppable(),
+        }
+    }
+
+    /// The half of the envelope conversion whose payloads own exactly one
+    /// structured slot, plus the change kinds that own none. Both matches list
+    /// the whole enum, so a new variant is a compile error until it is placed.
+    fn write_slot(self, wire: &mut Event) {
+        match self {
+            Self::ToolDispatch(tool) | Self::ToolResult(tool) => wire.tool = Some(*tool),
+            Self::ApprovalRequest(approval) => wire.approval = Some(*approval),
+            Self::CompactionStarted(compaction) | Self::CompactionDone(compaction) => {
+                wire.compaction = Some(*compaction);
+            }
+            Self::GuardianAssessment(guardian) => wire.guardian = Some(*guardian),
+            Self::ExtensionSurface(surface) | Self::ExtensionStatus(surface) => {
+                wire.extension = Some(*surface);
+            }
+            Self::StreamAttempt(attempt) => wire.stream_attempt = Some(attempt),
+            Self::ContextMaintenance(maintenance) => wire.maintenance = Some(maintenance),
+            Self::TodoProgress(progress) => wire.todo_progress = Some(progress),
+            Self::WorkspaceLeaseEvent(lease) => wire.workspace_lease = Some(lease),
+            Self::WorkspaceChanged(changed) => wire.workspace = Some(changed),
+            Self::CompletionSummary(summary) => wire.completion = Some(summary),
+            Self::GraphDelta(delta) => wire.graph = Some(delta),
+            Self::ProgressWatch(watch) => wire.progress_watch = Some(watch),
+            Self::InboxChanged
+            | Self::AdjudicationsChanged
+            | Self::BrowserTabsChanged
+            | Self::RewindChanged => {}
+            Self::TurnStarted(_)
+            | Self::Reasoning(_)
+            | Self::Text(_)
+            | Self::Message(_)
+            | Self::Usage(_)
+            | Self::Notice(_)
+            | Self::Phase(_)
+            | Self::AskRequest(_)
+            | Self::TurnDone(_)
+            | Self::ToolProgress(_)
+            | Self::Retrying(_)
+            | Self::Steer(_)
+            | Self::McpSurfaceReady(_)
+            | Self::TurnPhase(_)
+            | Self::CompactionProgress(_)
+            | Self::AskEngaged(_) => unreachable!(),
         }
     }
 }
@@ -477,9 +568,6 @@ impl DomainEvent {
                 wire.memory_citations = p.memory_citations;
                 wire.model_ref = p.model_ref;
             }
-            Payload::ToolDispatch(tool) | Payload::ToolResult(tool) => {
-                wire.tool = Some(*tool);
-            }
             Payload::Usage(p) => {
                 wire.usage = p.usage.map(|usage| *usage);
                 wire.model_ref = p.model_ref;
@@ -496,9 +584,6 @@ impl DomainEvent {
             Payload::Phase(p) | Payload::McpSurfaceReady(p) => {
                 wire.text = p.text;
             }
-            Payload::ApprovalRequest(approval) => {
-                wire.approval = Some(*approval);
-            }
             Payload::AskRequest(p) => {
                 wire.ask = Some(p.ask);
                 wire.non_persistable = p.non_persistable;
@@ -511,9 +596,6 @@ impl DomainEvent {
                 wire.checkpoint_turn = p.checkpoint_turn;
                 wire.work_duration_ms = p.work_duration_ms;
                 wire.work_started_at = p.work_started_at;
-            }
-            Payload::CompactionStarted(c) | Payload::CompactionDone(c) => {
-                wire.compaction = Some(*c);
             }
             Payload::ToolProgress(p) => {
                 wire.tool = Some(Tool {
@@ -539,39 +621,9 @@ impl DomainEvent {
                 wire.host_authored = p.host_authored;
                 wire.attachments = p.attachments;
             }
-            Payload::GuardianAssessment(g) => {
-                wire.guardian = Some(*g);
-            }
-            Payload::ExtensionSurface(s) | Payload::ExtensionStatus(s) => {
-                wire.extension = Some(*s);
-            }
-            Payload::StreamAttempt(a) => {
-                wire.stream_attempt = Some(a);
-            }
-            Payload::ContextMaintenance(m) => {
-                wire.maintenance = Some(m);
-            }
-            Payload::TodoProgress(t) => {
-                wire.todo_progress = Some(t);
-            }
-            Payload::WorkspaceLeaseEvent(lease) => {
-                wire.workspace_lease = Some(lease);
-            }
-            Payload::WorkspaceChanged(w) => {
-                wire.workspace = Some(w);
-            }
             Payload::TurnPhase(p) => {
                 wire.phase = p.phase;
                 wire.text = p.text;
-            }
-            Payload::CompletionSummary(c) => {
-                wire.completion = Some(c);
-            }
-            Payload::GraphDelta(delta) => {
-                wire.graph = Some(delta);
-            }
-            Payload::ProgressWatch(p) => {
-                wire.progress_watch = Some(p);
             }
             Payload::AskEngaged(p) => {
                 wire.ask = Some(Ask {
@@ -579,10 +631,26 @@ impl DomainEvent {
                     ..Ask::default()
                 });
             }
-            Payload::InboxChanged
+            Payload::ToolDispatch(_)
+            | Payload::ToolResult(_)
+            | Payload::ApprovalRequest(_)
+            | Payload::CompactionStarted(_)
+            | Payload::CompactionDone(_)
+            | Payload::GuardianAssessment(_)
+            | Payload::ExtensionSurface(_)
+            | Payload::ExtensionStatus(_)
+            | Payload::StreamAttempt(_)
+            | Payload::ContextMaintenance(_)
+            | Payload::TodoProgress(_)
+            | Payload::WorkspaceLeaseEvent(_)
+            | Payload::WorkspaceChanged(_)
+            | Payload::CompletionSummary(_)
+            | Payload::GraphDelta(_)
+            | Payload::ProgressWatch(_)
+            | Payload::InboxChanged
             | Payload::AdjudicationsChanged
             | Payload::BrowserTabsChanged
-            | Payload::RewindChanged => {}
+            | Payload::RewindChanged => payload.write_slot(&mut wire),
         }
         wire
     }
@@ -740,12 +808,7 @@ mod tests {
     #[test]
     fn the_published_half_answers_the_host_state_frames() {
         for kind in HOST_PUBLISHED {
-            assert_eq!(
-                sample(kind).published_kind(),
-                kind,
-                "{}",
-                kind.wire_name()
-            );
+            assert_eq!(sample(kind).published_kind(), kind, "{}", kind.wire_name());
         }
     }
 
