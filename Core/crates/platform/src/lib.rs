@@ -9,6 +9,7 @@
 
 pub mod crashreport;
 pub mod fatallog;
+pub mod folder_picker;
 pub mod git;
 pub mod handle;
 pub mod identity;
