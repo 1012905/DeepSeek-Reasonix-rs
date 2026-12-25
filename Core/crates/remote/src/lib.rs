@@ -26,3 +26,4 @@ pub mod sftpfs;
 pub mod sshconfig;
 pub mod target;
 pub mod volume;
+pub mod wslconn;

@@ -27,6 +27,7 @@ pub mod terminal;
 pub mod user_config;
 pub mod volume;
 pub mod worktree;
+pub mod wsl;
 
 mod path_clean;
 
