@@ -245,3 +245,88 @@ impl Tool for SendPeerMessageTool {
         self
     }
 }
+
+/// `peer.not_found` (Go `ErrPeerNotFound`).
+pub const CODE_PEER_NOT_FOUND: &str = "peer.not_found";
+/// `peer.ambiguous` (Go `ErrPeerAmbiguous`).
+pub const CODE_PEER_AMBIGUOUS: &str = "peer.ambiguous";
+/// `peer.self` (Go `ErrPeerSelf`).
+pub const CODE_PEER_SELF: &str = "peer.self";
+/// `peer.refused` (Go `ErrPeerRefused`).
+pub const CODE_PEER_REFUSED: &str = "peer.refused";
+/// `peer.rate_limited` (Go `ErrPeerRateLimited`).
+pub const CODE_PEER_RATE_LIMITED: &str = "peer.rate_limited";
+/// `peer.too_large` (Go `ErrPeerTooLarge`).
+pub const CODE_PEER_TOO_LARGE: &str = "peer.too_large";
+/// `peer.send_failed` (Go `refusePeer` default arm).
+pub const CODE_PEER_SEND_FAILED: &str = "peer.send_failed";
+
+/// Why one peer send did not go out, as a caller must tell it apart (Go
+/// `refusePeer`'s switch, read from the sentinel side instead of the prose).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerSendFailure {
+    Disabled,
+    Empty,
+    NotFound,
+    Ambiguous,
+    SelfSession,
+    Refused,
+    RateLimited,
+    TooLarge,
+    SendFailed,
+}
+
+impl PeerSendFailure {
+    /// The dotted code the frontend speaks this answer by.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Disabled => CODE_PEER_DISABLED,
+            Self::Empty => CODE_PEER_EMPTY,
+            Self::NotFound => CODE_PEER_NOT_FOUND,
+            Self::Ambiguous => CODE_PEER_AMBIGUOUS,
+            Self::SelfSession => CODE_PEER_SELF,
+            Self::Refused => CODE_PEER_REFUSED,
+            Self::RateLimited => CODE_PEER_RATE_LIMITED,
+            Self::TooLarge => CODE_PEER_TOO_LARGE,
+            Self::SendFailed => CODE_PEER_SEND_FAILED,
+        }
+    }
+}
+
+/// Classifies a directory's typed error. Codes are the constants above, so the
+/// match reads the identity a `PrefixedError` carries, never its sentence.
+pub fn classify_send_error(
+    err: &(dyn std::error::Error + Send + Sync + 'static),
+) -> PeerSendFailure {
+    if let Some(prefixed) = err.downcast_ref::<PrefixedError>() {
+        return match prefixed.code.as_str() {
+            CODE_PEER_DISABLED => PeerSendFailure::Disabled,
+            CODE_PEER_EMPTY => PeerSendFailure::Empty,
+            CODE_PEER_NOT_FOUND => PeerSendFailure::NotFound,
+            CODE_PEER_AMBIGUOUS => PeerSendFailure::Ambiguous,
+            CODE_PEER_SELF => PeerSendFailure::SelfSession,
+            CODE_PEER_REFUSED => PeerSendFailure::Refused,
+            CODE_PEER_RATE_LIMITED => PeerSendFailure::RateLimited,
+            CODE_PEER_TOO_LARGE => PeerSendFailure::TooLarge,
+            _ => PeerSendFailure::SendFailed,
+        };
+    }
+    PeerSendFailure::SendFailed
+}
+
+/// Lists what a bound directory answers, none when it is unbound (Go
+/// `Controller.Peers` through a nil directory, and the `[]` the handler writes).
+pub fn peers_snapshot(dir: Option<&Arc<dyn PeerDirectory>>) -> Vec<PeerView> {
+    dir.map(|dir| dir.peers()).unwrap_or_default()
+}
+
+/// Hands one message to the directory, returning the receipt or the typed
+/// reason it did not go out.
+pub fn send_message(
+    dir: &dyn PeerDirectory,
+    to: &str,
+    text: &str,
+) -> Result<PeerReceipt, PeerSendFailure> {
+    dir.send_peer_message(to, text)
+        .map_err(|err| classify_send_error(&*err))
+}

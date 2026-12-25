@@ -21,6 +21,7 @@ pub mod echo;
 pub mod evidence;
 pub mod finalization;
 pub mod lifecycle;
+pub mod panel;
 pub mod views;
 pub mod wait;
 
@@ -59,6 +60,7 @@ pub use lifecycle::{
     stalled_drain_text, stalled_notice_text, started_notice_text, validate_path_segment,
     validate_trusted_session_path,
 };
+pub use panel::CancelOutcome;
 pub use views::{
     MAX_DESCRIPTION_RUNES, MAX_DETAIL_RUNES, MAX_TAIL_RUNES, Peek, Presentation, View,
     backfill_exit_code, bounded, byte_count, first_rune_start, last_line, max0, one_line,

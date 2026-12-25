@@ -880,6 +880,35 @@ pub fn browser_tools() -> Vec<Arc<dyn Tool>> {
     vec![browser_open_tool(), browser_read_tool(), browser_act_tool()]
 }
 
+/// `browser.open_failed` — Go serve's default arm for an open error that
+/// carries no engine code (`browser_open.go`).
+pub const CODE_BROWSER_OPEN_FAILED: &str = "browser.open_failed";
+/// Go `BrowserOpen` on a controller without a browser session.
+pub const MSG_NO_BROWSER_SESSION: &str = "this session has no browser";
+
+/// Lists the tabs of a bound host, none when the session has no browser (Go
+/// `BrowserTabs`, which the handler writes as `[]`).
+pub fn tabs_snapshot(host: Option<&Arc<dyn BrowserHost>>) -> Vec<TabInfo> {
+    host.map(|host| host.tabs()).unwrap_or_default()
+}
+
+/// Opens one page on a bound host; an unbound session answers with the
+/// Go-matched open failure (no engine code, the controller's own sentence).
+pub fn open_page(
+    host: Option<&Arc<dyn BrowserHost>>,
+    url: &str,
+    tab: &str,
+    new_tab: bool,
+) -> Result<TabInfo, BrowserFailure> {
+    let Some(host) = host else {
+        return Err(BrowserFailure {
+            code: CODE_BROWSER_OPEN_FAILED.to_owned(),
+            detail: MSG_NO_BROWSER_SESSION.to_owned(),
+        });
+    };
+    host.open(url, tab, new_tab)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
