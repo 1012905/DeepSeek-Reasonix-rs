@@ -17,6 +17,9 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use reasonix_contract::process::{Cause, Class, Kind, Process, State, process_id};
+use reasonix_contract::provider::Message;
+
 use crate::abi::{CallContext, Capability, CapabilitySet, PlanModeClassifier, Tool, ToolResult};
 use crate::registry::CapabilityAliased;
 
@@ -523,6 +526,244 @@ pub trait SubagentResultStore: Send + Sync {
         parent_session: &str,
         workspace_root: &str,
     ) -> Result<(String, String), DelegationError>;
+}
+
+// ---------------------------------------------------------------------------
+// The run registry (Go `subagent_view.go`, `process.go`).
+// ---------------------------------------------------------------------------
+
+/// How a reader is told one run stands (Go `delegation.RunState`). Running means
+/// this process is executing it; the other four are what a record says, and a
+/// word no build names keeps its own spelling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunState {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    Interrupted,
+    Other(String),
+}
+
+impl Default for RunState {
+    /// Go's zero: no word has been read yet, which is how
+    /// `sessionstore.SubagentStatus` defaults the same record field.
+    fn default() -> Self {
+        RunState::Other(String::new())
+    }
+}
+
+impl RunState {
+    pub fn as_str(&self) -> &str {
+        match self {
+            RunState::Running => "running",
+            RunState::Completed => "completed",
+            RunState::Failed => "failed",
+            RunState::Cancelled => "cancelled",
+            RunState::Interrupted => "interrupted",
+            RunState::Other(name) => name,
+        }
+    }
+
+    /// Go `RunState.ProcessClass` (`process.go:6-23`): a word outside the five
+    /// has no class, and an unclassifiable row is not live work.
+    pub fn as_process(&self) -> Option<Class> {
+        let state = match self {
+            RunState::Running => State::Running,
+            RunState::Completed => State::Completed,
+            RunState::Failed => State::Failed,
+            RunState::Cancelled => State::Stopped,
+            RunState::Interrupted => State::Interrupted,
+            RunState::Other(_) => return None,
+        };
+        Some(Class {
+            state,
+            cause: Cause::None,
+        })
+    }
+}
+
+/// Go `infoOf`'s one correction (`subagent_view.go:111-121`): a record claiming
+/// a run this process does not hold was left by an owner that is gone.
+pub fn run_state_of(status: &str, held: bool) -> RunState {
+    let status = status.trim();
+    let stated = match status {
+        "running" => RunState::Running,
+        "completed" => RunState::Completed,
+        "failed" => RunState::Failed,
+        "cancelled" => RunState::Cancelled,
+        "interrupted" => RunState::Interrupted,
+        other => return RunState::Other(other.to_owned()),
+    };
+    if stated == RunState::Running && !held {
+        return RunState::Interrupted;
+    }
+    stated
+}
+
+/// One sub-agent run as a reader sees it (Go `delegation.RunInfo`, with the
+/// timestamps already in the milliseconds every frontend row carries).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SubagentRun {
+    pub reference: String,
+    pub name: String,
+    pub kind: String,
+    pub model: String,
+    pub effort: String,
+    pub state: RunState,
+    pub parent_session: String,
+    /// The workspace the record says the child worked in (`meta.workspaceRoot`).
+    pub parent_workspace: String,
+    pub parent_turn: String,
+    /// The parent's transcript call that spawned the run, which is how a card
+    /// and a row are known to be the same run.
+    pub parent_call: String,
+    pub started_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+impl SubagentRun {
+    /// The `/processes` row for this run, or none when it has settled or its
+    /// state has no class (`process_view.go:33-48`).
+    pub fn process(&self) -> Option<Process> {
+        let class = self.state.as_process()?;
+        if class.state.terminal() {
+            return None;
+        }
+        Some(Process {
+            id: process_id(Kind::Subagent, &self.reference),
+            kind: Kind::Subagent,
+            parent: if self.parent_turn.is_empty() {
+                String::new()
+            } else {
+                format!("turn:{}", self.parent_turn)
+            },
+            name: self.name.clone(),
+            state: class.state,
+            cause: class.cause,
+            started_at_ms: self.started_at_ms,
+        })
+    }
+}
+
+/// The sub-agent half of the live-work panel, in the order the runs started
+/// (`process_view.go:33-48`); the job rows come first and are the table's own.
+pub fn run_processes(runs: &[SubagentRun]) -> Vec<Process> {
+    runs.iter().filter_map(SubagentRun::process).collect()
+}
+
+/// The scope rule Go `Runs` and `LiveRuns` share (`subagent_view.go:124-178`):
+/// no parent means no rows, a named workspace excludes runs that worked
+/// elsewhere, and the newest start answers first.
+pub fn listed_runs(
+    parent_session: &str,
+    workspace_root: &str,
+    runs: &[SubagentRun],
+) -> Vec<SubagentRun> {
+    let parent = parent_session.trim();
+    if parent.is_empty() {
+        return Vec::new();
+    }
+    let workspace = workspace_root.trim();
+    let mut listed: Vec<SubagentRun> = runs
+        .iter()
+        .filter(|run| {
+            run.parent_session.trim() == parent
+                && (workspace.is_empty() || run.parent_workspace.trim() == workspace)
+        })
+        .cloned()
+        .collect();
+    // Go sorts with an unstable sort; ties keep the record order here so a
+    // refresh of two runs started together cannot swap.
+    listed.sort_by_key(|row| std::cmp::Reverse(row.started_at_ms));
+    listed
+}
+
+/// Go `defaultTranscriptPage`: one read's worth of messages (`subagent_view.go:39`).
+pub const TRANSCRIPT_PAGE_DEFAULT: usize = 500;
+/// Go `subagentPageMax`: the ceiling no request may raise (`subagents.go:14`).
+pub const TRANSCRIPT_PAGE_MAX: usize = 2000;
+
+/// The window a transcript read answers with: a negative start is the beginning,
+/// an unset limit is the page default, and no limit crosses the ceiling
+/// (`subagents.go:67-70`, `subagent_view.go:187-192`).
+pub fn transcript_window(after: i64, limit: i64) -> (usize, usize) {
+    let limit = if limit <= 0 {
+        TRANSCRIPT_PAGE_DEFAULT
+    } else {
+        (limit.max(0) as usize).min(TRANSCRIPT_PAGE_MAX)
+    };
+    (after.max(0) as usize, limit)
+}
+
+/// Whether a page is being written now (Go `subagent_view.go:198-201`): the
+/// record's own word rather than the corrected state, because a run is marked
+/// complete a moment before its owner lets go of it.
+pub fn transcript_is_live(status: &str, live_session: bool) -> bool {
+    live_session && status.trim() == RunState::Running.as_str()
+}
+
+/// One page of a run's conversation (Go `delegation.RunTranscript`).
+#[derive(Debug, Clone)]
+pub struct SubagentRunTranscript {
+    pub run: SubagentRun,
+    pub messages: Vec<Message>,
+    pub after: usize,
+    /// Where the following page starts.
+    pub next: usize,
+    /// How many messages exist now.
+    pub total: usize,
+    pub live: bool,
+}
+
+impl SubagentRunTranscript {
+    /// Builds the page from what was read, so the indices come from the same
+    /// read as the messages and never from a second look.
+    pub fn page(
+        run: SubagentRun,
+        after: usize,
+        total: usize,
+        live: bool,
+        messages: Vec<Message>,
+    ) -> Self {
+        let next = after + messages.len();
+        Self {
+            run,
+            messages,
+            after,
+            next,
+            total,
+            live,
+        }
+    }
+}
+
+/// The registry a frontend reads delegated runs from. `HubDelegation` is the
+/// only object that knows which references this process holds, so it is the
+/// producer; `None` at the mount keeps the listings empty rather than invented.
+pub trait SubagentRunRegistry: Send + Sync {
+    /// Every run the conversation spawned, newest first (Go `Runs`).
+    fn runs(
+        &self,
+        parent_session: &str,
+        workspace_root: &str,
+    ) -> Result<Vec<SubagentRun>, DelegationError>;
+    /// Only the runs this process is executing now (Go `LiveRuns`), which is
+    /// what a panel polls and must not cost the whole store.
+    fn live_runs(
+        &self,
+        parent_session: &str,
+        workspace_root: &str,
+    ) -> Result<Vec<SubagentRun>, DelegationError>;
+    /// One page of a run's conversation after the owner check (Go `Transcript`).
+    fn transcript(
+        &self,
+        reference: &str,
+        parent_session: &str,
+        workspace_root: &str,
+        after: i64,
+        limit: i64,
+    ) -> Result<SubagentRunTranscript, DelegationError>;
 }
 
 /// Call-context binding carrying the persisted parent session (Go

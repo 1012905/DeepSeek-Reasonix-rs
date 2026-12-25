@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod artifacts;
+pub mod bridge;
 pub mod completion;
 pub mod echo;
 pub mod evidence;
@@ -254,9 +255,8 @@ static OWNER_FALLBACK_SEQ: AtomicU64 = AtomicU64::new(1);
 struct JobInner {
     tail: Vec<u8>,
     written: i64,
-    /// Incremental reader offset; the artifact file branch that advances it
-    /// is WIP, as this module's header records.
-    #[allow(dead_code)]
+    /// Byte offset of the incremental reader: what `take_output` has already
+    /// handed over. The artifact-file branch that also advances it is WIP.
     read_offset: i64,
     status: Status,
     result: String,
@@ -400,11 +400,18 @@ impl Job {
         self.inner.lock().expect("job lock").watches.push(watch);
     }
 
-    /// In-memory output read: tail bytes plus the one-shot result passthrough,
-    /// with the incomplete-artifact suffix (`jobs.go:697-727`).
+    /// In-memory output read: what this reader has not seen yet plus the
+    /// one-shot result passthrough, with the incomplete-artifact suffix
+    /// (`jobs.go:697-727`). Reading is delivering: the cursor moves to the end
+    /// of the tail so the same bytes are not handed over twice.
     pub fn take_output(&self) -> (String, Status) {
         let mut inner = self.inner.lock().expect("job lock");
-        let mut text = String::from_utf8_lossy(&inner.tail).into_owned();
+        let cursor = inner.read_offset.max(0).min(inner.tail.len() as i64) as usize;
+        let mut text = String::new();
+        if cursor < inner.tail.len() {
+            text = String::from_utf8_lossy(&inner.tail[cursor..]).into_owned();
+            inner.read_offset = inner.tail.len() as i64;
+        }
         if text.is_empty()
             && !inner.status.is_terminal()
             && !inner.result.is_empty()

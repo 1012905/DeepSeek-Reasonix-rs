@@ -909,6 +909,26 @@ pub fn open_page(
     host.open(url, tab, new_tab)
 }
 
+/// Go `control.ErrBrowserUnavailable` (`browser_close.go:11`): the controller has
+/// no browser session, which a mount must keep apart from `browser.no_tab`
+/// because the first is a missing runtime and the second a stale tab.
+pub const CODE_BROWSER_NO_SESSION: &str = "browser.no_session";
+
+/// Releases one page on a bound host (Go `Controller.BrowserClose`) and answers
+/// with the tabs that remain; an unbound session carries its own identity.
+pub fn close_page(
+    host: Option<&Arc<dyn BrowserHost>>,
+    tab: &str,
+) -> Result<Vec<TabInfo>, BrowserFailure> {
+    let Some(host) = host else {
+        return Err(BrowserFailure {
+            code: CODE_BROWSER_NO_SESSION.to_owned(),
+            detail: MSG_NO_BROWSER_SESSION.to_owned(),
+        });
+    };
+    host.close_tab(tab)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
