@@ -23,6 +23,7 @@ pub mod host_notify;
 pub mod host_schedule;
 pub mod host_telemetry;
 pub mod host_tray;
+pub mod legacy_rescue;
 pub mod mcp_dial;
 pub mod mcp_host;
 pub mod mcp_live;

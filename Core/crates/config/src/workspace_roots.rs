@@ -593,7 +593,7 @@ fn state_dir(roots: &RootEnv, name: &str) -> String {
 
 /// Every known legacy user config path that differs from the current one
 /// (paths.go Roots.legacyUserConfigPaths).
-fn legacy_user_config_paths(roots: &RootEnv) -> Vec<String> {
+pub(crate) fn legacy_user_config_paths(roots: &RootEnv) -> Vec<String> {
     let primary = roots.user_config_path();
     let mut out: Vec<PathBuf> = Vec::new();
     let add = |path: PathBuf, out: &mut Vec<PathBuf>| {
