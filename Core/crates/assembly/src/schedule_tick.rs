@@ -15,6 +15,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use reasonix_agent::error::TurnError;
@@ -415,4 +416,33 @@ pub fn host_schedule_loop(
         }
     });
     ScheduleLoop::new(gate, tick, Some(logged))
+}
+
+/// Installs this launch's schedule tick. The gate is built here because its two
+/// live sources — the tray setting and the open panes — are only both answerable
+/// once the hub is, and the loop asks that same gate on every tick rather than
+/// running beside it (host.md §6.5, Go `startScheduleTicker`).
+pub fn spawn_host_schedule_loop(
+    hub: Arc<Hub>,
+    supervised: bool,
+    on_log: Arc<dyn Fn(&str) + Send + Sync>,
+) -> (Arc<ScheduleGate>, Arc<AtomicBool>) {
+    let state_dir = reasonix_serve::boot::reasonix_config::reasonix_state_dir();
+    let gate = Arc::new(ScheduleGate::new(
+        state_dir.clone(),
+        supervised,
+        crate::host_tray::tray_setting_source(reasonix_serve::boot::user_config_path()),
+        {
+            let hub = hub.clone();
+            Arc::new(move || hub.runtimes().len())
+        },
+    ));
+    let stop = Arc::new(AtomicBool::new(false));
+    let ticker = Arc::new(HostTicker::new(
+        hub,
+        state_dir,
+        reasonix_serve::boot::reasonix_config::reasonix_home_dir(),
+    ));
+    host_schedule_loop(ticker, Arc::clone(&gate), on_log).spawn(stop.clone());
+    (gate, stop)
 }

@@ -512,30 +512,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // The background recovery sweep lands with the state machine.
     // The ticker gate is built here because its two live sources — the tray
     // setting and the open panes — are only both answerable once the hub is (host.md §6.5).
-    let state_dir = serve::boot::reasonix_config::reasonix_state_dir();
-    let schedule = Arc::new(crate::host_schedule::ScheduleGate::new(
-        state_dir.clone(),
+    let (schedule, schedule_stop) = crate::schedule_tick::spawn_host_schedule_loop(
+        hub.clone(),
         opts.supervised,
-        crate::host_tray::tray_setting_source(serve::boot::user_config_path()),
-        {
-            let hub = hub.clone();
-            Arc::new(move || hub.runtimes().len())
-        },
-    ));
-    // The tick runs behind that gate, not beside it (host.md §6.5, Go
-    // `startScheduleTicker`): the loop asks the gate every tick, and only under
-    // the machine-wide lock does it carry a claimed slot through the hub.
-    let schedule_stop = Arc::new(AtomicBool::new(false));
-    crate::schedule_tick::host_schedule_loop(
-        Arc::new(crate::schedule_tick::HostTicker::new(
-            hub.clone(),
-            state_dir,
-            serve::boot::reasonix_config::reasonix_home_dir(),
-        )),
-        Arc::clone(&schedule),
         opts.on_log.clone(),
-    )
-    .spawn(schedule_stop.clone());
+    );
     on_phase("background");
 
     // The first build answers before it has examined every transcript: the
