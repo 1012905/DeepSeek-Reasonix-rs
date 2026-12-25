@@ -7,8 +7,11 @@ use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use super::Catalog;
-use crate::memory::retrieval::{NoSearchableTerms, QueryTerms};
+use crate::memory::retrieval::{MakeSnippet, NoSearchableTerms, QueryTerms};
 use crate::projectiondb::ProjectionError;
+
+/// Go `history.maxSnippet`: the rune ceiling on the passage a hit shows.
+pub const MAX_SNIPPET: usize = 240;
 
 const CANDIDATE_COLUMNS: &str = "d.id AS id,d.source_path AS source_path,s.root AS root,
     s.source AS source,s.scope AS scope,s.workspace_root AS workspace_root,
@@ -41,6 +44,27 @@ pub struct SearchCursor {
     pub message_index: i64,
     pub part_index: i64,
     pub row_id: i64,
+}
+
+impl SearchCursor {
+    /// The keyset a page ends on: the candidate's own ordering tuple, so the
+    /// next page resumes after every row the caller read, kept or dropped.
+    pub fn after_candidate(candidate: &super::Candidate) -> Self {
+        Self {
+            rank: candidate.rank,
+            session_path: candidate.session_path.clone(),
+            message_index: candidate.message_index,
+            part_index: candidate.part_index,
+            row_id: candidate.row_id,
+        }
+    }
+}
+
+/// Go `retrieval.MakeSnippet(body, query, terms, maxSnippet)`: the passage a hit
+/// shows, whitespace-compacted and centered near the match.
+pub fn session_snippet(body: &str, query: &str, max_runes: usize) -> String {
+    let terms = QueryTerms(query).unwrap_or_default();
+    MakeSnippet(body, query, &terms, max_runes)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

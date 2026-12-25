@@ -19,7 +19,9 @@ pub use documents::{IndexedDocument, document_digest, documents};
 pub use rebuild::{
     StatusCounts, inspect, read_status_counts, rebuild, status_counts, supported_schema,
 };
-pub use search::{SearchCursor, SearchRequest, SearchResult, catalog_path_within};
+pub use search::{
+    MAX_SNIPPET, SearchCursor, SearchRequest, SearchResult, catalog_path_within, session_snippet,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

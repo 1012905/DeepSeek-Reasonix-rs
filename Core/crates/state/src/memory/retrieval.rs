@@ -197,7 +197,7 @@ pub(super) fn compact_whitespace(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn MakeSnippet(text: &str, query: &str, terms: &[String], max_runes: usize) -> String {
+pub(crate) fn MakeSnippet(text: &str, query: &str, terms: &[String], max_runes: usize) -> String {
     let text = compact_whitespace(text);
     if max_runes == 0 || text.chars().count() <= max_runes {
         return text;

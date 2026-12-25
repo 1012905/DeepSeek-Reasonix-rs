@@ -1691,7 +1691,11 @@ fn the_snippet_is_the_passage_centered_on_the_query() {
         "the passage is whitespace-compacted as Go compacts it"
     );
 
-    let long = format!("{} needle in the log {}", "filler ".repeat(200), "tail ".repeat(200));
+    let long = format!(
+        "{} needle in the log {}",
+        "filler ".repeat(200),
+        "tail ".repeat(200)
+    );
     let snippet = session_snippet(&long, "needle", MAX_SNIPPET);
     assert!(
         snippet.chars().count() <= MAX_SNIPPET + 6,

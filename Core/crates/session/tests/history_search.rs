@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use reasonix_contract::provider::{Message, Role, ToolCall};
 use reasonix_session::hub::Hub;
 use reasonix_session::hub::history::{
-    HistoryHit, HistoryIndex, HistorySearch, HistorySearchRefusal,
+    HistoryHit, HistoryIndex, HistorySearch, HistorySearchRefusal, SESSION_POOL,
 };
 use reasonix_state::historycatalog::{Catalog, Options, Root, SearchRequest, Status};
 use reasonix_state::projectiondb::State;
@@ -348,12 +348,7 @@ fn the_hit_wears_the_shells_history_search_field_set() {
         score: 1.5,
     };
     let value = serde_json::to_value(&hit).expect("serialize hit");
-    let mut fields: Vec<String> = value
-        .as_object()
-        .expect("object")
-        .keys()
-        .cloned()
-        .collect();
+    let mut fields: Vec<String> = value.as_object().expect("object").keys().cloned().collect();
     fields.sort();
     assert_eq!(
         fields,
@@ -389,7 +384,6 @@ fn the_hit_wears_the_shells_history_search_field_set() {
     let search = serde_json::to_value(HistorySearch {
         hits: Vec::new(),
         index: HistoryIndex::default(),
-        next: None,
     })
     .expect("serialize search");
     assert_eq!(
@@ -411,9 +405,15 @@ fn two_matches_in_one_transcript_answer_one_hit_at_the_better_rank() {
         &[
             (
                 "dense.jsonl",
-                vec![user("zebraword aside"), user("zebraword zebraword credentials")],
+                vec![
+                    user("zebraword aside"),
+                    user("zebraword zebraword credentials"),
+                ],
             ),
-            ("sparse.jsonl", vec![user("zebraword stripes are unrelated")]),
+            (
+                "sparse.jsonl",
+                vec![user("zebraword stripes are unrelated")],
+            ),
             (
                 "replied.jsonl",
                 vec![
@@ -439,7 +439,11 @@ fn two_matches_in_one_transcript_answer_one_hit_at_the_better_rank() {
         .iter()
         .filter(|hit| hit.id == "dense")
         .collect::<Vec<_>>();
-    assert_eq!(dense.len(), 1, "the transcript matched twice and answered once");
+    assert_eq!(
+        dense.len(),
+        1,
+        "the transcript matched twice and answered once"
+    );
     assert_eq!(
         dense[0].message_index, 1,
         "Go session_search.go:54-62 keeps the first candidate of a transcript in rank order"
@@ -467,14 +471,22 @@ fn two_matches_in_one_transcript_answer_one_hit_at_the_better_rank() {
         "Go session_search.go:45 searches user and assistant text, so the reply is a hit"
     );
     assert_eq!(replied.message_index, 1);
-    assert!(
-        answer.next.is_none(),
-        "a page that ran out of candidates owes no cursor"
+
+    let pool = hub
+        .history_search(&SearchRequest {
+            limit: 5 * SESSION_POOL,
+            ..hit_request("zebraword zebraword credentials", 1)
+        })
+        .expect("the candidate page the view walks");
+    assert_eq!(
+        pool.items.len(),
+        4,
+        "four passages matched in three conversations, and the view answered all three"
     );
 }
 
 #[test]
-fn a_deduped_page_walks_the_cursor_without_a_duplicate_or_a_gap() {
+fn the_page_walks_the_widened_pool_rather_than_one_candidate_per_hit() {
     let dir = tempdir();
     let cache = tempdir();
     let (catalog, _root) = catalog_over(
@@ -482,53 +494,54 @@ fn a_deduped_page_walks_the_cursor_without_a_duplicate_or_a_gap() {
         dir.path(),
         &[
             (
-                "first.jsonl",
-                vec![user("keysetword one"), user("keysetword two")],
+                "many.jsonl",
+                vec![
+                    user("poolword alpha"),
+                    user("poolword beta"),
+                    user("poolword gamma"),
+                    user("poolword delta"),
+                ],
             ),
-            (
-                "second.jsonl",
-                vec![user("keysetword three"), user("keysetword four")],
-            ),
-            (
-                "third.jsonl",
-                vec![user("keysetword five"), user("keysetword six")],
-            ),
+            ("one.jsonl", vec![user("poolword once")]),
         ],
     );
     let hub = hub_in(dir.path());
     hub.set_history_catalog(std::sync::Arc::new(catalog));
 
-    let wide = hub
-        .history_hits(&hit_request("keysetword", 20))
-        .expect("one wide page");
-    assert_eq!(wide.hits.len(), 3, "three conversations matched");
-
-    let mut request = hit_request("keysetword", 1);
-    let mut walked: Vec<String> = Vec::new();
-    for _ in 0..8 {
-        let page = hub.history_hits(&request).expect("a cursor page");
-        if page.hits.is_empty() {
-            assert!(page.next.is_none(), "an empty page cannot resume");
-            break;
-        }
-        for hit in &page.hits {
-            assert!(
-                !walked.contains(&hit.path),
-                "a deduped page re-answered {}",
-                hit.path
-            );
-            walked.push(hit.path.clone());
-        }
-        match page.next {
-            Some(cursor) => request.after = Some(cursor),
-            None => break,
-        }
-    }
-    let expected: Vec<String> = wide.hits.iter().map(|hit| hit.path.clone()).collect();
+    let asked = 2;
+    let pool = hub
+        .history_search(&SearchRequest {
+            limit: asked * SESSION_POOL,
+            ..hit_request("poolword", 1)
+        })
+        .expect("the page a two-conversation answer reads");
     assert_eq!(
-        walked, expected,
-        "the cursor resumes past every candidate a deduped page read, so no \
-         conversation is skipped and none is answered twice"
+        pool.items.len(),
+        5,
+        "five passages matched in the two conversations"
+    );
+
+    let answer = hub
+        .history_hits(&hit_request("poolword", asked))
+        .expect("two conversations");
+    assert_eq!(
+        answer.hits.len(),
+        asked,
+        "Go session_search.go:46 widens the page to limit*sessionSearchPool, so one transcript's rows cannot crowd the other out"
+    );
+    for id in ["many", "one"] {
+        assert!(
+            answer.hits.iter().any(|hit| hit.id == id),
+            "{id} matched and the dedup keeps one hit per conversation"
+        );
+    }
+
+    let capped = hub
+        .history_hits(&hit_request("poolword", 1))
+        .expect("a one-conversation page");
+    assert_eq!(
+        capped.hits[0].path, answer.hits[0].path,
+        "the walk stops at the cap on the best-ranked conversation, not an arbitrary one"
     );
 }
 
@@ -596,8 +609,11 @@ fn the_hit_title_is_the_custom_name_and_falls_back_to_the_topic() {
     for name in ["named.jsonl", "topic.jsonl", "bare.jsonl"] {
         save_transcript(dir.path(), name, &[user("titleword said")]);
     }
-    reasonix_state::sessionstore::branch::rename_session(&dir.path().join("named.jsonl"), "Renamed")
-        .expect("rename the conversation");
+    reasonix_state::sessionstore::branch::rename_session(
+        &dir.path().join("named.jsonl"),
+        "Renamed",
+    )
+    .expect("rename the conversation");
     reasonix_state::sessionstore::branch::update_branch_meta(
         &dir.path().join("topic.jsonl"),
         false,
@@ -713,7 +729,11 @@ fn the_hit_view_honours_the_scope_roots_and_limit_arms() {
         project.path(),
         &[("here.jsonl", vec![user("scopeword spoken here")])],
     );
-    save_transcript(global.path(), "there.jsonl", &[user("scopeword spoken there")]);
+    save_transcript(
+        global.path(),
+        "there.jsonl",
+        &[user("scopeword spoken there")],
+    );
     catalog
         .reconcile_root(Root {
             path: global.path().to_string_lossy().to_string(),
@@ -755,9 +775,9 @@ fn the_hit_view_honours_the_scope_roots_and_limit_arms() {
         .history_hits(&hit_request("scopeword", 1))
         .expect("the limit counts conversations");
     assert_eq!(capped.hits.len(), 1);
-    assert!(
-        capped.next.is_some(),
-        "a capped page owes the cursor that resumes it"
+    assert_eq!(
+        capped.hits[0].path, both.hits[0].path,
+        "Go session_search.go:72 stops the walk at limit conversations, on the best-ranked one"
     );
 }
 
