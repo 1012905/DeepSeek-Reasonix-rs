@@ -220,6 +220,8 @@ enum Cause {
     DiffFailed(String),
     /// A commit read failed for a reason the id does not explain.
     CommitReadFailed(String),
+    /// The repository listing itself could not be produced.
+    ReposFailed(String),
     /// Go `writeErr(500, err)`: no code, the plain-text shape.
     Failed(String),
 }
@@ -299,6 +301,9 @@ fn refusal(cause: Cause) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR,
             &Reason::with_detail(refuse::GIT_COMMIT_READ_FAILED, detail),
         ),
+        Cause::ReposFailed(detail) => {
+            refused(StatusCode::INTERNAL_SERVER_ERROR, GIT_REPOS_FAILED, detail)
+        }
         Cause::Failed(detail) => refuse::write_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             &refuse::RefuseError::Plain(detail),
@@ -764,7 +769,7 @@ async fn git_repos(State(target): State<GitTarget>) -> Response {
         tokio::task::spawn_blocking(move || {
             let listing = match listed(&target) {
                 Ok(listing) => listing,
-                Err(refused) => return refused,
+                Err(cause) => return refusal(cause),
             };
             let repos = listing
                 .repos
@@ -790,14 +795,13 @@ async fn git_repos(State(target): State<GitTarget>) -> Response {
 
 /// The listing a repository name resolves against (Go `Controller.GitRepos`): the
 /// session's own discovery when there is a controller, the folder's otherwise.
-fn listed(target: &GitTarget) -> Result<reasonix_platform::git::repos::Listing, Response> {
-    let failed = StatusCode::INTERNAL_SERVER_ERROR;
+fn listed(target: &GitTarget) -> Outcome<reasonix_platform::git::repos::Listing> {
     match target.ctrl.as_ref() {
         Some(ctrl) => ctrl
             .git_repos()
-            .map_err(|err| refused(failed, GIT_REPOS_FAILED, err)),
+            .map_err(|err| Cause::ReposFailed(err.to_string())),
         None => reasonix_platform::git::repos::discover(std::path::Path::new(&target.root), None)
-            .map_err(|err| refused(failed, GIT_REPOS_FAILED, err)),
+            .map_err(|err| Cause::ReposFailed(err.to_string())),
     }
 }
 
