@@ -37,6 +37,35 @@ fn router(cfg: RouterConfig) -> Router {
     )
 }
 
+#[test]
+fn the_assembled_state_resolves_its_roots_and_records_its_origin() {
+    let tmp = tempdir();
+    let binding = reasonix_config::RootEnv::for_home(&tmp.path().to_string_lossy());
+    let hub = Arc::new(Hub::new(HubPaths {
+        state_root: tmp.path().to_path_buf(),
+    }));
+    let auth = Arc::new(AuthGate::none("state-token").expect("a none-mode gate"));
+    let state = RouterState::assemble(
+        hub,
+        RouterConfig {
+            config_binding: Some(binding.clone()),
+            origin: "http://10.1.2.3:8787".to_owned(),
+            ..RouterConfig::default()
+        },
+        auth.clone(),
+    );
+    assert_eq!(state.home_dir, binding.dir(reasonix_config::RootId::Home));
+    assert_eq!(state.config_path, binding.user_config_load_path());
+    assert!(
+        Arc::ptr_eq(&state.auth, &auth),
+        "the tower gates on this gate"
+    );
+    assert!(
+        state.auth.hosts().admits("10.1.2.3:8787"),
+        "the listener address is on the shared allowlist before anything serves"
+    );
+}
+
 fn request_get(path: &str, origin: Option<&str>) -> Request<Body> {
     let mut builder = axum::extract::Request::builder().uri(path);
     if let Some(origin) = origin {

@@ -182,6 +182,111 @@ pub(crate) struct RouterState {
     pub(crate) share: Option<Arc<crate::device_share::DeviceShare>>,
 }
 
+impl RouterState {
+    /// The state one launch serves with. Every ambient input falls back to the
+    /// process's own when the caller did not state one, which is what keeps a
+    /// temp or embedded home from editing the live config.
+    fn assemble(hub: Arc<Hub>, cfg: RouterConfig, auth: Arc<AuthGate>) -> Self {
+        // Go `hubServe` records `ln.Addr()` on the shared allowlist before it
+        // serves; the loopback origin is this build's listener address.
+        if let Some(authority) = crate::auth::origin_authority(&cfg.origin) {
+            auth.hosts().listen_on(&authority);
+        }
+        let workspaces = cfg
+            .workspaces
+            .clone()
+            .unwrap_or_else(WorkspaceListContext::from_process);
+        let binding = cfg
+            .config_binding
+            .clone()
+            .unwrap_or_else(reasonix_config::RootEnv::process);
+        let home = binding.dir(reasonix_config::RootId::Home);
+        let config_path = cfg.config_path.clone().unwrap_or_else(|| {
+            if cfg.config_binding.is_some() {
+                binding.user_config_load_path()
+            } else {
+                // The production config path stays the primary path the setup
+                // route already used; a stated binding names its own.
+                reasonix_config::user_config_path()
+            }
+        });
+        let language = cfg.language.clone().unwrap_or_else(|| {
+            Arc::new(crate::appearance::KernelLanguage::from_config(
+                &reasonix_config::Config::load_for_edit(&config_path),
+            ))
+        });
+        // The hooks editor and the workspace-trust record read and write the same
+        // home the process bound, so a temp/embedded home never edits the live one.
+        let home_dir = home;
+        let plugins = Arc::new(crate::plugin_store::PluginRuntime::new(
+            home_dir.clone(),
+            cfg.extensions_reload.clone(),
+        ));
+        let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
+            config_path.clone(),
+            binding.clone(),
+            hub.paths().state_root.join("appearance"),
+            language,
+        ));
+        let usage = cfg
+            .usage
+            .clone()
+            .unwrap_or_else(|| Arc::new(crate::usage::UsageSource::from_binding(&binding)));
+        // Go `Hub.changes` (hub.go:84, :222): the hub-level fan-out every tree
+        // write publishes into and /tree/events streams from. The configured
+        // observer rides along (Go's treeChanged is the only trigger; a test's
+        // observer is an extra listener, never a replacement).
+        let tree_changes = Arc::new(crate::broadcaster::Broadcaster::new());
+        let tree_emit = tree_changes.clone();
+        let user_observer = cfg.on_tree_changed.clone();
+        let on_tree_changed: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            tree_emit.emit(reasonix_contract::eventwire::event::Event {
+                kind: "notice".to_owned(),
+                code: reasonix_contract::eventwire::notice::code::SESSION_TREE_CHANGED.to_owned(),
+                ..Default::default()
+            });
+            if let Some(observer) = &user_observer {
+                observer();
+            }
+        });
+        // Go builds the machine with the server (`newServer`), over the config the
+        // rest of the frontend reads and the fan-out a stored title publishes on.
+        let title = cfg.title.clone().unwrap_or_else(|| {
+            Arc::new(crate::title_machine::TitleMachine::new(
+                config_path.clone(),
+                binding.clone(),
+                Some(on_tree_changed.clone()),
+            ))
+        });
+        Self {
+            hub,
+            auth,
+            page: cfg.page_dir.clone(),
+            on_tree_changed: Some(on_tree_changed),
+            wire_logs: Arc::new(WireLogs::default()),
+            workspaces,
+            updater: cfg.updater.clone(),
+            config_path,
+            credentials_path: reasonix_config::user_credentials_path(),
+            home_dir,
+            appearance,
+            plugins,
+            config_binding: binding,
+            mcp: cfg.mcp.clone(),
+            studio_crash_dir: cfg.studio_crash_dir.clone(),
+            usage,
+            grants: cfg.grants,
+            terminals: Arc::new(PaneTerminals::new(cfg.terminals_launcher.clone())),
+            worktrees: Arc::new(crate::workspace_prepare::Worktrees::default()),
+            tree_changes,
+            title,
+            moves: Arc::new(crate::storage_routes::MoveTracker::default()),
+            feedback: cfg.feedback,
+            share: cfg.share,
+        }
+    }
+}
+
 /// One wire log per open runtime (Go `Server.wire`): the writer remembers what
 /// it has already witnessed refusing, and that memo belongs to the runtime
 /// whose log it is, not to the request.
@@ -239,103 +344,8 @@ pub(crate) fn build_router_with_auth(
     cfg: RouterConfig,
     auth: Arc<AuthGate>,
 ) -> Router {
-    // Go `hubServe` records `ln.Addr()` on the shared allowlist before it
-    // serves; the loopback origin is this build's listener address.
-    if let Some(authority) = crate::auth::origin_authority(&cfg.origin) {
-        auth.hosts().listen_on(&authority);
-    }
-    let workspaces = cfg
-        .workspaces
-        .clone()
-        .unwrap_or_else(WorkspaceListContext::from_process);
-    let binding = cfg
-        .config_binding
-        .clone()
-        .unwrap_or_else(reasonix_config::RootEnv::process);
-    let home = binding.dir(reasonix_config::RootId::Home);
-    let config_path = cfg.config_path.clone().unwrap_or_else(|| {
-        if cfg.config_binding.is_some() {
-            binding.user_config_load_path()
-        } else {
-            // The production config path stays the primary path the setup
-            // route already used; a stated binding names its own.
-            reasonix_config::user_config_path()
-        }
-    });
-    let language = cfg.language.clone().unwrap_or_else(|| {
-        Arc::new(crate::appearance::KernelLanguage::from_config(
-            &reasonix_config::Config::load_for_edit(&config_path),
-        ))
-    });
-    // The hooks editor and the workspace-trust record read and write the same
-    // home the process bound, so a temp/embedded home never edits the live one.
-    let home_dir = home;
-    let plugins = Arc::new(crate::plugin_store::PluginRuntime::new(
-        home_dir.clone(),
-        cfg.extensions_reload.clone(),
-    ));
-    let appearance = Arc::new(crate::appearance::AppearanceRuntime::new(
-        config_path.clone(),
-        binding.clone(),
-        hub.paths().state_root.join("appearance"),
-        language,
-    ));
-    let usage = cfg
-        .usage
-        .clone()
-        .unwrap_or_else(|| Arc::new(crate::usage::UsageSource::from_binding(&binding)));
-    // Go `Hub.changes` (hub.go:84, :222): the hub-level fan-out every tree
-    // write publishes into and /tree/events streams from. The configured
-    // observer rides along (Go's treeChanged is the only trigger; a test's
-    // observer is an extra listener, never a replacement).
-    let tree_changes = Arc::new(crate::broadcaster::Broadcaster::new());
-    let tree_emit = tree_changes.clone();
-    let user_observer = cfg.on_tree_changed.clone();
-    let on_tree_changed: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        tree_emit.emit(reasonix_contract::eventwire::event::Event {
-            kind: "notice".to_owned(),
-            code: reasonix_contract::eventwire::notice::code::SESSION_TREE_CHANGED.to_owned(),
-            ..Default::default()
-        });
-        if let Some(observer) = &user_observer {
-            observer();
-        }
-    });
-    // Go builds the machine with the server (`newServer`), over the config the
-    // rest of the frontend reads and the fan-out a stored title publishes on.
-    let title = cfg.title.clone().unwrap_or_else(|| {
-        Arc::new(crate::title_machine::TitleMachine::new(
-            config_path.clone(),
-            binding.clone(),
-            Some(on_tree_changed.clone()),
-        ))
-    });
-    let state = RouterState {
-        hub,
-        auth: auth.clone(),
-        page: cfg.page_dir.clone(),
-        on_tree_changed: Some(on_tree_changed),
-        wire_logs: Arc::new(WireLogs::default()),
-        workspaces,
-        updater: cfg.updater.clone(),
-        config_path,
-        credentials_path: reasonix_config::user_credentials_path(),
-        home_dir,
-        appearance,
-        plugins,
-        config_binding: binding,
-        mcp: cfg.mcp.clone(),
-        studio_crash_dir: cfg.studio_crash_dir.clone(),
-        usage,
-        grants: cfg.grants,
-        terminals: Arc::new(PaneTerminals::new(cfg.terminals_launcher.clone())),
-        worktrees: Arc::new(crate::workspace_prepare::Worktrees::default()),
-        tree_changes,
-        title,
-        moves: Arc::new(crate::storage_routes::MoveTracker::default()),
-        feedback: cfg.feedback,
-        share: cfg.share,
-    };
+    let origin = cfg.origin.clone();
+    let state = RouterState::assemble(hub, cfg, auth);
 
     let routes = Router::new()
         .route(
@@ -485,10 +495,10 @@ pub(crate) fn build_router_with_auth(
         ))
         .layer(middleware::from_fn(log_middleware));
 
-    let app = if cfg.origin.is_empty() {
+    let app = if origin.is_empty() {
         routes
     } else {
-        let gate = Arc::new(LoopbackGate::new(&cfg.origin, auth.token()));
+        let gate = Arc::new(LoopbackGate::new(&origin, state.auth.token()));
         routes.layer(middleware::from_fn_with_state(
             gate,
             loopback_gate_middleware,

@@ -10,7 +10,7 @@
     "doc-owner": 0,
     "doc-prose": 0,
     "file-size": 0,
-    "function-size": 86,
+    "function-size": 0,
     "instruction-budget": 0,
     "refusal-studio-keys": 0,
     "release-note": 0,
@@ -18,9 +18,6 @@
     "wire-parity": 0
   },
   "files": {
-    "Core/crates/serve/src/router.rs": {
-      "function-size": 86
-    },
     "GUI/desktop-tauri/src/styles/app.css": {
       "css-important": 19,
       "css-size": 5130
