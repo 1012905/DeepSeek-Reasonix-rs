@@ -36,6 +36,121 @@ fn policy_mode_shapes_only_the_fallback() {
 }
 
 #[test]
+fn a_revoke_takes_the_rule_and_the_call_it_covered() {
+    let mut manager = Manager::new();
+    manager.grant("bash", "git status");
+    assert!(manager.grant_allows("bash", "git status --short"));
+    assert_eq!(manager.revoke_session_grant("Bash(git status:*)"), 1);
+    assert!(manager.session_grants().is_empty());
+    assert!(
+        !manager.grant_allows("bash", "git status --short"),
+        "the call the revoked rule covered is asked again"
+    );
+}
+
+#[test]
+fn revoking_an_ungranted_rule_is_neither_an_error_nor_a_revocation() {
+    let mut manager = Manager::new();
+    manager.grant("bash", "git status");
+    let before = manager.grants.clone();
+    assert_eq!(manager.revoke_session_grant("Bash(git push:*)"), 0);
+    assert_eq!(manager.grants, before, "an absent rule changes nothing");
+    assert_eq!(manager.revoke_session_grant("Bash(git status:*)"), 1);
+}
+
+#[test]
+fn an_empty_rule_takes_every_grant_and_counts_them() {
+    let mut manager = Manager::new();
+    manager.grant("bash", "git status");
+    manager.grant("browser_open", "https://example.com");
+    manager.grant("write_file", "/ws/a.go");
+    let before = manager.grants.len();
+    assert_eq!(manager.revoke_session_grant(""), before);
+    assert!(manager.grants.is_empty());
+    assert!(manager.session_grants().is_empty());
+    assert!(!manager.grant_allows("bash", "git status"));
+    assert!(!manager.grant_allows("write_file", "/ws/a.go"));
+}
+
+#[test]
+fn two_pairs_under_one_rule_are_all_taken() {
+    // A call's subject is the argument as written, while the rule trims it, so
+    // `{"path":"/ws/a"}` and `{"path":" /ws/a "}` store two distinct pairs that
+    // both derive one rule line. Dropping only the first would keep the rule
+    // listed and the write allowed.
+    let mut manager = Manager::new();
+    manager.grant(reasonix_safety::permission::EXTEND_WRITE_PATHS, "/ws/a");
+    manager.grant(reasonix_safety::permission::EXTEND_WRITE_PATHS, " /ws/a ");
+    assert_eq!(manager.grants.len(), 2);
+    assert_eq!(
+        manager.session_grants(),
+        vec![format!(
+            "{}=/ws/a",
+            reasonix_safety::permission::EXTEND_WRITE_PATHS
+        )]
+    );
+    assert_eq!(
+        manager.revoke_session_grant(&format!(
+            "{}=/ws/a",
+            reasonix_safety::permission::EXTEND_WRITE_PATHS
+        )),
+        2
+    );
+    assert!(manager.grants.is_empty());
+    assert!(!manager.grant_allows(reasonix_safety::permission::EXTEND_WRITE_PATHS, "/ws/a"));
+}
+
+#[test]
+fn a_revoke_leaves_a_covering_neighbour_authorizing() {
+    // Trap: one call can rest on two rules. Revoking the narrow one must not
+    // silently un-authorise what the broad remaining pair still covers.
+    let mut manager = Manager::new();
+    manager.grant("bash", "git status");
+    manager.grant("bash", "");
+    assert_eq!(manager.grants.len(), 2);
+    assert!(manager.grant_allows("bash", "git status --short"));
+    assert_eq!(manager.revoke_session_grant("Bash(git status:*)"), 1);
+    assert_eq!(manager.session_grants(), vec!["bash".to_owned()]);
+    assert!(
+        manager.grant_allows("bash", "git status --short"),
+        "the remaining bare-tool grant still answers the call"
+    );
+}
+
+#[test]
+fn a_session_revoke_never_reaches_the_remembered_rule() {
+    // The remembered half lives in the composed policy, which this manager does
+    // not own, so a config rule spelled like the revoked session rule keeps
+    // authorizing (Go: `revokeSessionGrant` clears only `granted`).
+    let broker = ApprovalBroker::new(
+        ApprovalConfig::default(),
+        Arc::new(Session::new("")),
+        Arc::new(crate::sink::Discard),
+    );
+    broker
+        .manager
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .grant("bash", "git status");
+    let gate = InteractiveGate::new(
+        &broker,
+        &Policy::new("ask", &["Bash(git status:*)"], &[], &[]),
+        &ApprovalConfig {
+            mode: mode::ASK,
+            timeout: Duration::from_millis(10),
+        },
+    );
+    let args = serde_json::json!({"command": "git status"});
+    assert!(gate.verdict("bash", &args, false).allow);
+    assert_eq!(broker.revoke_session_grant("Bash(git status:*)"), 1);
+    assert!(broker.session_grants().is_empty());
+    assert!(
+        gate.verdict("bash", &args, false).allow,
+        "the remembered allow rule is outside a session revoke"
+    );
+}
+
+#[test]
 fn session_grants_read_back_as_sorted_unique_rules() {
     // Go `approvalManager.sessionGrants`: rule strings from a set, sorted, so a
     // reader sees the same order twice. Fixture derived from the Go builders —

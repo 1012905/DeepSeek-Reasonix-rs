@@ -1300,6 +1300,24 @@ impl TurnController {
         !self.pending_prompts().is_empty()
     }
 
+    /// What a prompt allowed for this session alone, as rule strings (Go
+    /// `Controller.PermissionRules`' session half). Empty without a broker.
+    pub fn session_grants(&self) -> Vec<String> {
+        self.broker
+            .as_ref()
+            .map(|b| b.session_grants())
+            .unwrap_or_default()
+    }
+
+    /// Takes back one session grant rule, or every one when `rule` is empty,
+    /// answering how many grants it removed (Go `Controller.RevokeSessionGrant`).
+    pub fn revoke_session_grant(&self, rule: &str) -> usize {
+        self.broker
+            .as_ref()
+            .map(|b| b.revoke_session_grant(rule))
+            .unwrap_or(0)
+    }
+
     /// The live extension surfaces this controller shows (Go
     /// `ctl.ExtensionSurfaces()`). Delegates to the installed ext uihub
     /// provider; a controller with no hub installed answers an empty list.

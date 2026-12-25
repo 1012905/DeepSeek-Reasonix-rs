@@ -253,6 +253,65 @@ async fn gated_tool_call_is_asked_answered_then_executed() {
     );
 }
 
+/// The revoke passthrough reaches the broker this controller installed, not a
+/// fresh one: a grant a person gave mid-turn is listed, then really gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_controller_revoke_takes_the_grant_it_lists() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let target = dir.path().join("approved.txt");
+    let base = serve_responses(vec![
+        chunked_sse(&[
+            &tool_call_frame(0, "call_1", "write_file", &write_args(&target)),
+            &usage_frame(10, 8, "tool_calls"),
+            "[DONE]",
+        ]),
+        chunked_sse(&[&text_frame("Done."), &usage_frame(20, 5, "stop"), "[DONE]"]),
+    ])
+    .await;
+    let rec = Recorder::shared();
+    let ctrl = controller(
+        &base,
+        rec.clone(),
+        Some(ApprovalConfig {
+            mode: mode::ASK,
+            timeout: PROMPT_DEADLINE,
+        }),
+        dir.path(),
+    );
+    assert!(
+        ctrl.session_grants().is_empty(),
+        "a fresh controller grants nothing"
+    );
+    let submit_ctrl = ctrl.clone();
+    let submission = tokio::spawn(async move { submit_ctrl.submit("write it").await });
+    let Some(id) = rec.await_approval_id(0).await else {
+        ctrl.cancel();
+        panic!("no approval_request reached the recorder within the guard");
+    };
+    assert!(ctrl.approve(
+        &id,
+        DecisionInput {
+            allow: true,
+            session: true,
+            persist: false
+        }
+    ));
+    let receipt = submission.await.expect("turn task").expect("admitted");
+    assert!(receipt.error.is_none(), "the turn completed");
+    assert_eq!(
+        ctrl.session_grants(),
+        vec!["Edit".to_owned()],
+        "the answered prompt is listed by the same surface the revoke reads"
+    );
+    assert_eq!(ctrl.revoke_session_grant("Edit"), 1);
+    assert!(ctrl.session_grants().is_empty());
+    assert_eq!(
+        ctrl.revoke_session_grant("Edit"),
+        0,
+        "an absent rule is not a revocation"
+    );
+}
+
 /// Go `TestApprovalTimeoutDeniesWhenUnanswered` at the turn boundary: a
 /// walked-away user cannot wedge the loop, and the call carries a typed
 /// refusal into the transcript instead of running.
