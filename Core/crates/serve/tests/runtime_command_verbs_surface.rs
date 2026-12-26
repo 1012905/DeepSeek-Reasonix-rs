@@ -577,15 +577,27 @@ async fn branch_at_refuses_a_body_that_names_no_turn() {
 }
 
 /// The verb gate is the route's: a GET is the method envelope before any body is
-/// read, and the hub face carries no branch verb of its own.
+/// read. Go registers `/branch/at` on the pane mux (routes.go:65) and the hub's
+/// un-prefixed face dispatches to the current runtime, so both faces carry one verb.
 #[tokio::test]
-async fn branch_at_refuses_the_wrong_verb_and_the_hub_face() {
+async fn branch_at_answers_the_same_way_on_both_faces() {
     let fix = surface("n1-branch-verb");
     let (status, json) = send(&fix.app, Method::GET, "/rt/r1/branch/at", "").await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
     assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{json}");
-    let (status, json) = send(&fix.app, Method::POST, "/branch/at", r#"{"turn":0}"#).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "the verb is runtime-scoped: {json}");
+    let (pane_status, pane) = send(&fix.app, Method::POST, "/branch/at", r#"{"turn":0}"#).await;
+    let (rt_status, runtime) =
+        send(&fix.app, Method::POST, "/rt/r1/branch/at", r#"{"turn":0}"#).await;
+    assert_eq!(
+        pane_status, rt_status,
+        "the pane face and the runtime face are one verb: {pane} vs {runtime}"
+    );
+    assert_eq!(pane_status, StatusCode::CONFLICT, "{pane}");
+    assert_eq!(
+        pane["code"], runtime["code"],
+        "both faces carry the producer's own identity"
+    );
+    assert_eq!(pane["code"], BRANCH_UNAVAILABLE, "{pane}");
 }
 
 /// The unavailable arm reaches the wire through the mounted controller, and an

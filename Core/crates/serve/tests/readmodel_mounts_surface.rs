@@ -434,7 +434,10 @@ async fn branch_at_is_mounted_and_agrees_with_the_census() {
     );
     let path = runtime_path(&case.hub, "/branch/at");
     let (status, body) = ask(&case.app, Method::POST, &path, r#"{"turn":0,"name":"x"}"#).await;
-    assert_eq!(status, 409, "the mounted producer answered, not a route: {body}");
+    assert_eq!(
+        status, 409,
+        "the mounted producer answered, not a route: {body}"
+    );
     assert_eq!(
         body["code"], "conversation_branch.unavailable",
         "the refusal carries its own identity: {body}"
@@ -448,8 +451,14 @@ async fn branch_at_is_mounted_and_agrees_with_the_census() {
         r#"{"turn":0,"name":"x"}"#,
     )
     .await;
-    assert_eq!(status, 404, "an unmounted sibling still answers nothing: {body}");
-    assert!(!reasonix_serve::census_mounts("POST", "/branch/at/elsewhere"));
+    assert_eq!(
+        status, 404,
+        "an unmounted sibling still answers nothing: {body}"
+    );
+    assert!(!reasonix_serve::census_mounts(
+        "POST",
+        "/branch/at/elsewhere"
+    ));
 }
 
 /// The bound and un-bound arms of the router-wide token on the production

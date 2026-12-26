@@ -229,6 +229,12 @@ pub const BRANCH_UNKNOWN: &str = "branch.unknown";
 pub const BRANCH_LOCAL_CHANGES: &str = "branch.local_changes";
 pub const BRANCH_IN_USE: &str = "branch.in_use";
 pub const BRANCH_SWITCH_FAILED: &str = "branch.switch_failed";
+/// The three arms of `POST /branch/at` (Go `refuseBranchAt`, branch_at.go:39-48).
+/// The running turn and the unreachable point are both 409 and stay tellable
+/// apart; what the producer could not name at all is the family's failure.
+pub const CONVERSATION_BRANCH_TURN_RUNNING: &str = "conversation_branch.turn_running";
+pub const CONVERSATION_BRANCH_UNAVAILABLE: &str = "conversation_branch.unavailable";
+pub const CONVERSATION_BRANCH_FAILED: &str = "conversation_branch.failed";
 pub const PROJECT_GRANTS_UNAVAILABLE: &str = "project_grants.unavailable";
 /// The legacy data folder a request named is absent, is not a directory, or
 /// cannot be listed; nothing was read from it.
