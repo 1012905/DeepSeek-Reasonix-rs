@@ -90,7 +90,7 @@ pub fn save_conversation_branch(
     path: &Path,
     child: &Session,
     meta: BranchMeta,
-    copy_checkpoints: impl FnOnce() -> Result<(), BranchSaveError>,
+    copy_checkpoints: impl FnOnce() -> Result<(), Box<BranchSaveError>>,
 ) -> Result<(), BranchSaveError> {
     let text = path.to_string_lossy();
     let lease = try_acquire_session_lease(&text)?;
@@ -108,7 +108,7 @@ fn publish_branch(
     text: &str,
     child: &Session,
     meta: BranchMeta,
-    copy_checkpoints: impl FnOnce() -> Result<(), BranchSaveError>,
+    copy_checkpoints: impl FnOnce() -> Result<(), Box<BranchSaveError>>,
 ) -> Result<(), BranchSaveError> {
     for artifact in branch_artifacts(path) {
         match fs::symlink_metadata(&artifact) {
@@ -130,7 +130,7 @@ fn publish_branch(
     }
     if let Err(err) = copy_checkpoints() {
         rollback(path);
-        return Err(err);
+        return Err(*err);
     }
     match clear_cleanup_pending(text) {
         Ok(()) => Ok(()),
@@ -250,9 +250,9 @@ mod tests {
                 let carried = naming::session_checkpoint_dir(&path);
                 fs::create_dir_all(&carried).expect("checkpoint dir");
                 fs::write(carried.join("1.ckpt"), "half a history").expect("partial copy");
-                Err(BranchSaveError::ConversationFork(
+                Err(Box::new(BranchSaveError::ConversationFork(
                     ConversationForkError::Unavailable,
-                ))
+                )))
             })
             .expect_err("the copy failure takes the branch back");
         assert!(

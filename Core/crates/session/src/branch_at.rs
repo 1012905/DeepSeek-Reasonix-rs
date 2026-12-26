@@ -217,14 +217,18 @@ fn create_branch_prefix(
     let source = source_path.to_string_lossy().into_owned();
     let messages = src.to_vec();
     save_conversation_branch(&path, &child, meta, || {
-        if let Some(store) = store {
-            store.copy_conversation_prefix_to(&destination, &child_id, cut)?;
+        if let Some(store) = store
+            && let Err(err) = store.copy_conversation_prefix_to(&destination, &child_id, cut)
+        {
+            return Err(Box::new(err.into()));
         }
         // A fold travels only while its digest ends inside the branch, so
         // history after the cut can never leak into its summary.
         inherit_compaction_state(&source, &path, &messages);
-        if !name.is_empty() {
-            rename_session(&path, name)?;
+        if !name.is_empty()
+            && let Err(err) = rename_session(&path, name)
+        {
+            return Err(Box::new(err.into()));
         }
         Ok(())
     })
