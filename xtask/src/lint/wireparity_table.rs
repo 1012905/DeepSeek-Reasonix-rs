@@ -2738,6 +2738,39 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/git/push"),
     },
+    ReadyPair {
+        go_file: "internal/frontend/serve/jobs.go",
+        go_type: "JobOutput",
+        ts_file: SESSION,
+        ts_type: "JobOutput",
+        rust_file: "Core/crates/serve/src/jobs.rs",
+        rust_type: "JobOutputView",
+        reason: "the tail of one job's output under the stated limit (GET /jobs/{job}/output)",
+        fields: None,
+        emitter: route("/jobs/{job}/output"),
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/roles.go",
+        go_type: "roleOverride",
+        ts_file: MODEL,
+        ts_type: "RoleOverride",
+        rust_file: "Core/crates/serve/src/roles.rs",
+        rust_type: "RoleOverrideView",
+        reason: "one profile that outranks a role's global model (GET /roles/overrides)",
+        fields: None,
+        emitter: route("/roles/overrides"),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/boundary.go",
+        go_type: "PermissionLists",
+        ts_file: BOUNDARY,
+        ts_type: "PermissionLists",
+        rust_file: "Core/crates/config/src/sandbox.rs",
+        rust_type: "PermissionLists",
+        reason: "the editable gate lists and the fallback they fall through to (GET /permissions)",
+        fields: None,
+        emitter: route("/permissions"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2902,12 +2935,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "SessionUsage",
     },
     PendingRow {
-        go_file: "internal/frontend/serve/jobs.go",
-        go_type: "JobOutput",
-        ts_file: SESSION,
-        ts_type: "JobOutput",
-    },
-    PendingRow {
         go_file: "internal/tools/jobs/jobs_view.go",
         go_type: "View",
         ts_file: SESSION,
@@ -2966,12 +2993,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "ShareOffer",
         ts_file: SHARE,
         ts_type: "ShareOffer",
-    },
-    PendingRow {
-        go_file: "internal/session/control/boundary.go",
-        go_type: "PermissionLists",
-        ts_file: BOUNDARY,
-        ts_type: "PermissionLists",
     },
     PendingRow {
         go_file: "internal/session/control/boundary.go",
@@ -3137,12 +3158,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "rolesResponse",
         ts_file: MODEL,
         ts_type: "RoleAssignments",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/roles.go",
-        go_type: "roleOverride",
-        ts_file: MODEL,
-        ts_type: "RoleOverride",
     },
     PendingRow {
         go_file: "internal/session/control/commit.go",
