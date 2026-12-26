@@ -40,3 +40,6 @@ tokio = { workspace = true }
 # The scripted relay seam the run-execution tests share.
 reasonix-testkit = { workspace = true }
 tempfile = { workspace = true }
+# The read-model tests serve the router `reasonix-serve` builds; the crate pins
+# the version, so this names no new transport.
+axum = { workspace = true }

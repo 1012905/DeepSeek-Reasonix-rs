@@ -184,8 +184,9 @@ pub(crate) fn apply_selected_model(
     // The window machine reads the entry's declared capacity and the agent's
     // share through the same boundary the endpoint crosses (Go
     // `build.go:530-531`); an undeclared entry stays 0, not a disabled fold.
-    spec.context_window = entry.context_window.max(0);
-    spec.compact_ratio = config.agent.compact_ratio;
+    let window = config.window_numbers(&entry);
+    spec.context_window = window.context_window;
+    spec.compact_ratio = window.compact_ratio;
     spec.answers = reasonix_serve::provider_meta::answers_for_kind(&entry.kind);
     spec.pricing = reasonix_serve::provider_meta::rate_card_for(&descriptor);
     if !entry.base_url.trim().is_empty() {
