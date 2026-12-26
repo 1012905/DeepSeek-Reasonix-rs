@@ -16,7 +16,9 @@ use reasonix_session::{
     fanout::BroadcasterHandle,
     hub::{Hub, HubOptions, HubPaths, ProviderPosture, RuntimeKit, RuntimeKitFactory, RuntimeSpec},
     model::{OpenRuntimeRequest, RuntimeId},
+    seams::LegacyMigrationRunner,
 };
+use reasonix_state::rescue::RescueSummary;
 use tower::ServiceExt as _;
 
 #[derive(Default)]
@@ -45,7 +47,25 @@ struct Surface {
     notices: Arc<Notices>,
     temp: tempfile::TempDir,
 }
+/// The launch's rescue producer: fixed counts, and how many times it ran.
+struct BoundRescue {
+    // Counts the summary renders from.
+    moved: RescueSummary,
+    calls: Mutex<usize>,
+}
+impl LegacyMigrationRunner for BoundRescue {
+    fn migrate_legacy_sessions(&self) -> Result<usize, String> {
+        Ok(self.moved.sessions_imported)
+    }
+    fn run_legacy_rescue(&self) -> RescueSummary {
+        *self.calls.lock().unwrap() += 1;
+        self.moved
+    }
+}
 fn surface() -> Surface {
+    surface_bound(None)
+}
+fn surface_bound(runner: Option<Arc<dyn LegacyMigrationRunner>>) -> Surface {
     let temp = tempfile::tempdir().unwrap();
     let workspace = temp.path().join("work");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -61,7 +81,7 @@ fn surface() -> Surface {
             },
             kit: Arc::new(Kit(notices.clone())),
             extension_surfaces: None,
-            legacy_migration: None,
+            legacy_migration: runner,
             legacy_listings: None,
         },
     ));
@@ -141,6 +161,14 @@ async fn both_submit_faces_preserve_transport_refusals() {
                 serde_json::json!({"input":"/migrate --from"}),
                 StatusCode::BAD_REQUEST,
                 "request.missing_field",
+            ),
+            // With no producer bound the bare rescue refuses; it never answers a
+            // silent zero for the halves it could not run.
+            (
+                Method::POST,
+                serde_json::json!({"input":"/migrate"}),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal.failed",
             ),
             (
                 Method::POST,
@@ -222,4 +250,60 @@ async fn explicit_rescue_emits_one_shared_summary_and_never_calls_the_provider()
             .unwrap()
             .running()
     );
+}
+#[tokio::test]
+async fn bare_migrate_runs_the_bound_rescue_and_emits_the_shared_summary() {
+    for (moved, expected) in [
+        (
+            RescueSummary {
+                config_migrated: true,
+                memory_imported: 2,
+                sessions_imported: 3,
+                warnings: 0,
+            },
+            "migration rescue complete: imported config/credentials and 2 memory file(s) and 3 past session(s)",
+        ),
+        (
+            RescueSummary {
+                config_migrated: false,
+                memory_imported: 0,
+                sessions_imported: 0,
+                warnings: 1,
+            },
+            "migration rescue completed with 1 warning(s): imported 0 memory file(s) and 0 past session(s)",
+        ),
+    ] {
+        let rescue = Arc::new(BoundRescue {
+            moved,
+            calls: Mutex::new(0),
+        });
+        let fix = surface_bound(Some(rescue.clone()));
+        for input in ["/migrate", "/migration"] {
+            let (status, json) = send(
+                &fix,
+                Method::POST,
+                "/rt/r1/submit",
+                serde_json::json!({"input": input}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{input}: {json}");
+        }
+        assert_eq!(
+            *rescue.calls.lock().unwrap(),
+            2,
+            "one producer run per submit"
+        );
+        let notices = fix.notices.0.lock().unwrap();
+        assert_eq!(notices.len(), 2, "and one notice per submit");
+        assert_eq!(notices[0], expected);
+        assert_eq!(notices[1], expected);
+        drop(notices);
+        assert!(
+            !fix.hub
+                .turn_controller(RuntimeId("r1".to_owned()))
+                .unwrap()
+                .running(),
+            "the rescue never starts a turn"
+        );
+    }
 }

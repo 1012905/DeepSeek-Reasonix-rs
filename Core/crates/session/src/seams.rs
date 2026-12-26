@@ -15,6 +15,9 @@ pub use reasonix_provider::error::ProviderError;
 pub use reasonix_provider::port::{
     Provider, Resolver as ProviderPort, Selection as ProviderSelection,
 };
+// The rescue counts cross [`LegacyMigrationRunner`] in the shape the frontend
+// renders them from, so no implementer has to reach `reasonix-state` for the type.
+pub use reasonix_state::rescue::RescueSummary;
 use reasonix_state::sessioninbox::{InboxItemMeta, PromptEnvelope};
 use std::sync::Arc;
 
@@ -36,6 +39,11 @@ pub trait ExtensionSurfaceProvider: Send + Sync + 'static {
 /// (Go `migrateLegacySources` in `internal/assembly/boot/build.go`).
 pub trait LegacyMigrationRunner: Send + Sync + 'static {
     fn migrate_legacy_sessions(&self) -> Result<usize, String>;
+
+    /// The bare `/migrate` rescue: config, memory, then sessions, counted for
+    /// the summary the frontend emits (`RunLegacyRescue`, `migration.go:97-129`).
+    /// A half that refused is a warning in the counts, never a dropped report.
+    fn run_legacy_rescue(&self) -> RescueSummary;
 }
 
 /// Background legacy-listings frontend mount. Owned by the serve/boot lane.

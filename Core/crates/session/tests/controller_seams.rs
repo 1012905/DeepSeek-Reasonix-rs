@@ -16,7 +16,7 @@ use reasonix_agent::sink::Discard;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
 use reasonix_provider::config::{ClientConfig, build_client};
 use reasonix_session::seams::{
-    ExtensionSurfaceProvider, LegacyListingsMount, LegacyMigrationRunner,
+    ExtensionSurfaceProvider, LegacyListingsMount, LegacyMigrationRunner, RescueSummary,
 };
 use reasonix_session::turns::{TurnController, TurnControllerParts};
 use reasonix_tools::Registry;
@@ -64,6 +64,14 @@ impl LegacyMigrationRunner for FakeMigration {
     fn migrate_legacy_sessions(&self) -> Result<usize, String> {
         *self.calls.lock().unwrap() += 1;
         Ok(3)
+    }
+    fn run_legacy_rescue(&self) -> RescueSummary {
+        RescueSummary {
+            config_migrated: true,
+            memory_imported: 2,
+            sessions_imported: 3,
+            warnings: 0,
+        }
     }
 }
 
@@ -116,6 +124,32 @@ fn migration_runner_seam_delegates_to_the_installed_boot_caller() {
     ctrl.set_legacy_migration_runner(runner.clone());
     assert_eq!(ctrl.run_legacy_migration().expect("runner migrates"), 3);
     assert_eq!(*runner.calls.lock().unwrap(), 1);
+}
+
+#[test]
+fn the_bare_rescue_seam_has_no_counts_until_a_producer_is_installed() {
+    let ctrl = build_controller();
+    assert!(
+        ctrl.run_legacy_rescue().is_none(),
+        "an unbound rescue reports no halves"
+    );
+
+    let runner = Arc::new(FakeMigration::default());
+    ctrl.set_legacy_migration_runner(runner.clone());
+    let summary = ctrl.run_legacy_rescue().expect("a bound producer answers");
+    assert_eq!(
+        (
+            summary.config_migrated,
+            summary.memory_imported,
+            summary.sessions_imported,
+            summary.warnings,
+        ),
+        (true, 2, 3, 0)
+    );
+    assert_eq!(
+        summary.summary(),
+        "migration rescue complete: imported config/credentials and 2 memory file(s) and 3 past session(s)"
+    );
 }
 
 #[test]

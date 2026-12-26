@@ -1632,7 +1632,7 @@ async fn a_fresh_open_sends_no_history_to_the_provider() {
 
 use reasonix_contract::eventwire::extension::ExtensionSurface;
 use reasonix_session::seams::{
-    ExtensionSurfaceProvider, LegacyListingsMount, LegacyMigrationRunner,
+    ExtensionSurfaceProvider, LegacyListingsMount, LegacyMigrationRunner, RescueSummary,
 };
 
 struct FakeSurfaceProvider;
@@ -1656,6 +1656,12 @@ impl LegacyMigrationRunner for FakeMigrationRunner {
     fn migrate_legacy_sessions(&self) -> Result<usize, String> {
         *self.calls.lock().unwrap() += 1;
         Ok(3)
+    }
+    fn run_legacy_rescue(&self) -> RescueSummary {
+        RescueSummary {
+            sessions_imported: 3,
+            ..Default::default()
+        }
     }
 }
 
@@ -1713,6 +1719,12 @@ async fn hub_installs_extension_surface_migration_and_listings_seams_on_the_cont
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].plugin_id, "alpha");
     assert_eq!(ctrl.run_legacy_migration().unwrap(), 3);
+    assert_eq!(
+        ctrl.run_legacy_rescue()
+            .expect("the hub binds the producer too")
+            .sessions_imported,
+        3
+    );
     ctrl.mount_legacy_listings();
     assert_eq!(*runner_calls.lock().unwrap(), 1);
     assert_eq!(*mount_calls.lock().unwrap(), 1);
