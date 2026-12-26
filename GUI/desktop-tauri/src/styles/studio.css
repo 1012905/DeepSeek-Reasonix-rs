@@ -846,7 +846,6 @@ body { background: var(--page); }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .c > .out .find + .find { margin-top: 8px; }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .c > .out .find .t { font-weight: var(--w-reg); }
 .flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) { display: block; position: relative; margin: 12px 0 !important; }
-.flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) > .c { margin: 0 !important; }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .g, .flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) > .g { position: absolute; top: 1px; left: 1px; z-index: 1; width: 34px; height: 38px; display: grid; place-items: center; pointer-events: none; }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .g .sym, .flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) > .g .sym { width: 14px; height: 14px; margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--faint); }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .g .sym svg, .flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) > .g .sym svg { width: 12px; height: 12px; }
@@ -855,7 +854,6 @@ body { background: var(--page); }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"])[data-lvl="err"] > .g .sym { color: var(--err); }
 .flow .call[data-prompt="pending"]:not([data-k="me"]):not([data-k="say"]) > .g .sym { color: #c49b5d; }
 .flow .call[data-prompt] > .c > .hl { padding-left: 34px !important; }
-.flow .call[data-running] .sym { animation: none !important; }
 .flow .md h1,
 .flow .md h2,
 .flow .md h3 { margin-top: 1.35em; margin-bottom: .55em; letter-spacing: -.01em; }
@@ -1286,10 +1284,6 @@ body { background: var(--page); }
 /* The same component geometry in light mode; only the material changes. */
 .flow-edge { display: none; }
 :root[data-theme="light"] .rail { border-color: var(--border); }
-:root[data-theme="light"] .main,
-:root[data-theme="light"] .panes,
-:root[data-theme="light"] .pane,
-:root[data-theme="light"] .pane > .scroll { background: var(--reading-surface, var(--page)) !important; }
 :root[data-theme="light"] .flow .call[data-k="say"] > .g .sym { background: var(--accent); }
 :root[data-theme="light"] .flow .call[data-k="say"] > .g .sym { color: var(--accent-fg); }
 :root[data-theme="light"] .flow .call[data-k="say"] > .c > .hl .nm { color: var(--muted); }
@@ -1566,9 +1560,6 @@ body { background: var(--page); }
    Studio layer used to repaint these surfaces after app.css had made them
    transparent, leaving only the pack's tint visible and hiding its image. */
 :root[data-bg] :is(.main, .panes, .pane, .pane > .scroll) {
-  background-color: transparent !important;
-}
-:root[data-bg] .pane:has([data-pane="flow"] .flow[data-empty]) {
   background-color: transparent !important;
 }
 :root[data-bg] .rail { background: var(--bg-rail-background, color-mix(in srgb, var(--page) 80%, transparent)) !important; }
@@ -2128,7 +2119,6 @@ button, input, textarea { font-size: var(--fs-ui); }
 
 /* Transcript widgets use one quiet shell: identity and state stay visible,
    while arguments and results remain one disclosure away. */
-.flow .call[data-call] > .c:hover { border-color: var(--border) !important; }
 .flow .call[data-call] .tool-disclosure > summary.hl { margin-left: 0; padding-inline: 3px; }
 .flow .call[data-call] .tool-disclosure > summary.hl:hover { background: var(--float); }
 .flow .call[data-call] .tool-disclosure > .out { margin-top: 5px !important; }
@@ -2144,7 +2134,6 @@ button, input, textarea { font-size: var(--fs-ui); }
 }
 .flow .call[data-prompt] > .c,
 .flow .call[data-prompt] > .c:has(.apv:not([data-sealed])) {
-  margin: 0 0 7px !important;
   overflow: hidden;
   border: 1px solid var(--border) !important;
   background: var(--surface) !important;
@@ -2643,7 +2632,6 @@ button, input, textarea { font-size: var(--fs-ui); }
   -webkit-backdrop-filter: blur(11px) saturate(1.04);
   backdrop-filter: blur(11px) saturate(1.04);
 }
-:root[data-bg] .compose { background: var(--bg-compose-background, color-mix(in srgb, var(--raised) 88%, transparent)) !important; }
 :root[data-bg] .flow:not([data-empty]) { isolation: isolate; }
 :root[data-bg] .flow:not([data-empty])::before {
   content: "";
@@ -2664,8 +2652,6 @@ button, input, textarea { font-size: var(--fs-ui); }
   color: var(--text);
 }
 .prefs-sheet {
-  background: color-mix(in srgb, var(--float) 94%, var(--surface)) !important;
-  border-color: var(--border) !important;
   box-shadow: var(--shadow-float);
 }
 .prefs-hd {
@@ -2689,9 +2675,6 @@ button, input, textarea { font-size: var(--fs-ui); }
   color: var(--muted);
 }
 .prefs-hd .btn:hover { background: var(--overlay); border-color: var(--border); color: var(--text); }
-.prefs-nav {
-  border-color: var(--hair) !important;
-}
 .prefs-nav button { color: var(--text); }
 .prefs-nav button:not(:disabled):hover { background: var(--overlay); color: var(--text); }
 .prefs-nav button[aria-selected="true"] { background: var(--overlay); color: var(--text); }
@@ -2883,11 +2866,6 @@ button, input, textarea { font-size: var(--fs-ui); }
 /* Dark packs may deliberately keep --float neutral for small menus. Settings
    is a full workspace, so its large planes must stay in the pack's surface
    family instead of turning into unrelated charcoal slabs. */
-:root[data-theme="dark"] .prefs-sheet,
-:root[data-theme="dark"] .prefs-hd,
-:root[data-theme="dark"] .prefs-body {
-  background: color-mix(in srgb, var(--surface) 92%, var(--page)) !important;
-}
 :root[data-theme="dark"] .grp:not(.ext-md-list .grp, [data-setting="market"]),
 :root[data-theme="dark"] .setting,
 :root[data-theme="dark"] .addp {
@@ -2897,7 +2875,7 @@ button, input, textarea { font-size: var(--fs-ui); }
   background: color-mix(in srgb, var(--raised) 94%, var(--accent-wash)) !important;
 }
 
-:root .advset.appearance-advanced { padding: 0; border: 0; margin-bottom: 0; background: transparent !important; box-shadow: none; }
+:root .advset.appearance-advanced { padding: 0; border: 0; margin-bottom: 0; box-shadow: none; }
 .appearance-advanced > summary { cursor: pointer; list-style: none; }
 .appearance-advanced > summary > .hint { display: block; }
 .appearance-advanced > summary:focus-visible { outline: 2px solid var(--focus); }
