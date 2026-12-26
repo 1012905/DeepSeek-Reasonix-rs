@@ -674,9 +674,11 @@ function main() {
   console.log(JSON.stringify(counts));
   console.log(`units: ${rows.length}; later-sheet flips: ${rows.filter((r) => r.laterFlip).length}; provably removable (inert): ${rows.filter((r) => r.inert).length}`);
   for (const note of notes) console.log(`note: ${note}`);
-  if (rows.length !== recordedImportant()) {
-    console.error(`gate: unit count does not match the lint's css-important=${recordedImportant()}; refusing to report`);
+  if (rows.length > recordedImportant()) {
+    console.error(`gate: unit count exceeds the lint's css-important=${recordedImportant()}; refusing to report`);
     process.exitCode = 1;
+  } else if (rows.length < recordedImportant()) {
+    console.log(`note: ${recordedImportant() - rows.length} units below the recorded ceiling; the lint lowers it with --update`);
   }
 }
 

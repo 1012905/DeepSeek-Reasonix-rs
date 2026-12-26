@@ -20,6 +20,32 @@ gate or a component enforces it, that is named.
 `TOKENS.md` holds the vocabulary — colour, type, motion and space — that these
 rules are written in.
 
+## Stylesheet layers
+
+- `legacy.css` and `design.css` both declare `@layer legacy, design;`: every
+  sheet under `src/styles/` mounts in the first, every sheet under `src/design/`
+  in the second. A normal declaration in the design layer beats any legacy rule
+  whatever its specificity or order, and an unlayered rule — a component's own
+  `<style>`, the bootstrap block in `index.html` — beats both. `!important`
+  reverses that ranking, which is why a legacy sheet can only override a design
+  one by shouting.
+- So a `!important` in a legacy sheet answers a layer question, not a local one:
+  before the knob is added, the rule's sheet moves to the layer it is arguing
+  with. `scripts/css-cascade.mjs` adjudicates each counted knob, and
+  `scripts/css-cascade.test.mjs` holds the count and the recorded ceiling, so a
+  knob duplicating layer position is caught as debt instead of shipped as style.
+- The composer's tool row is ordered twice, once per fold: the phone's order in
+  `design/phone.css`, the wide fold's in `design/turntools.css`, mounted last so
+  it is the design layer's final word. Each side is scoped by `[data-fold~="phone"]`
+  or `:root:not(…)`, so neither has to win an argument and the row carries no
+  knob. `src/design/phone.test.ts` pins the six wide rules, their scope and that
+  ordering; `scripts/css-cascade.test.mjs` pins the mount position.
+- The faces `studio.css` restates at its head — `--ui`, `--mono`, `--fs-lead` —
+  take the tokens they replace by sheet order alone, with no knob. A knob there
+  would also outrank the reader's own text size, which `ui/look.ts` writes as an
+  inline custom property on the root, and an author `!important` beats a plain
+  inline declaration.
+
 ## Session row spacing
 
 Session rows reserve an 8px inline-end inset inside their highlight. The shared

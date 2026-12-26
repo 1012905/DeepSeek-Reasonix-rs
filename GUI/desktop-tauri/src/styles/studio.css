@@ -1588,9 +1588,6 @@ body { background: var(--page); }
   .onb-stage::after { animation: none; }
 }
 
-/* Prototype fidelity: typography, session rail, footer, and composer controls.
-   No !important: this sheet already loads after the tokens it is replacing, and
-   marking one would outrank the reader's own font and size as well. */
 :root {
   --ui: "Inter Studio", "Noto Studio", "Noto Studio Full", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --mono: "IBM Plex Mono var", "Noto Studio", "Noto Studio Full", Consolas, monospace;
@@ -1777,12 +1774,6 @@ button, input, textarea { font-size: var(--fs-ui); }
 .session-pop-group > button.danger { color: var(--err-ink); }
 .session-pop-group > button.danger > .studio-icon { color: var(--err-ink); }
 
-:root:not([data-fold~="phone"]) .turntools > .attach { order: 1 !important; }
-:root:not([data-fold~="phone"]) .turntools > .studio-mode-control { order: 2 !important; }
-:root:not([data-fold~="phone"]) .turntools > .studio-branch-pop { order: 3 !important; }
-:root:not([data-fold~="phone"]) .turntools > [data-plan-phase] { order: 4 !important; }
-:root:not([data-fold~="phone"]) .turntools > .policy { order: 4 !important; }
-:root:not([data-fold~="phone"]) .turntools > .studio-model-group { order: 6 !important; }
 .turntools > .picker:first-of-type { order: unset; }
 .studio-model-group {
   min-width: 0;
