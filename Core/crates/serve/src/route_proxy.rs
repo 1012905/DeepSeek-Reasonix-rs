@@ -280,6 +280,7 @@ mod tests {
         "/hooks/dry-run",
         "/trajectory",
         "/extensions/surfaces",
+        "/extensions/reload",
         // Desktop auto-update surface (host-mounted by this crate).
         "/studio/versions",
         "/studio/versions/{version}/notes",
@@ -340,6 +341,7 @@ mod tests {
         // (boundary.go:17-19, roles.go:48-51, jobs.go:9-10).
         "/permissions",
         "/permissions/revoke",
+        "/permissions/remembered/revoke",
         "/roles",
         "/roles/overrides",
         "/roles/overrides/clear",

@@ -97,5 +97,8 @@ async fn the_bound_seam_reads_the_installed_state_it_reloads() {
     let error = seam
         .reload()
         .expect_err("the installed state is unreadable");
-    assert_eq!(error, "plugin.state_unreadable");
+    assert_eq!(
+        error,
+        reasonix_serve::plugin_store::ExtensionsReloadError::Unreadable
+    );
 }

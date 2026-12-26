@@ -94,6 +94,7 @@ pub(crate) mod workspace_switch;
 pub use gate::{listen_at, listen_loopback, loopback_origin, parse_listen_addr, to_tokio_listener};
 pub use listen::run_graceful_handler;
 pub use page::find_page;
+pub use permissions::{RememberedRevokeRefusal, revoke_remembered_project_rule};
 pub use route_census::census_mounts;
 
 /// Shared scratch space for tests. Test temp directories live under the

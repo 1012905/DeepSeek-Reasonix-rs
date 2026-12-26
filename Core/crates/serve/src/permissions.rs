@@ -1,5 +1,6 @@
 //! The editable approval boundary over HTTP (`GET /permissions`,
-//! `POST /permissions`, `POST /permissions/revoke`; Go `serve/boundary.go` over
+//! `POST /permissions`, `POST /permissions/revoke`,
+//! `POST /permissions/remembered/revoke`; Go `serve/boundary.go` over
 //! `control/boundary.go:93-151`).
 //!
 //! Mounted per runtime because the view is the runtime's: which rules name no
@@ -13,8 +14,8 @@
 //! sees the file it writes and nothing about a layer that outranks it. And no
 //! rebuild follows a save (HOST-086's persist-only ruling): the answer is
 //! rendered from the config just written, so a later read cannot contradict it.
-//! `/permissions/remembered/revoke` is not mounted here at all — it needs the
-//! assembly-side bind, which is ROUTE-034's open half.
+//! `/permissions/remembered/revoke` carries the same ruling and drops Go's two
+//! rebuild guards: both protect a rebuild this build does not run.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,11 +25,12 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
-use reasonix_config::project_grants::ProjectGrantStore;
+use reasonix_config::project_grants::{ProjectGrantStore, ProjectGrantsError};
 use reasonix_config::sandbox::PermissionLists;
 use reasonix_config::{Config, MutatorError};
 use reasonix_contract::eventwire::notice_payload::DormantPermissionRule;
 use reasonix_safety::permission::{UnknownToolError, Vocabulary};
+use reasonix_session::controller::Controller as _;
 use reasonix_session::permission_vocabulary::SavedRules;
 use reasonix_session::turns::TurnController;
 use serde::{Deserialize, Serialize};
@@ -51,8 +53,8 @@ pub(crate) struct PermissionsTarget {
     pub(crate) appearance: Arc<AppearanceRuntime>,
 }
 
-/// Go `registerBoundaryRoutes` (boundary.go:16-18) for the three paths this
-/// batch carries; each answers a wrong method with the typed 405 envelope.
+/// Go `registerBoundaryRoutes` (boundary.go:16-19) for the four paths this
+/// family carries; each answers a wrong method with the typed 405 envelope.
 pub(crate) fn permissions_routes(
     home: PathBuf,
     root: String,
@@ -67,6 +69,10 @@ pub(crate) fn permissions_routes(
         .route(
             "/permissions/revoke",
             post(revoke_grant).fallback(wrong_method),
+        )
+        .route(
+            "/permissions/remembered/revoke",
+            post(revoke_remembered).fallback(wrong_method),
         )
         .with_state(PermissionsTarget {
             home,
@@ -287,6 +293,129 @@ async fn revoke_grant(State(target): State<PermissionsTarget>, request: Request)
             read_failed()
         }
     }
+}
+
+/// Why a remembered-rule revoke refused: the variant is the identity, so the
+/// caller never reads the sentence (Go: the empty-root guard beside
+/// `config.ErrProjectGrantsUnavailable`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RememberedRevokeRefusal {
+    /// No workspace or no rule was named, so nothing is recorded to remove.
+    Incomplete,
+    /// The grant record could not be read or written.
+    Unavailable,
+    /// The record holds a rule the store refuses to rewrite.
+    InvalidRule { rule: String },
+}
+
+impl From<ProjectGrantsError> for RememberedRevokeRefusal {
+    fn from(err: ProjectGrantsError) -> Self {
+        match err {
+            ProjectGrantsError::InvalidRule { rule } => Self::InvalidRule { rule },
+            // Every other arm is the record itself: unreadable, unwritable, or
+            // missing, which is one answer for the caller.
+            _ => Self::Unavailable,
+        }
+    }
+}
+
+/// Removes one remembered allow rule for the controller's workspace and takes
+/// back the matching same-session grant before a rebuild carries it forward
+/// (Go `Controller.RevokeRememberedProjectRule`), answering how many grants it
+/// removed. Taking permission away needs no write grant: it is always the
+/// reader's to do.
+pub fn revoke_remembered_project_rule(
+    home: &Path,
+    ctrl: &TurnController,
+    rule: &str,
+) -> Result<usize, RememberedRevokeRefusal> {
+    let root = ctrl.workspace_root();
+    let rule = rule.trim();
+    if root.is_empty() || rule.is_empty() {
+        return Err(RememberedRevokeRefusal::Incomplete);
+    }
+    let store = ProjectGrantStore::new(home);
+    let outcome = store.update(&root, |mut grant| {
+        grant.allow.retain(|saved| saved != rule);
+        grant
+    });
+    let Err(err) = outcome else {
+        return Ok(ctrl.revoke_session_grant(rule));
+    };
+    Err(err.into())
+}
+
+async fn revoke_remembered(State(target): State<PermissionsTarget>, request: Request) -> Response {
+    let body: RevokeBody = match refuse::read_lenient_bounded(request, REVOKE_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if body.rule.trim().is_empty() {
+        return rule_required();
+    }
+    let Some(ctrl) = target.ctrl.clone() else {
+        return no_runtime();
+    };
+    let home = target.home.clone();
+    let rule = body.rule.clone();
+    let outcome =
+        tokio::task::spawn_blocking(move || revoke_remembered_project_rule(&home, &ctrl, &rule))
+            .await;
+    match outcome {
+        Ok(Ok(_)) => {}
+        // The handler already refused a blank rule, so this arm can only be the
+        // workspace root: no record to remove, which is Go's unavailable answer.
+        Ok(Err(RememberedRevokeRefusal::Incomplete)) => return grants_unavailable(),
+        Ok(Err(RememberedRevokeRefusal::InvalidRule { rule })) => {
+            return refused_rule(&rule);
+        }
+        Ok(Err(RememberedRevokeRefusal::Unavailable)) => return grants_unavailable(),
+        Err(err) => {
+            tracing::warn!("serve: remembered rule revoke task ended: {err}");
+            return read_failed();
+        }
+    }
+    let outcome = tokio::task::spawn_blocking(move || rules_view(&target)).await;
+    match outcome {
+        Ok(view) => write_json(&view),
+        Err(err) => {
+            tracing::warn!("serve: remembered revoke read task ended: {err}");
+            read_failed()
+        }
+    }
+}
+
+/// Go `refuse(400, "permissions.rule_required")` (boundary.go:105-107).
+fn rule_required() -> Response {
+    refuse_response(
+        StatusCode::BAD_REQUEST,
+        &Reason::new(refuse::PERMISSIONS_RULE_REQUIRED, "a rule is required"),
+    )
+}
+
+/// Go's `project_grants.unavailable` arm (boundary.go:121-124): the record, not
+/// the request, is what would not answer.
+fn grants_unavailable() -> Response {
+    refuse_response(
+        StatusCode::CONFLICT,
+        &Reason::new(
+            refuse::PROJECT_GRANTS_UNAVAILABLE,
+            "remembered project rules could not be updated",
+        ),
+    )
+}
+
+/// The store rejected the rule text it was asked to rewrite, which is the same
+/// answer a save gives for a rule it will not hold.
+fn refused_rule(rule: &str) -> Response {
+    refuse_response(
+        StatusCode::BAD_REQUEST,
+        &Reason::new(
+            refuse::PERMISSIONS_REJECTED,
+            format!("the remembered rule {rule:?} is not a rule the store will hold"),
+        )
+        .with_param("rule", rule.to_owned()),
+    )
 }
 
 fn rule_unknown(unknown: &UnknownToolError) -> Response {

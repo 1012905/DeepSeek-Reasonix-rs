@@ -275,18 +275,18 @@ fn enabled_reports_a_reload_failure_and_still_records_the_flip() {
         home.to_path_buf(),
         Some(Arc::new(move || {
             seen.fetch_add(1, Ordering::SeqCst);
-            Err("the runtime refused the reload".to_owned())
+            Err(ExtensionsReloadError::Busy)
         })),
     );
     let done = runtime.install(&request(&source)).unwrap();
     assert_eq!(
         done.reload_error.as_deref(),
-        Some("the runtime refused the reload")
+        Some(ExtensionsReloadError::Busy.note())
     );
     let reload_error = runtime.set_enabled("alpha", false).unwrap();
     assert_eq!(
         reload_error.as_deref(),
-        Some("the runtime refused the reload")
+        Some(ExtensionsReloadError::Busy.note())
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     let plugins = read_state(home)["plugins"].as_array().unwrap().clone();

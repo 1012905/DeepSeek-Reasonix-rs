@@ -158,7 +158,6 @@
   "peer.remember_denied",
   "permissions.busy",
   "permissions.rebuild_unavailable",
-  "permissions.rule_required",
   "phones.account_unreachable",
   "phones.not_found",
   "phones.not_registered",
