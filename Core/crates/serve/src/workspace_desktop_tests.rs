@@ -23,7 +23,10 @@ async fn reason_of(response: axum::response::Response) -> (u16, serde_json::Valu
 #[tokio::test]
 async fn an_editor_that_was_never_found_is_not_one_that_failed_to_start() {
     let (status, json) = reason_of(editor_refusal(EditorError::NotInstalled)).await;
-    assert_eq!((status, json["code"].as_str()), (404, Some(refuse::EDITOR_NOT_INSTALLED)));
+    assert_eq!(
+        (status, json["code"].as_str()),
+        (404, Some(refuse::EDITOR_NOT_INSTALLED))
+    );
 
     let (status, json) = reason_of(editor_refusal(EditorError::ConfiguredUnusable {
         configured: "code".to_owned(),
@@ -76,8 +79,16 @@ async fn each_document_cause_carries_its_own_code() {
             StatusCode::FORBIDDEN,
             refuse::DOCUMENT_OUTSIDE_ROOTS,
         ),
-        (OpenError::NotFound, StatusCode::NOT_FOUND, refuse::DOCUMENT_NOT_FOUND),
-        (OpenError::NotFile, StatusCode::BAD_REQUEST, refuse::DOCUMENT_NOT_FILE),
+        (
+            OpenError::NotFound,
+            StatusCode::NOT_FOUND,
+            refuse::DOCUMENT_NOT_FOUND,
+        ),
+        (
+            OpenError::NotFile,
+            StatusCode::BAD_REQUEST,
+            refuse::DOCUMENT_NOT_FILE,
+        ),
     ];
     for (err, want_status, want_code) in cases {
         let (status, json) = reason_of(document_refusal(err.clone())).await;
@@ -95,7 +106,10 @@ async fn the_two_document_arms_that_carry_a_param() {
         extension: ".exe".to_owned(),
     }))
     .await;
-    assert_eq!((status, json["code"].as_str()), (400, Some(refuse::DOCUMENT_NOT_ALLOWED_TYPE)));
+    assert_eq!(
+        (status, json["code"].as_str()),
+        (400, Some(refuse::DOCUMENT_NOT_ALLOWED_TYPE))
+    );
     assert_eq!(json["params"]["ext"], ".exe");
 
     let (status, json) = reason_of(document_refusal(OpenError::Launch {
@@ -115,7 +129,10 @@ async fn the_two_document_arms_that_carry_a_param() {
 #[tokio::test]
 async fn an_unnameable_path_is_a_bad_body_rather_than_a_containment_refusal() {
     let (status, json) = reason_of(document_refusal(OpenError::NotAbsolute)).await;
-    assert_eq!((status, json["code"].as_str()), (400, Some(refuse::BAD_BODY)));
+    assert_eq!(
+        (status, json["code"].as_str()),
+        (400, Some(refuse::BAD_BODY))
+    );
 }
 
 /// The success bodies, pinned against the shell's mirrors (`port/sse.ts:408` and
@@ -150,10 +167,16 @@ async fn the_document_body_bound_is_the_one_go_states() {
     let request = axum::extract::Request::new(Body::from(oversized));
     let refusal = document_path(request).await.expect_err("over the cap");
     let (status, json) = reason_of(refusal).await;
-    assert_eq!((status, json["code"].as_str()), (400, Some(refuse::BAD_BODY)));
+    assert_eq!(
+        (status, json["code"].as_str()),
+        (400, Some(refuse::BAD_BODY))
+    );
 
     let blank = axum::extract::Request::new(Body::from(r#"{"path":"   "} "#));
     let refusal = document_path(blank).await.expect_err("blank is not a path");
     let (status, json) = reason_of(refusal).await;
-    assert_eq!((status, json["code"].as_str()), (400, Some(refuse::BAD_BODY)));
+    assert_eq!(
+        (status, json["code"].as_str()),
+        (400, Some(refuse::BAD_BODY))
+    );
 }

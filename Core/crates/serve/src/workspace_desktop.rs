@@ -38,7 +38,10 @@ pub(crate) struct DesktopTarget {
 /// routes.go:122-123), both on the pane's own mux.
 pub(crate) fn desktop_routes(target: DesktopTarget) -> Router {
     Router::new()
-        .route("/workspace/editor", post(open_in_editor).fallback(wrong_method))
+        .route(
+            "/workspace/editor",
+            post(open_in_editor).fallback(wrong_method),
+        )
         .route(
             "/workspace/open-document",
             post(open_document).fallback(wrong_method),
@@ -140,8 +143,8 @@ async fn open_document(State(target): State<DesktopTarget>, request: Request) ->
         Err(detail) => return document_failure(&detail),
     };
     let workspace = target.files.root.trim().to_owned();
-    let opened = tokio::task::spawn_blocking(move || opendoc::open(&named, &workspace, &extras))
-        .await;
+    let opened =
+        tokio::task::spawn_blocking(move || opendoc::open(&named, &workspace, &extras)).await;
     match opened {
         Ok(Ok(path)) => write_json(&DocumentView { path }),
         Ok(Err(err)) => document_refusal(err),

@@ -20,17 +20,17 @@ use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::refuse::{
-    BAD_BODY, DOCUMENT_NO_WINDOW, DOCUMENT_NOT_ALLOWED_TYPE, DOCUMENT_NOT_FILE,
-    DOCUMENT_NOT_FOUND, DOCUMENT_OUTSIDE_ROOTS, EDITOR_LAUNCH_FAILED, EDITOR_NO_WINDOW,
-    EDITOR_NOT_INSTALLED, METHOD_NOT_ALLOWED,
+    BAD_BODY, DOCUMENT_NO_WINDOW, DOCUMENT_NOT_ALLOWED_TYPE, DOCUMENT_NOT_FILE, DOCUMENT_NOT_FOUND,
+    DOCUMENT_OUTSIDE_ROOTS, EDITOR_LAUNCH_FAILED, EDITOR_NO_WINDOW, EDITOR_NOT_INSTALLED,
+    METHOD_NOT_ALLOWED,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
+use reasonix_serve::workspace_list::WorkspaceListContext;
 use reasonix_session::fanout::{BroadcasterHandle, Subscription, SubscriptionMode};
 use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, ProviderPosture, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
 };
 use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
-use reasonix_serve::workspace_list::WorkspaceListContext;
 use serde_json::Value;
 use tempfile::{Builder, TempDir};
 use tower::ServiceExt as _;
@@ -271,7 +271,11 @@ async fn the_open_surface_reaches_the_handlers_it_gates() {
     std::fs::write(&f.config, format!("[desktop]\neditor = {absent:?}\n")).expect("write config");
 
     let answer = post(&f.app, "/workspace/editor", "").await;
-    assert_eq!(answer.status, 404, "the guard kept the window out: {}", answer.json);
+    assert_eq!(
+        answer.status, 404,
+        "the guard kept the window out: {}",
+        answer.json
+    );
     assert_eq!(answer.json["code"], EDITOR_NOT_INSTALLED);
 
     let answer = post(&f.app, "/workspace/open-document", r#"{"path":""}"#).await;
@@ -303,7 +307,8 @@ async fn the_editor_open_reads_the_config_and_the_folder_of_the_moment() {
 
     // A program that is here, onto a workspace that is gone: the search succeeds
     // and the launch refuses for the folder, which is a different identity.
-    std::fs::write(&f.config, format!("[desktop]\neditor = {:?}\n", f.config)).expect("point config");
+    std::fs::write(&f.config, format!("[desktop]\neditor = {:?}\n", f.config))
+        .expect("point config");
     std::fs::remove_dir_all(&f.workspace).expect("remove workspace");
     let answer = post(&f.app, "/workspace/editor", "").await;
     assert_eq!(answer.status, 500, "{}", answer.json);
@@ -375,7 +380,10 @@ async fn a_granted_folder_moves_the_document_past_the_roots_gate() {
     let f = surface("document-grant", window().allow_provider_edit());
     let (_aside, extra) = extra_folder();
     std::fs::write(Path::new(&extra).join("setup.exe"), b"MZ").expect("write extra tool");
-    let paper = Path::new(&extra).join("setup.exe").to_string_lossy().into_owned();
+    let paper = Path::new(&extra)
+        .join("setup.exe")
+        .to_string_lossy()
+        .into_owned();
 
     let answer = post(
         &f.app,
@@ -415,5 +423,10 @@ async fn both_opens_refuse_the_wrong_verb_with_the_envelope() {
 }
 
 async fn post_form(app: &Router, path: &str, value: &str) -> Answer {
-    post(app, path, &format!(r#"{{"path":"{}"}}"#, value.replace('\\', "\\\\"))).await
+    post(
+        app,
+        path,
+        &format!(r#"{{"path":"{}"}}"#, value.replace('\\', "\\\\")),
+    )
+    .await
 }

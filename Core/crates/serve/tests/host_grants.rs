@@ -225,11 +225,7 @@ const EXPECTED_ROWS: &[(&str, &str, GrantField)] = &[
     ("POST", "/shell", GrantField::ProviderEdit),
     ("POST", "/peers/settings", GrantField::ProviderEdit),
     ("POST", "/workspace/editor", GrantField::LocalDesktop),
-    (
-        "POST",
-        "/workspace/open-document",
-        GrantField::LocalDesktop,
-    ),
+    ("POST", "/workspace/open-document", GrantField::LocalDesktop),
 ];
 
 /// Rows per surface, whose sum is `GRANT_ROUTE_TOTAL`. A new row must raise its

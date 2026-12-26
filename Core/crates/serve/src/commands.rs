@@ -620,7 +620,10 @@ pub(crate) async fn runtime_session_tail(
 /// other cause shares `session.tail_failed`, and neither carries a param because
 /// the shell phrases both from the code alone.
 fn session_tail_refusal(err: reasonix_session::session_tail::ForkSessionTailError) -> Response {
-    if matches!(err, reasonix_session::session_tail::ForkSessionTailError::ReplayLimit(_)) {
+    if matches!(
+        err,
+        reasonix_session::session_tail::ForkSessionTailError::ReplayLimit(_)
+    ) {
         return refuse_response(
             StatusCode::PAYLOAD_TOO_LARGE,
             &Reason::new(
@@ -687,9 +690,7 @@ pub(crate) fn session_file_in_dir(
     // a target equal to it is one too.
     let real_dir = match std::fs::canonicalize(std::path::Path::new(&dir)) {
         Ok(real) => real,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(outside_session_dir())
-        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(outside_session_dir()),
         Err(err) => return Err(path_unreadable(&err)),
     };
     if real == real_dir || !real.starts_with(&real_dir) {
