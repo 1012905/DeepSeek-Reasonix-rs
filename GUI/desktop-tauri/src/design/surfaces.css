@@ -43,3 +43,29 @@
 :root[data-theme="dark"] .addp { border-color: var(--hair); }
 :root[data-pack] .flow .opt:hover { border-color: var(--accent); }
 :root[data-pack] .flow .opt[data-on] { border-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  .pip, .caret { animation: none; }
+  .call, .nest, .ask, .hits > *, .steps > *, .term-l, .dl, .plan .s, .find, .ag, .file, .menu, .nest-ret, .hl .cost, .sym, .pip[data-settled], .plan .s[data-done] .b, .rmark, .rmark path, .await i, .apv, .rrow, .shot, .intake { animation: none; }
+  .reload, .reload .rdot, .rnote { animation: none; }
+  .pane[data-run="done"] .rmark { animation: none; }
+  .mode .vl, .mode.danger::before, .compose .row > *, .call[data-running] > .g .sym { animation: none; }
+  .onb-card, .onb-field, .onb-go, .onb-note, .prefs, .prefs-col { animation: none; }
+  .vrow, .vnow .lb { animation: none; }
+  .queue, .qi, .ovf, .tabconfirm, .grp[data-landed] { animation: none; }
+  .oobe[data-play] * { animation: none; }
+}
+.pane[data-off] .call[data-running] > .g .sym, .pane[data-off] .glowring i, .pane[data-off] :is(.await i, .caret) { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-delay: 0s; animation-duration: .01ms; animation-iteration-count: 1; }
+}
+.flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) > .c { margin: 0; }
+.flow .call[data-running] .sym { animation: none; }
+:root[data-theme="light"] .main, :root[data-theme="light"] .panes, :root[data-theme="light"] .pane, :root[data-theme="light"] .pane > .scroll { background: var(--reading-surface, var(--page)); }
+:root[data-bg] .pane:has([data-pane="flow"] .flow[data-empty]) { background-color: transparent; }
+.flow .call[data-call] > .c:hover { border-color: var(--border); }
+.flow .call[data-prompt] > .c, .flow .call[data-prompt] > .c:has(.apv:not([data-sealed])) { margin: 0 0 7px; }
+:root[data-bg] .compose { background: var(--bg-compose-background, color-mix(in srgb, var(--raised) 88%, transparent)); }
+.prefs-sheet { background: color-mix(in srgb, var(--float) 94%, var(--surface)); border-color: var(--border); }
+.prefs-nav { border-color: var(--hair); }
+:root[data-theme="dark"] .prefs-sheet, :root[data-theme="dark"] .prefs-hd, :root[data-theme="dark"] .prefs-body { background: color-mix(in srgb, var(--surface) 92%, var(--page)); }
+:root .advset.appearance-advanced { background: transparent; }

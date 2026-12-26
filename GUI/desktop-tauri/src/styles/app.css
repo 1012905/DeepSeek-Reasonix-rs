@@ -1899,18 +1899,15 @@
   .empty { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost) }
 
   @media (prefers-reduced-motion: reduce) {
-    .pip, .caret { animation: none !important; opacity: 1 }
+    .pip, .caret { opacity: 1 }
     .glowring { display: none }
     .pane[data-run="running"] .compose::after { border-color: var(--net) }
     .pane[data-run="halt"] .compose::after { border-color: var(--accent) }
-    .call, .nest, .ask, .hits > *, .steps > *, .term-l, .dl, .plan .s, .find, .ag, .file, .menu, .nest-ret, .hl .cost, .sym, .pip[data-settled], .plan .s[data-done] .b, .rmark, .rmark path, .await i, .apv, .rrow, .shot, .intake { animation: none !important }
     .pane[data-intake] .compose { transform: none }
     .rmark path { stroke-dashoffset: 0 }
 
-    .reload, .reload .rdot, .rnote { animation: none !important }
-    .pane[data-run="done"] .rmark { animation: none !important; filter: none }
+    .pane[data-run="done"] .rmark { filter: none }
     .bar .c::after { display: none }
-    .mode .vl, .mode.danger::before, .compose .row > *, .call[data-running] > .g .sym { animation: none !important }
 
     .gutter[data-edge]::after { animation: m-pulse var(--t-card) var(--ease) }
 
@@ -3316,12 +3313,9 @@
   .seg button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
 
   @media (prefers-reduced-motion: reduce) {
-    .onb-card, .onb-field, .onb-go, .onb-note, .prefs, .prefs-col { animation: none !important }
     .app[data-prefs] > .chrome, .app[data-prefs] > .cols { transform: none }
 
-    .vrow, .vnow .lb { animation: none !important }
 
-    .queue, .qi, .ovf, .tabconfirm, .grp[data-landed] { animation: none !important }
   }
 
   .ws[data-busy] { opacity: .5; pointer-events: none }
@@ -3842,7 +3836,6 @@
                font: var(--w-reg) var(--fs-meta) var(--mono); color: rgb(255 255 255 / .56) }
 
   @media (prefers-reduced-motion: reduce) {
-    .oobe[data-play] * { animation: none !important }
     .oobe[data-play] .oobe-mark, .oobe[data-play] .oobe-brand, .oobe[data-play] .oobe-sub { opacity: 1 }
     .oobe[data-play] .oobe-mark { filter: drop-shadow(0 0 18px rgb(1 83 229 / .45)) }
     .oobe[data-play][data-held] .oobe-scene { transform: translateY(calc(-14vh / var(--zoom, 1))) scale(.62) }
@@ -3919,9 +3912,6 @@
     display: flex; flex-direction: column;
   }
   .pane[data-off] { visibility: hidden; pointer-events: none; content-visibility: hidden }
-  .pane[data-off] .call[data-running] > .g .sym,
-  .pane[data-off] .glowring i,
-  .pane[data-off] :is(.await i, .caret) { animation-play-state: paused !important }
 
   .pane:not([data-off]) { view-transition-name: pane }
   [data-vt="tab"] .pane:not([data-off]) .scroll[data-pane]:not([hidden]) { view-transition-name: tabbody }
@@ -5075,9 +5065,6 @@
 .wvol:hover .wvol-pop, .wvol:focus-within .wvol-pop { max-height: 108px; opacity: 1 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
-    animation-delay: 0s !important;
-    animation-duration: .01ms !important;
-    animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
   }
 }
