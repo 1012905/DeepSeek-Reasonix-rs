@@ -46,6 +46,7 @@ pub(crate) use load::{
 pub use observer::{SessionPersistEvent, SessionPersistObserver};
 pub(crate) use recovery::recovery_parent_stem;
 pub use recovery::{RecoveryBranchError, RecoveryBranchInfo, RecoveryBranchOptions};
+pub use recovery::inherit_compaction_state;
 pub(crate) use save::SessionSaveMode;
 pub use save::{LoadError, SaveError, WriteMessagesError};
 
