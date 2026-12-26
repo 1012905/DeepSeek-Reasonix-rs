@@ -280,6 +280,7 @@ mod tests {
         "/hooks/dry-run",
         "/trajectory",
         "/extensions/surfaces",
+        "/extensions/reload",
         // Desktop auto-update surface (host-mounted by this crate).
         "/studio/versions",
         "/studio/versions/{version}/notes",

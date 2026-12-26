@@ -27,7 +27,6 @@
     "/drop",
     "/events/mux/:param/panes/:param",
     "/extensions/action",
-    "/extensions/reload",
     "/extensions/submit",
     "/goal",
     "/host/open-with",

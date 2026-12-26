@@ -1,5 +1,6 @@
 //! The plugin-package routes (`docs/PLUGIN_PACKAGES.md` § Studio HTTP routes):
-//! list, plan, install, enable/disable, remove, and export.
+//! list, plan, install, enable/disable, remove, export, and the extension
+//! reload a mutation's `reloadError` note names.
 //!
 //! Every mutation goes through [`crate::plugin_store`], which proves each
 //! package root inside `<home>/plugins` after canonicalization and never
@@ -11,13 +12,17 @@
 use axum::Router;
 use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::plugin_store::{PluginError, PluginInstallRequest, PluginRuntime};
-use crate::refuse::{self, PLUGIN_EXPORT_UNAVAILABLE, Reason};
+use crate::plugin_store::{
+    ExtensionsReloadError, PluginError, PluginInstallRequest, PluginRuntime,
+};
+use crate::refuse::{
+    self, BUSY_RELOAD_EXTENSIONS, PLUGIN_EXPORT_UNAVAILABLE, PLUGIN_STATE_UNREADABLE, Reason,
+};
 use crate::router::{RouterState, write_json};
 
 /// The routes mount on the hub mux beside the appearance family, so they keep
@@ -41,6 +46,10 @@ pub(crate) fn plugin_routes() -> Router<RouterState> {
         .route(
             "/plugins/{name}/export",
             get(export_plugin).fallback(wrong_method),
+        )
+        .route(
+            "/extensions/reload",
+            post(reload_extensions).fallback(wrong_method),
         )
 }
 
@@ -161,6 +170,45 @@ async fn export_plugin(
             refuse::refuse_response(StatusCode::NOT_IMPLEMENTED, &reason)
         }
         Err(err) => refusal(err),
+    }
+}
+
+/// Go `reloadExtensionsHTTP` (serve.go:354-360): 204 when the runtime took the
+/// reload, 409 naming why it did not. No body — the next turn runs the re-read
+/// state, so there is nothing for the caller to render.
+async fn reload_extensions(State(state): State<RouterState>) -> Response {
+    let runtime = state.plugins.clone();
+    let outcome = tokio::task::spawn_blocking(move || runtime.reload_extensions())
+        .await
+        .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()));
+    match outcome {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => reload_refusal(err),
+    }
+}
+
+/// The reload's three answers. `Unwired` is the one host wiring this build has no
+/// reloader for, which is a fault in the launch rather than in the request.
+fn reload_refusal(err: ExtensionsReloadError) -> Response {
+    match err {
+        ExtensionsReloadError::Busy => refuse::refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                BUSY_RELOAD_EXTENSIONS,
+                "cannot reload extensions while active work or background jobs are running",
+            ),
+        ),
+        ExtensionsReloadError::Unreadable => refuse::refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                PLUGIN_STATE_UNREADABLE,
+                "the installed package state would not read back, so nothing was reloaded",
+            ),
+        ),
+        ExtensionsReloadError::Unwired => refuse::http_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the extension reload seam is not part of this build",
+        ),
     }
 }
 

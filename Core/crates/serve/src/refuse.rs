@@ -600,6 +600,9 @@ pub const PLUGIN_EXPORT_UNAVAILABLE: &str = "plugin.export_unavailable";
 pub const PLUGIN_NAME_EXISTS: &str = "plugin.name_exists";
 /// A plan conflict: the target directory is already occupied.
 pub const PLUGIN_TARGET_EXISTS: &str = "plugin.target_exists";
+/// `POST /extensions/reload` while this launch still admits work
+/// (`serve.go:276-281`, Go's `busyErr("busy.reload_extensions", …)`).
+pub const BUSY_RELOAD_EXTENSIONS: &str = "busy.reload_extensions";
 
 // The MCP family (mcp.go). Six verbs have a machine behind them; the rest name
 // the machine this build does not have.

@@ -10,18 +10,11 @@
 
 use std::sync::Arc;
 
+use reasonix_serve::plugin_store::ExtensionsReloadError;
 use reasonix_session::hub::Hub;
 use reasonix_session::model::RuntimeId;
 
 use crate::ext_runtime::ExtensionRuntimeBridge;
-
-/// Go `busyErr("busy.reload_extensions", …)`: the reload's own refusal identity.
-const BUSY: &str = "busy.reload_extensions";
-
-/// The installed state would not answer, so the reload cannot say what is
-/// installed now — the same unreadable state the plugin routes name (Go
-/// `plugins.go`'s `plugin.state_unreadable`), one spelling for both producers.
-const UNREADABLE: &str = reasonix_serve::refuse::PLUGIN_STATE_UNREADABLE;
 
 /// The reloader a launch binds, over the hub it opened and the bridge it built.
 pub struct ExtensionReloader {
@@ -39,7 +32,7 @@ impl ExtensionReloader {
 }
 
 impl reasonix_serve::plugin_store::ExtensionsReload for ExtensionReloader {
-    fn reload(&self) -> Result<(), String> {
+    fn reload(&self) -> Result<(), ExtensionsReloadError> {
         let live: Vec<_> = self
             .hub
             .runtimes()
@@ -47,7 +40,9 @@ impl reasonix_serve::plugin_store::ExtensionsReload for ExtensionReloader {
             .filter_map(|row| self.hub.turn_controller(RuntimeId(row.id.clone())))
             .collect();
         for controller in &live {
-            controller.while_idle(|| ()).map_err(|_| BUSY.to_owned())?;
+            controller
+                .while_idle(|| ())
+                .map_err(|_| ExtensionsReloadError::Busy)?;
         }
         for controller in &live {
             // Go warns and carries on: a save the person can retry later is not
@@ -56,7 +51,9 @@ impl reasonix_serve::plugin_store::ExtensionsReload for ExtensionReloader {
         }
         if let Some(bridge) = self.bridge.as_ref() {
             bridge.retire_all();
-            bridge.reread().map_err(|_| UNREADABLE.to_owned())?;
+            bridge
+                .reread()
+                .map_err(|_| ExtensionsReloadError::Unreadable)?;
         }
         Ok(())
     }

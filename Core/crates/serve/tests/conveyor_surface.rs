@@ -1,5 +1,6 @@
-//! The conveyor batch's eight routes against the production router (Go
-//! `serve/boundary.go:16-19`, `serve/roles.go:47-52`, `serve/jobs.go:8-11`).
+//! Nine mounted verbs against the production router (Go
+//! `serve/boundary.go:16-19`, `serve/roles.go:47-52`, `serve/jobs.go:8-11`,
+//! `serve/routes.go:88`).
 //!
 //! Two things are pinned per path beyond "it answers": the field names the Studio
 //! port driver reads, and which writes ride the provider-edit grant. A mount that
@@ -25,9 +26,10 @@ use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_serve::census_mounts;
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
+use reasonix_serve::plugin_store::{ExtensionsReload, ExtensionsReloadError};
 use reasonix_serve::refuse::{
-    METHOD_NOT_ALLOWED, PERMISSIONS_EDITING_DISABLED, PERMISSIONS_RULE_REQUIRED,
-    ROLES_EDITING_DISABLED,
+    BUSY_RELOAD_EXTENSIONS, METHOD_NOT_ALLOWED, PERMISSIONS_EDITING_DISABLED,
+    PERMISSIONS_RULE_REQUIRED, ROLES_EDITING_DISABLED,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::fanout::{BroadcasterHandle, Subscription, SubscriptionMode};
@@ -130,11 +132,30 @@ impl RuntimeKitFactory for TestKit {
     }
 }
 
-/// A launch that opened the provider-edit surface, or one that opened nothing.
+/// A launch that opened the provider-edit surface and bound no reload seam.
+fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
+    build_surface(name, seed, grants, None)
+}
+
+/// The same launch with an extension-reload seam bound, which is what the
+/// production host does and what `POST /extensions/reload` answers on.
+fn surface_with_reload(
+    name: &str,
+    grants: HostGrants,
+    reload: Option<Arc<dyn ExtensionsReload>>,
+) -> Surface {
+    build_surface(name, "", grants, reload)
+}
+
 /// Every path here is runtime-scoped, so the fixture opens one: a hub with no
 /// runtime answers `hub.no_runtime_open` before any handler runs, and a hub with
 /// no kit cannot open one at all.
-fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
+fn build_surface(
+    name: &str,
+    seed: &str,
+    grants: HostGrants,
+    extensions_reload: Option<Arc<dyn ExtensionsReload>>,
+) -> Surface {
     let scratch = scratch(name);
     let home = scratch.path().join("home");
     std::fs::create_dir_all(&home).expect("create home");
@@ -181,6 +202,7 @@ fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
             config_binding: Some(binding),
             config_path: Some(config.clone()),
             grants,
+            extensions_reload,
             ..RouterConfig::default()
         },
     );
@@ -212,7 +234,7 @@ async fn call(app: &Router, method: Method, path: &str, body: &str) -> (StatusCo
     )
 }
 
-/// The eight registrations are in the census the `ports` gate reads, and each
+/// The nine registrations are in the census the `ports` gate reads, and each
 /// carries exactly the verbs Go registers — no verb this build answers alone.
 #[test]
 fn the_census_carries_every_path_with_gos_method_arms() {
@@ -231,6 +253,8 @@ fn the_census_carries_every_path_with_gos_method_arms() {
     assert!(!census_mounts("GET", "/jobs/{job}/cancel"));
     assert!(census_mounts("GET", "/jobs/{job}/output"));
     assert!(!census_mounts("POST", "/jobs/{job}/output"));
+    assert!(census_mounts("POST", "/extensions/reload"));
+    assert!(!census_mounts("GET", "/extensions/reload"));
 }
 
 /// The remembered revoke (Go `boundary.go:97-130`) on the mounted verb: the
@@ -612,4 +636,47 @@ async fn job_routes_answer_instead_of_falling_through_to_the_shell() {
     let (status, json) = call(&host.app, Method::DELETE, "/jobs/7/cancel", "").await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
     assert_eq!(json["code"], METHOD_NOT_ALLOWED);
+}
+
+/// The reload verb (Go `serve.go:354-360`) at its final boundary: a launch whose
+/// reloader lands answers 204 with nothing to read back, and a wrong method keeps
+/// the family's 405.
+#[tokio::test]
+async fn extensions_reload_answers_no_content_when_the_seam_lands() {
+    let host = surface_with_reload(
+        "ext-reload-landed",
+        HostGrants::NONE,
+        Some(Arc::new(|| Ok(()))),
+    );
+    let (status, json) = call(&host.app, Method::POST, "/extensions/reload", "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+
+    let (status, json) = call(&host.app, Method::GET, "/extensions/reload", "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{json}");
+}
+
+/// A busy runtime is the caller's retry and carries its identity: 409 with the
+/// code `kernel.ts` words, never a sentence a pane would have to read.
+#[tokio::test]
+async fn extensions_reload_refuses_a_busy_runtime_by_identity() {
+    let host = surface_with_reload(
+        "ext-reload-busy",
+        HostGrants::NONE,
+        Some(Arc::new(|| Err(ExtensionsReloadError::Busy))),
+    );
+    let (status, json) = call(&host.app, Method::POST, "/extensions/reload", "").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], BUSY_RELOAD_EXTENSIONS, "{json}");
+}
+
+/// The arm no production launch reaches — `assembly::host` binds a reloader for
+/// every boot — kept honest: a host that wired none names a server fault rather
+/// than the 404 a shell would read as an unmounted verb.
+#[tokio::test]
+async fn an_unwired_reload_names_itself_a_server_fault() {
+    let host = surface("ext-reload-unwired", "", HostGrants::NONE);
+    let (status, json) = call(&host.app, Method::POST, "/extensions/reload", "").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    assert_ne!(json["code"], BUSY_RELOAD_EXTENSIONS, "{json}");
 }
