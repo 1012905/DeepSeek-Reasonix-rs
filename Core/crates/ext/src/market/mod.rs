@@ -12,12 +12,17 @@
 
 mod cache;
 mod client;
+mod http_transport;
 mod ledger;
 mod transport;
 
 pub use cache::{CACHE_CAUSE_BAD_RESPONSE, CACHE_CAUSE_UNREACHABLE, CacheNote};
 pub use client::{
     Client, Detail, Package, Page, Query, REGISTRY_HOST, REGISTRY_SCHEME, Registry, Version,
+};
+pub use http_transport::{
+    HttpMarketTransport, MarketChannel, MarketDial, MarketProxy, MarketProxyScheme, MarketStream,
+    RustlsMarketDial,
 };
 pub use ledger::{Installed, PluginProbe, Record, installed_records, ledger_path};
 pub use transport::{MarketTransport, TransportFailure, TransportRequest, TransportResponse};

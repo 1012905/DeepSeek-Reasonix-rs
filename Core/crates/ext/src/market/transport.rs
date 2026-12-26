@@ -43,7 +43,38 @@ impl TransportResponse {
 }
 
 /// A request that never produced an answer, so the client can call it
-/// unreachable rather than a bad one.
-#[derive(Debug, Clone, Error)]
-#[error("market transport: {0}")]
-pub struct TransportFailure(pub String);
+/// unreachable rather than a bad one. The variant is what a caller tells apart;
+/// a payload is a bounded diagnostic and never a classification source.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum TransportFailure {
+    /// The request URL does not parse, so the client composed a bad request.
+    #[error("market transport: the request URL does not parse")]
+    BadUrl,
+    /// The URL names something other than the pinned registry origin.
+    #[error("market transport: {0} is not the registry origin")]
+    NotRegistry(String),
+    /// The proxy the caller bound cannot carry this request.
+    #[error("market transport: proxy unavailable: {0}")]
+    Proxy(String),
+    /// No channel opened to the registry: the name did not resolve or the
+    /// connection was refused or cut.
+    #[error("market transport: no channel to the registry: {0}")]
+    Connect(String),
+    /// The channel opened and TLS refused it.
+    #[error("market transport: the TLS handshake was refused: {0}")]
+    Tls(String),
+    /// The answer did not complete inside the request's own bound.
+    #[error("market transport: no answer within the request bound")]
+    Timeout,
+    /// The answer's stream ended before its body was complete.
+    #[error("market transport: the answer ended early: {0}")]
+    Incomplete(String),
+    /// The answer carried more bytes than the largest budget any market read
+    /// declares, so reading stopped; the status travels because Go's answer
+    /// status is what decides how the client classifies it.
+    #[error("market transport: answer exceeds {limit} bytes")]
+    TooLarge { status: u16, limit: u64 },
+    /// The transport is shut down, so no request can be handed to it.
+    #[error("market transport: {0}")]
+    Closed(String),
+}
