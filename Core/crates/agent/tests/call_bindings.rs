@@ -401,9 +401,7 @@ impl Tool for LineageProbe {
 fn the_dispatched_call_names_the_call_it_was_opened_by() {
     let seen = Arc::new(Mutex::new(None));
     let registry = Registry::new();
-    registry.add(Arc::new(LineageProbe {
-        seen: seen.clone(),
-    }));
+    registry.add(Arc::new(LineageProbe { seen: seen.clone() }));
     let stops = CallStops::default();
     let inputs = BatchInputs {
         registry: &registry,

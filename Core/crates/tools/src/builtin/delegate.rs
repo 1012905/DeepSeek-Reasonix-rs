@@ -86,8 +86,11 @@ pub enum DelegationError {
     AlreadyRunning { reference: String },
     /// No record under the parent owns that reference.
     NotFound { reference: String },
-    /// The record belongs to another lineage or workspace.
-    NotOwned { reference: String },
+    /// The record belongs to another lineage or workspace; `refusal` is which.
+    NotOwned {
+        reference: String,
+        refusal: OwnershipRefusal,
+    },
     /// The child has not settled into a readable state.
     NotSettled { reference: String, status: String },
     /// The record's metadata is present but undecodable.
@@ -100,6 +103,23 @@ pub enum DelegationError {
     NoAnswer { reference: String },
     /// A record could not be written or settled.
     RecordWriteFailed { detail: String },
+}
+
+/// Why an ownership check refused a read. Go folds all four into
+/// `ErrSubagentNotOwned` and separates them only in prose
+/// (`subagent_view.go:90-110`); the variant is the identity the host branches
+/// on, so the distinction survives into the record and the rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnershipRefusal {
+    /// The record's owner is proven to sit outside this session's ancestry.
+    OutsideLineage,
+    /// A hop cannot be followed: no sidecar, an id that is not a bare session
+    /// name, or a sidecar declaring a different id than its own file.
+    LineageUnproven,
+    /// The stored chain revisits a session id, so it establishes nothing.
+    LineageCycle,
+    /// Lineage holds and the record ran in another workspace.
+    OtherWorkspace,
 }
 
 impl DelegationError {
@@ -191,11 +211,21 @@ impl std::fmt::Display for DelegationError {
             DelegationError::NotFound { reference } => {
                 write!(f, "{}: no subagent record {reference}", self.code())
             }
-            DelegationError::NotOwned { reference } => write!(
-                f,
-                "{}: {reference:?} is outside the current conversation lineage or workspace",
-                self.code()
-            ),
+            DelegationError::NotOwned { reference, refusal } => {
+                let why = match refusal {
+                    OwnershipRefusal::OutsideLineage => {
+                        "is outside the current conversation lineage"
+                    }
+                    OwnershipRefusal::LineageUnproven => {
+                        "ownership could not be verified: session lineage not established"
+                    }
+                    OwnershipRefusal::LineageCycle => {
+                        "ownership could not be verified: session lineage not established (cycle)"
+                    }
+                    OwnershipRefusal::OtherWorkspace => "belongs to a different workspace",
+                };
+                write!(f, "{}: {reference:?} {why}", self.code())
+            }
             DelegationError::NotSettled { reference, status } => write!(
                 f,
                 "{}: subagent reference {reference} is {status}; only completed results can be read",
@@ -784,6 +814,15 @@ pub fn parent_session_from(ctx: &CallContext) -> Option<String> {
     value
         .downcast_ref::<ParentSessionBinding>()
         .map(|b| b.session.clone())
+}
+
+/// The provider-visible id of the call being executed (Go `parentID` from
+/// `agent.CallContext(ctx)`), read off the composite bindings the loop installs.
+/// A standalone `ParentSessionBinding` names no call, so it carries none.
+pub fn parent_call_id_from(ctx: &CallContext) -> Option<String> {
+    ctx.value()?
+        .downcast_ref::<crate::CallBindings>()
+        .and_then(|bindings| bindings.parent_tool_call_id.clone())
 }
 
 /// A capability marker for byte-offset paged readers (Go `tool.Paged`).

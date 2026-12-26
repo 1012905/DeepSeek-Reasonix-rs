@@ -26,6 +26,10 @@ pub struct CallBindings {
     /// The persisted parent session id a call runs under (Go
     /// `agent.ParentSession(ctx)`), which owns a child's archived record.
     pub parent_session: Option<String>,
+    /// The provider-visible id of the call being executed (Go `parentID` from
+    /// `agent.CallContext(ctx)`), which is how a child record is paired back to
+    /// the call that opened it.
+    pub parent_tool_call_id: Option<String>,
 }
 
 impl CallBindings {
@@ -39,6 +43,7 @@ impl CallBindings {
             && self.native_video.is_none()
             && self.user_addresses.is_none()
             && self.parent_session.is_none()
+            && self.parent_tool_call_id.is_none()
         {
             return CallContext::new();
         }
