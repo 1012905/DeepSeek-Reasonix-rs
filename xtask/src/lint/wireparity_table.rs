@@ -2771,6 +2771,17 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/permissions"),
     },
+    ReadyPair {
+        go_file: "internal/tools/jobs/jobs_view.go",
+        go_type: "View",
+        ts_file: SESSION,
+        ts_type: "JobEntry",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "JobRow",
+        reason: "the two job arrays the status read answers (GET /status); Go's View is the row, not the envelope",
+        fields: None,
+        emitter: route("/status"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2933,12 +2944,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "SessionUsage",
         ts_file: SESSION,
         ts_type: "SessionUsage",
-    },
-    PendingRow {
-        go_file: "internal/tools/jobs/jobs_view.go",
-        go_type: "View",
-        ts_file: SESSION,
-        ts_type: "JobEntry",
     },
     PendingRow {
         go_file: "internal/frontend/serve/subagents.go",
