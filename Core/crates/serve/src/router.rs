@@ -910,6 +910,8 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.mcp.clone(),
         state.config_binding.clone(),
         state.config_path.clone(),
+        state.credentials_path.clone(),
+        state.appearance.clone(),
         state.terminals.clone(),
         state.worktrees.clone(),
         state.title.clone(),
@@ -960,6 +962,42 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
     serve_mounted(router, Request::from_parts(parts, body)).await
 }
 
+/// The approval boundary, the role table and the job panel (Go
+/// `boundary.go:16-18`, `roles.go:47-51`, `jobs.go:8-11`): all three ride the
+/// runtime's own mux, its config folder and its turn controller.
+fn conveyor_routes(
+    home: PathBuf,
+    root: String,
+    ctrl: Option<Arc<TurnController>>,
+    appearance: Arc<crate::appearance::AppearanceRuntime>,
+    credentials: PathBuf,
+) -> Router {
+    Router::new()
+        // Each writes the user config under the machine settings' own edit lock,
+        // and each reports the runtime it is mounted for: its registry decides a
+        // rule, its folder the layers, its table the jobs a pane may stop.
+        .merge(crate::permissions::permissions_routes(
+            home,
+            root.clone(),
+            ctrl.clone(),
+            appearance.clone(),
+        ))
+        .merge(crate::roles::roles_routes(root, appearance, credentials))
+        .merge(crate::jobs::jobs_routes(ctrl))
+}
+
+/// The workspace file surface (Go `routes.go:111, 117-121`): the project list,
+/// the explorer's read and save, its preview pair and its image route. All three
+/// share one `FilesTarget` so they cannot disagree about which folder is theirs.
+fn explorer_routes(target: crate::workspace_files::FilesTarget) -> Router {
+    Router::new()
+        .merge(crate::workspace_files::workspace_file_routes(
+            target.clone(),
+        ))
+        .merge(crate::workspace_preview::preview_routes(target.clone()))
+        .merge(crate::workspace_image::image_routes(target))
+}
+
 /// One runtime's own mux (Go `Server.routes()`' subset this build answers),
 /// the handler `publish` freezes for `/rt/{id}/`: the event stream family,
 /// the runtime's session list, the status snapshot, the workspace trust
@@ -977,6 +1015,8 @@ pub(crate) fn runtime_routes(
     mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
     binding: reasonix_config::RootEnv,
     config_path: PathBuf,
+    credentials: PathBuf,
+    appearance: Arc<crate::appearance::AppearanceRuntime>,
     terminals: Arc<PaneTerminals>,
     worktrees: Arc<crate::workspace_prepare::Worktrees>,
     title: Arc<crate::title_machine::TitleMachine>,
@@ -1078,17 +1118,18 @@ pub(crate) fn runtime_routes(
             binding.clone(),
             grants,
         ))
-        // The workspace file surface (routes.go:111, :117-121): the project list
-        // and the explorer's read, save, preview pair and image route. Each reads
-        // this runtime's own folder, so a pane's prefix never decides another
-        // runtime's files.
-        .merge(crate::workspace_files::workspace_file_routes(
-            files_target.clone(),
+        // The approval boundary, the role table and the job panel: one conveyor
+        // batch, all three runtime-scoped (`conveyor_routes` says which Go mux).
+        .merge(conveyor_routes(
+            home.clone(),
+            runtime.root.clone(),
+            ctrl.clone(),
+            appearance,
+            credentials,
         ))
-        .merge(crate::workspace_preview::preview_routes(
-            files_target.clone(),
-        ))
-        .merge(crate::workspace_image::image_routes(files_target))
+        // The workspace file surface: each route reads this runtime's own folder,
+        // so a pane's prefix never decides another runtime's files.
+        .merge(explorer_routes(files_target))
         .merge(crate::memory::memory_routes(
             memory,
             config_path.clone(),
@@ -1257,6 +1298,8 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.mcp.clone(),
             state.config_binding.clone(),
             state.config_path.clone(),
+            state.credentials_path.clone(),
+            state.appearance.clone(),
             state.terminals.clone(),
             state.worktrees.clone(),
             state.title.clone(),

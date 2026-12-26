@@ -11,8 +11,7 @@
 //! This slice ports the grant behind Go's eight provider-edit, one
 //! context-window, three MCP handler checks, the boundary panes' six
 //! `providerEdit` checks, and the tool-boundary panes' three
-//! (`tool_settings.go:19`, `config_file.go:17-19`, :30). Go gates further
-//! families (`roles.go`) whose routes land with their own slices. The table is
+//! (`tool_settings.go:19`, `config_file.go:17-19`, :30). The table is
 //! declared and verified the way `route_census.rs` declares the mounted
 //! registrations.
 
@@ -25,11 +24,12 @@ use crate::reach::host_reach;
 use crate::refuse::{
     BROWSER_TOOLS_EDITING_DISABLED, CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED,
     DOCUMENT_NO_WINDOW, EDITOR_NO_WINDOW, MCP_EDITING_DISABLED, MODS_EDITING_DISABLED,
-    OBSERVABILITY_EDITING_DISABLED, PEER_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED,
-    PRESENT_FILES_EDITING_DISABLED, PROVIDER_EDITING_DISABLED, Reason, SCHEDULE_EDITING_DISABLED,
-    SHELL_EDITING_DISABLED, STORAGE_MOVING_DISABLED, SUBAGENT_CLAIMS_EDITING_DISABLED,
-    TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED,
-    WRITE_LEASE_EDITING_DISABLED, refuse_response,
+    OBSERVABILITY_EDITING_DISABLED, PEER_EDITING_DISABLED, PERMISSIONS_EDITING_DISABLED,
+    PLAN_APPROVAL_EDITING_DISABLED, PRESENT_FILES_EDITING_DISABLED, PROVIDER_EDITING_DISABLED,
+    ROLES_EDITING_DISABLED, Reason, SCHEDULE_EDITING_DISABLED, SHELL_EDITING_DISABLED,
+    STORAGE_MOVING_DISABLED, SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED,
+    WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED,
+    refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -157,6 +157,8 @@ const PEER_MESSAGES_DISABLED_MSG: &str =
     "messages between sessions are not enabled for this client";
 const EDITOR_NO_WINDOW_MSG: &str = "this kernel has no window to open an editor from";
 const DOCUMENT_NO_WINDOW_MSG: &str = "this kernel has no window to open a document from";
+const PERMISSIONS_DISABLED_MSG: &str = "permission editing is not enabled on this server";
+const ROLES_DISABLED_MSG: &str = "role editing is not enabled on this server";
 
 const fn gated(
     path: &'static str,
@@ -437,6 +439,29 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::LocalDesktop,
         DOCUMENT_NO_WINDOW,
         DOCUMENT_NO_WINDOW_MSG,
+    ),
+    // boundary.go:54 gates the list save on providerEdit: these decide what the
+    // agent may do to this machine's files, so a networked client must not be
+    // able to widen its own boundary. The revoke is ungated on both sides.
+    gated(
+        "/permissions",
+        GrantField::ProviderEdit,
+        PERMISSIONS_EDITING_DISABLED,
+        PERMISSIONS_DISABLED_MSG,
+    ),
+    // roles.go:164 and :87 both gate on providerEdit: the role table is the config
+    // of the machine running the kernel, exactly like the lists above.
+    gated(
+        "/roles",
+        GrantField::ProviderEdit,
+        ROLES_EDITING_DISABLED,
+        ROLES_DISABLED_MSG,
+    ),
+    gated(
+        "/roles/overrides/clear",
+        GrantField::ProviderEdit,
+        ROLES_EDITING_DISABLED,
+        ROLES_DISABLED_MSG,
     ),
 ];
 

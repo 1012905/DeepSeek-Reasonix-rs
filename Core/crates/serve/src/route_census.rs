@@ -573,6 +573,48 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/workspace/roots/remove",
     },
+    // the approval boundary (boundary.go:16-18 on the runtime mux): the read and
+    // the grant-gated save share one registration, and the session-grant revoke
+    // is its own path.
+    CensusEntry {
+        family: "permissions",
+        methods: &["GET", "POST"],
+        path: "/permissions",
+    },
+    CensusEntry {
+        family: "permissions",
+        methods: &["POST"],
+        path: "/permissions/revoke",
+    },
+    // the role table (roles.go:47-52): the read and the assignment are one
+    // registration, the override list and its clear are each their own.
+    CensusEntry {
+        family: "roles",
+        methods: &["GET", "POST"],
+        path: "/roles",
+    },
+    CensusEntry {
+        family: "roles",
+        methods: &["GET"],
+        path: "/roles/overrides",
+    },
+    CensusEntry {
+        family: "roles",
+        methods: &["POST"],
+        path: "/roles/overrides/clear",
+    },
+    // the background-job panel (jobs.go:9-10): one verb per path, both scoped to
+    // this runtime's table.
+    CensusEntry {
+        family: "jobs",
+        methods: &["POST"],
+        path: "/jobs/{job}/cancel",
+    },
+    CensusEntry {
+        family: "jobs",
+        methods: &["GET"],
+        path: "/jobs/{job}/output",
+    },
     // the workspace file surface (routes.go:111 `s.workspaces`, :117-121 the
     // file reads, the preview pair, the image; `workspaceFileWrite` is the PUT
     // on the same path as the read, so one registration carries two verbs).
@@ -1487,8 +1529,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: thirty-seven families, two hundred
-        // fifty mounted templates, each number the sum of the vec below.
+        // The matrix this wave freezes: forty families, two hundred fifty-seven
+        // mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1503,15 +1545,18 @@ mod tests {
                 ("hooks", 2),
                 ("hub", 18),
                 ("inbox", 8),
+                ("jobs", 2),
                 ("machine", 9),
                 ("mcp", 11),
                 ("memory", 10),
                 ("network", 1),
+                ("permissions", 2),
                 ("plugins", 6),
                 ("presets", 3),
                 ("providers", 10),
                 ("readmodels", 9),
                 ("remote", 13),
+                ("roles", 3),
                 ("roots", 2),
                 ("schedules", 9),
                 ("sessions", 3),
