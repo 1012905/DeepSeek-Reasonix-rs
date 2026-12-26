@@ -53,16 +53,16 @@ pub enum TransportFailure {
     /// The URL names something other than the pinned registry origin.
     #[error("market transport: {0} is not the registry origin")]
     NotRegistry(String),
-    /// The proxy the caller bound cannot carry this request.
-    #[error("market transport: proxy unavailable: {0}")]
-    Proxy(String),
-    /// No channel opened to the registry: the name did not resolve or the
-    /// connection was refused or cut.
+    /// The dial could not be built from what the caller bound, so no market read
+    /// is possible until its TLS roots or proxy settings are fixed.
+    #[error("market transport: dial unavailable: {0}")]
+    Dial(String),
+    /// No channel opened to the registry: the name did not resolve, the proxy
+    /// refused the hop, the handshake was cut, or the connection broke. The
+    /// producer flattens those stages into one I/O error, so this side does not
+    /// guess which one it was.
     #[error("market transport: no channel to the registry: {0}")]
     Connect(String),
-    /// The channel opened and TLS refused it.
-    #[error("market transport: the TLS handshake was refused: {0}")]
-    Tls(String),
     /// The answer did not complete inside the request's own bound.
     #[error("market transport: no answer within the request bound")]
     Timeout,

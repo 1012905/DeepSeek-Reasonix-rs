@@ -876,7 +876,9 @@ mod tests {
     #[test]
     fn a_transport_cause_travels_in_the_unreachable_detail() {
         let stub = Scripted::new();
-        stub.fail(TransportFailure::Tls("certificate has expired".to_owned()));
+        stub.fail(TransportFailure::Connect(
+            "tls handshake: certificate has expired".to_owned(),
+        ));
         let error = Client::registry(stub)
             .list(&Query::default(), false)
             .expect_err("the handshake was refused");

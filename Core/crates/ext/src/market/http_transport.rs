@@ -170,7 +170,7 @@ impl RustlsMarketDial {
     pub fn new(proxy: Option<MarketProxy>) -> Result<Self, TransportFailure> {
         Dialer::new(&["http/1.1"], proxy.map(|proxy| proxy.endpoint()))
             .map(|dialer| Self { dialer })
-            .map_err(|err| TransportFailure::Proxy(redact_credentials(&err)))
+            .map_err(|err| TransportFailure::Dial(redact_credentials(&err)))
     }
 }
 
