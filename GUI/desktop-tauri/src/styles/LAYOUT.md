@@ -13,9 +13,9 @@ Native model forms use Mantine's styled Card, choice cards, inputs, buttons and 
 
 SimpleGrid and Paper provide choice layouts and literal previews. Drafts and diffs preserve whitespace without file operations or gutters. SurfaceCard.css only carries container compatibility and textarea resizing. Ordinary asks and approvals retain their existing presentation.
 
-`app.css` carries no commentary. The decisions behind its rules live here, in
-the order the stylesheet makes them. Each entry states what holds now; where a
-gate or a component enforces it, that is named.
+The stylesheets carry no commentary. The decisions behind their rules live
+here, under the surface each one belongs to. Each entry states what holds now;
+where a gate or a component enforces it, that is named.
 
 `TOKENS.md` holds the vocabulary — colour, type, motion and space — that these
 rules are written in.
@@ -314,6 +314,11 @@ the picker and keyboard navigation.
 - In dark an unread row also takes a 4% tint, below hover and selection. In light it would sit one step from the selected row, so light has none.
 - A folded project row sums the unread sessions under it into an outlined count among its action buttons, unlike the filled feedback badge, and drops it when the project opens. A pane tab carries a 6px dot; the tab strip is currently hidden by the Studio sheet. Nothing here animates.
 
+
+
+- A plan step's marker carries its state in shape, not colour: a dotted ring has
+  not started, a turning arc is in hand, a filled disc is done. Colour alone
+  would say it to some readers and to no one using the window in a bright room.
 ## The queue
 
 - These are lines said and not yet read. What the strip has to answer is "did
@@ -474,6 +479,15 @@ the picker and keyboard navigation.
   the only way back, so it stops being a hairline and becomes a tab. The side
   column's horizontal tier lays the same handle on its side.
 
+
+
+- Full width puts the pages over the whole pane, so the column holding the
+  conversation is empty then and `.pbody[data-full]` is `display: none`: an empty
+  flex child still takes the room the page needs.
+- Docked, the pane is a grid whose `side` column is named in both the body's row
+  and the composer's, so the browser's column spans them; a child of the body
+  would stop at the composer's edge. `browserdock.test.ts` and `dockgrid.test.ts`
+  read the two halves together.
 ## The flow
 
 - `.scroll` needs `flex: 1`: with an empty flow it would not stretch, and the
@@ -537,6 +551,12 @@ the picker and keyboard navigation.
   is that column, so the composer's own centring keeps it off the divider, and
   the panel reaches the pane's bottom rather than the composer's top edge.
 
+
+
+- A step's re-ask control is quiet, not absent: it rests faint on the row it
+  belongs to and comes up under the pointer or the keyboard focus. A control that
+  exists only under the pointer is one nobody finds, and the row it sits on is
+  where a person looks for it.
 ## Virtualisation
 
 - Layout cost grows linearly with the number of cards, and the several hundred
@@ -612,6 +632,10 @@ the picker and keyboard navigation.
   the one dimension of this gutter still free: colour is category, length is
   duration, motion is state.
 
+
+
+- A multi-file diff names each file in its own header row (`.dfile`): the card's
+  header can only say the first one, so the rest would go unmentioned.
 ## Four weights
 
 The turn's anchor, the final answer, the steps in between, and the things that
@@ -1099,6 +1123,11 @@ to absorb horizontal overflow.
 - Dozens of models is normal, so the picker caps and scrolls rather than pushing
   the button off screen.
 
+
+
+- The persona prompt boxes (`.pers-field`) are prompt-sized rather than row inputs:
+  full width, monospace because the content is prompt text, and draggable because
+  a persona can be long.
 ## Permissions, hooks and shell
 
 - Three risks, one layout: a sentence on the left, what it will actually do on
@@ -1750,7 +1779,7 @@ A sub-agent row, by the list's own width:
 
 - The Agent mode selector sits at the left of the top row; run status and token counts align at the right and wrap below on narrow panes. Controls remain outside the live status region; the input toolbar keeps task actions, model and execution settings.
 - The row and composition controls wrap independently when space is constrained. Long composition names truncate inside the selector; diagnostics wrap without widening the composer.
-- Preset editor and identifier controls share field tokens in `composition-presets.css`; the composer row remains in `app.css`. The row is mounted only after the person enables the mode picker; otherwise the original run status is rendered directly.
+- Preset editor and identifier controls share field tokens in `composition-presets.css`; the composer row is `composer-row.css`. The row is mounted only after the person enables the mode picker; otherwise the original run status is rendered directly.
 - Composition selection and management share one menu: choices show source and capability notes; the separated footer opens management. Started conversations keep the same trigger with lock details inside the menu, and choices explicitly create another conversation.
 - The trigger shows only the mode name and arrow. Source and lock state remain in its accessible name, tooltip and menu; they do not widen the trigger.
 - Preset management separates two built-in mode cards from custom presets. Card selection inspects a definition; setting a default affects new conversations and never switches the active binding.

@@ -14,6 +14,7 @@ import {
   buildRepoCascade,
   countImportantUnits,
   extractUnits,
+  layeredSheets,
   overlapTier,
   parseDeclarations,
   runRepo,
@@ -24,55 +25,66 @@ import {
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const read = (rel) => readFileSync(path.join(repoRoot, rel), "utf8");
 
-const APP = "src/styles/app.css";
-const STUDIO = "src/styles/studio.css";
+// The adjudication covers the sheets the lint charges for size, read from that
+// declaration rather than copied here.
+const SHEETS = layeredSheets();
+const COUNTS = SHEETS.map((rel) => countImportantUnits(read(path.join("GUI/desktop-tauri", rel))));
+const TOTAL = COUNTS.reduce((sum, count) => sum + count, 0);
 
 test("the unit count reproduces the lint's css-important rule", () => {
-  const app = countImportantUnits(read(path.join("GUI/desktop-tauri", APP)));
-  const studio = countImportantUnits(read(path.join("GUI/desktop-tauri", STUDIO)));
-  assert.equal(app, 0);
-  assert.equal(studio, 0);
-  assert.equal(app + studio, 0);
+  // A scope the lint has emptied turns this harness into a green that never ran.
+  assert.ok(SHEETS.length > 0, "the lint names no layered sheet, so nothing is counted");
+  for (const [at, count] of COUNTS.entries()) {
+    assert.equal(count, 0, `${SHEETS[at]}: a layered sheet may not carry !important`);
+  }
   // `cargo xtask lint` reads the record as a ceiling and reports a stale-high one
   // as slack, so a burn may land before the host lowers the record; exceeding it
   // is the only direction that fails.
   const baseline = JSON.parse(read("xtask/lint-baseline.json"));
-  assert.ok(app + studio <= baseline.limits["css-important"], `measured ${app + studio} over the recorded ceiling ${baseline.limits["css-important"]}`);
+  assert.ok(TOTAL <= baseline.limits["css-important"], `measured ${TOTAL} over the recorded ceiling ${baseline.limits["css-important"]}`);
   const charged = baseline.files;
-  assert.ok((charged[`GUI/desktop-tauri/${APP}`]?.["css-important"] ?? 0) >= app, `${APP}: recorded ceiling below the measured count`);
-  assert.ok((charged[`GUI/desktop-tauri/${STUDIO}`]?.["css-important"] ?? 0) >= studio, `${STUDIO}: recorded ceiling below the measured count`);
+  for (const [at, count] of COUNTS.entries()) {
+    const key = `GUI/desktop-tauri/${SHEETS[at]}`;
+    assert.ok((charged[key]?.["css-important"] ?? 0) >= count, `${key}: recorded ceiling below the measured count`);
+  }
 });
 
 test("every counted occurrence maps to a declaration line or a named phantom", () => {
-  for (const rel of [APP, STUDIO]) {
+  for (const rel of SHEETS) {
     const { units, counted, mapped } = extractUnits(rel);
     assert.equal(mapped, counted, `${rel}: occurrences must cover the counted units`);
     assert.equal(units.filter((u) => u.effective).length, counted, `${rel}: no unit may be a phantom and still be counted effective`);
   }
 });
 
-test("legacy.css mounts 66 sheets, app.css 2nd and studio.css 6th; design.css ends on the surfaces row", () => {
+test("legacy.css mounts 97 sheets in wrapper order, shell 2nd and studio.css 37th; design.css ends on the surfaces row", () => {
   const { legacy, design, sheets } = buildRepoCascade();
-  assert.equal(legacy.length, 66);
+  assert.equal(legacy.length, 97);
   assert.equal(design.length, 28);
-  assert.equal(legacy[1].name, "app.css");
-  assert.equal(legacy[5].name, "studio.css");
+  assert.equal(legacy[1].name, "shell.css");
   assert.equal(legacy[1].line, 3);
-  assert.equal(legacy[5].line, 7);
+  const studioAt = legacy.findIndex((s) => s.name === "studio.css");
+  assert.equal(studioAt, 36);
+  assert.equal(legacy[studioAt].line, 38);
+  // A missing import target drops out of `sheets` and lands in `notes`, so the
+  // mounted stream is checked slot by slot against the wrapper, not by count.
+  legacy.concat(design).forEach((imp, at) => {
+    assert.equal(sheets[at + 1]?.file, `GUI/desktop-tauri/${imp.rel.replace(/\\/g, "/")}`, `mount slot ${at}`);
+  });
   // A normal declaration in the last design sheet outranks every legacy rule, so
   // a legacy flag that only beat the design layer belongs here, unflagged.
   const last = design[design.length - 1];
   assert.equal(last.name, "surfaces.css");
   assert.equal(last.layer, "design");
-  // The "index 3 / index 7" belief counts legacy.css itself as a sheet, but the
-  // wrapper carries no declarations, so no style ever competes from that slot.
+  // The wrapper itself is not a mount slot: it carries no declarations, so no
+  // style ever competes from it, and index.html's inline style owns slot 0.
   const wrapperText = read("GUI/desktop-tauri/src/styles/legacy.css");
   assert.ok(!/[^;\s]\s*\{/.test(wrapperText), "legacy.css must stay a pure @import wrapper");
-  const appIdx = sheets.findIndex((s) => s.file.endsWith("src/styles/app.css"));
+  const shellIdx = sheets.findIndex((s) => s.file.endsWith("src/styles/shell.css"));
   const studioIdx = sheets.findIndex((s) => s.file.endsWith("src/styles/studio.css"));
-  assert.equal(appIdx, 2);
-  assert.equal(studioIdx, 6);
-  assert.ok(appIdx < studioIdx);
+  assert.equal(shellIdx, 2);
+  assert.equal(studioIdx, 37);
+  assert.ok(shellIdx < studioIdx);
 });
 
 function fixture(cascadeDefs, unitFile, opts = {}) {

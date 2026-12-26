@@ -1,17 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { parse as parseSfc } from "vue/compiler-sfc";
 
+const SHEETS = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SHEET_ORDER = Object.keys(SHEETS).map((file) => file.slice(2, -4));
+const sheet = (...names: string[]) => names.map((n) => { const text = SHEETS[`./${n}.css`]; if (!text) throw new Error(`no readable styles/${n}.css`); return text; }).join("\n");
+
 // The monospaced face says "a machine produced this": a path, a command, an id,
 // a column of figures that must not jump, a mark that has to hold its cell.
 // Interface prose is none of those, and a window that sets its own sentences in
 // it reads as a terminal rather than as something written.
 //
 // The judgement is structural, never a look at the words: a class is monospaced
-// if a rule in app.css gives it var(--mono), and an element renders prose if its
+// if a rule in a mounted sheet gives it var(--mono), and an element renders prose if its
 // own children call t() or carry text. Nothing here reads what a string says.
 // Only template markup is read: the render functions that build nodes in script
 // carry no JSX for this scan to walk.
-const CSS = import.meta.glob(["./app.css", "./find.css"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+// Sheets held to this: the transcript's own is outstanding, so a name added
+// here hides prose it sets in var(--mono).
+const UNSWEPT = ["studio"];
 const SOURCES = import.meta.glob("../**/*.vue", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 // Classes that render prose and data through the same box. Splitting one means
@@ -89,7 +96,7 @@ function landings(mono: Set<string>): Landing[] {
 }
 
 describe("monospace is for machine facts", () => {
-  const mono = monoClasses(Object.values(CSS).join("\n"));
+  const mono = monoClasses(sheet(...SHEET_ORDER.filter((name) => !UNSWEPT.includes(name))));
   const all = landings(mono);
   const byClass = new Map<string, Landing[]>();
   for (const l of all) byClass.set(l.cls, [...(byClass.get(l.cls) ?? []), l]);

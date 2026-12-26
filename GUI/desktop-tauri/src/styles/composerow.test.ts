@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-const SHEETS = import.meta.glob(["./app.css", "./studio.css"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SHEETS = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const LEGACY = Object.values(SHEETS).join("\n");
 const SELECTOR = ".compose .row .go";
 
 interface Rule {
@@ -44,7 +45,7 @@ function rules(css: string): Rule[] {
 }
 
 describe("the composer's send cluster", () => {
-  const ordered = [...rules(SHEETS["./app.css"]), ...rules(SHEETS["./studio.css"])];
+  const ordered = rules(LEGACY);
 
   const computed = (width: number) => {
     const out = new Map<string, string>();

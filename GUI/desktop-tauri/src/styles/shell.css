@@ -1,0 +1,150 @@
+* { scrollbar-width: thin; scrollbar-color: var(--border) transparent; box-sizing: border-box }
+  ::-webkit-scrollbar { width: 10px; height: 10px }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--r-md); border: 3px solid transparent; background-clip: content-box }
+  ::-webkit-scrollbar-track { background: transparent }
+  body { font-synthesis-weight: none;
+    margin: 0; padding: 0; background: var(--page); color: var(--text);
+    font: var(--w-reg) var(--fs-lead)/1.6 var(--ui);
+    height: calc(100dvh / var(--zoom, 1)); overflow: hidden; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale }
+
+  :lang(zh) :is(.lbl, .dgrp-h, .side .lbl) {
+    font-family: var(--ui); font-size: var(--fs-ui); color: var(--muted);
+    letter-spacing: 0; text-transform: none;
+  }
+
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    width: calc(100vw / var(--zoom, 1)); height: calc(100vh / var(--zoom, 1));
+    background-image: var(--bg-image, none);
+    background-size: cover;
+    background-position: var(--bg-x, 50%) var(--bg-y, 50%);
+    opacity: var(--bg-alpha, 0);
+    transition: opacity var(--t-panel) var(--ease);
+  }
+  body::after {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    width: calc(100vw / var(--zoom, 1)); height: calc(100vh / var(--zoom, 1));
+    background: var(--page);
+    opacity: calc(var(--bg-overlay, 0) * min(var(--bg-alpha, 0) * 4, 1));
+    transition: opacity var(--t-panel) var(--ease);
+  }
+
+  .sky {
+    position: fixed; inset: 0; z-index: -3; pointer-events: none; overflow: hidden;
+    width: calc(100vw / var(--zoom, 1)); height: calc(100vh / var(--zoom, 1));
+    -webkit-mask-image: radial-gradient(ellipse 118% 82% at 72% -14%, #000 0%, rgb(0 0 0 / .5) 34%, rgb(0 0 0 / .14) 62%, transparent 88%);
+    mask-image: radial-gradient(ellipse 118% 82% at 72% -14%, #000 0%, rgb(0 0 0 / .5) 34%, rgb(0 0 0 / .14) 62%, transparent 88%);
+  }
+  .sky canvas { position: absolute; inset: -6%; width: 112%; height: 112%; filter: blur(17px); opacity: var(--cloud-a, .4) }
+  .sky .sun {
+    position: absolute; top: -32%; left: 54%; width: 54vw; aspect-ratio: 1;
+    border-radius: 50%; filter: blur(84px);
+    background: radial-gradient(circle, var(--ray, rgb(255 216 142 / .55)), transparent 68%);
+  }
+  .sky .shafts {
+    position: absolute; left: -20%; right: -20%; top: -30%; height: 150%;
+    opacity: var(--ray-a, .85); filter: blur(32px);
+  }
+  .sky .shaft {
+    position: absolute; top: 0; left: var(--x); width: var(--w); height: 100%;
+    background: linear-gradient(180deg, var(--ray, rgb(255 216 142 / .55)) 0%, transparent 70%);
+    transform: rotate(var(--r)); transform-origin: 50% 0%;
+    -webkit-mask-image: linear-gradient(180deg, #000 0 30%, transparent 92%);
+    mask-image: linear-gradient(180deg, #000 0 30%, transparent 92%);
+  }
+
+  :root[data-sky] .app { background: transparent }
+
+  :root[data-bg] .app { background: transparent }
+  .rail, .side { background: var(--page) }
+  .panes { background: var(--surface) }
+  :root[data-bg] .main, :root[data-bg] .panes { background: transparent }
+  :root[data-bg] .rail,
+  :root[data-bg] .side,
+  :root[data-bg] .nav,
+  :root[data-bg] .chrome {
+    text-shadow: 0 1px 2px color-mix(in srgb, var(--page) 88%, transparent), 0 0 6px color-mix(in srgb, var(--page) 70%, transparent);
+  }
+  :root[data-bg] .nav { background: var(--bg-nav-background, color-mix(in srgb, var(--page) 62%, transparent)) }
+  :root[data-bg] .rail { background: var(--bg-rail-background, color-mix(in srgb, var(--page) 62%, transparent)) }
+  :root[data-bg] .chrome { background: var(--bg-chrome-background, color-mix(in srgb, var(--page) 62%, transparent)) }
+  :root[data-bg] .side { background: var(--bg-side-background, color-mix(in srgb, var(--page) 62%, transparent)) }
+  :root[data-bg] .flow:not([data-empty]) {
+    text-shadow: var(--flow-text-shadow, 0 1px 2px color-mix(in srgb, var(--page) 90%, transparent), 0 0 7px color-mix(in srgb, var(--page) 72%, transparent));
+  }
+  :root[data-bg] .compose {
+    background: var(--bg-compose-background, color-mix(in srgb, var(--raised) 80%, transparent));
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  }
+
+  :root[data-bg] .hero {
+    background: radial-gradient(46% 50% at 50% 42%, color-mix(in srgb, var(--surface) 34%, transparent) 22%, transparent 70%);
+    text-shadow: 0 1px 3px color-mix(in srgb, var(--page) 82%, transparent);
+  }
+
+  .app::after {
+    content: ""; position: fixed; inset: 0; z-index: 9; pointer-events: none;
+    background-image: var(--grain); opacity: var(--grain-a);
+  }
+  :root:root:root[data-effects="reduced"] * { -webkit-backdrop-filter: none; backdrop-filter: none; text-shadow: none }
+  :root[data-effects="reduced"] .app::after { display: none }
+  .app {
+    --chrome-h: 45px;
+    --lights-w: 0px; --lights-h: 0px;
+    background: var(--page); border: 0; border-radius: 0; box-shadow: none;
+    overflow: clip; display: flex; flex-direction: column; height: calc(100dvh / var(--zoom, 1));
+  }
+
+  :root[data-boot] .app { animation: m-card 1.2s cubic-bezier(.4, 0, .2, 1) both }
+
+  :root[data-boot] .chrome::after {
+    content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+    background: linear-gradient(105deg, transparent 34%, color-mix(in srgb, var(--accent) 30%, transparent) 50%, transparent 66%);
+    background-size: 220% 100%; background-repeat: no-repeat;
+    animation: chromesweep 1.15s var(--ease-out) both;
+  }
+  @keyframes chromesweep {
+    0% { opacity: 0; background-position: 210% 0 }
+    16% { opacity: 1 }
+    100% { opacity: 0; background-position: -60% 0 }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root[data-boot] .app { animation: none }
+    :root[data-boot] .chrome::after { display: none }
+  }
+
+  [data-titlebar="app"] .chrome { -webkit-app-region: drag }
+  [data-titlebar="app"] .chrome *:not(:is(button, a[href], input, select, textarea, summary, .picker, [role="button"], [role="tab"], [role="menuitem"], [role="switch"], [role="dialog"]) *) {
+    -webkit-app-region: drag;
+  }
+
+  [data-titlebar="app"] .chrome :is(button, a[href], input, select, textarea, summary, .picker, [role="button"], [role="tab"], [role="menuitem"], [role="switch"], [role="dialog"]) {
+    -webkit-app-region: no-drag;
+  }
+
+  [data-titlebar="app"][data-platform="darwin"] .app {
+    --chrome-h: 51px; --lights-w: 96px; --lights-h: var(--chrome-h);
+  }
+  [data-titlebar="app"][data-platform="darwin"] .app[data-rail="off"] .chrome {
+    padding-left: calc(var(--lights-w) + var(--rail-toggle-gap) - var(--nav-w));
+  }
+  [data-titlebar="app"][data-platform="darwin"] .app[data-rail="on"] .studio-rail-head {
+    padding-top: var(--lights-h); -webkit-app-region: drag;
+  }
+  [data-titlebar="app"][data-platform="darwin"] .app[data-rail="on"] .studio-rail-head > * {
+    -webkit-app-region: no-drag;
+  }
+
+  [data-titlebar="app"][data-platform="darwin"] .brand {
+    position: absolute; left: 12px; top: 50%; margin: -7px 0 0;
+    opacity: 0; transition: opacity var(--m-card) ;
+  }
+  [data-titlebar="app"][data-platform="darwin"][data-focused="no"] .brand { opacity: 1 }
+
+  .winctl { display: flex; margin-left: 6px; margin-right: -12px; align-self: stretch }
+  .winctl .wc {
+    display: grid; place-items: center; width: 44px; border: 0; background: transparent;
+    color: var(--faint); cursor: pointer; transition: background var(--m-line), color var(--m-line);
+  }
+  .winctl .wc svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2 }
+  .winctl .wc:hover { background: var(--overlay); color: var(--text) }

@@ -4,7 +4,11 @@ import { describe, expect, it } from "vitest";
 // pointer events off and every child that a person can press has to turn them
 // back on. Forgetting that is invisible to jsdom — it does no hit testing — and
 // shows up only as "the rows cannot be clicked" in a real browser.
-const SHEETS = import.meta.glob(["./{app,studio}.css", "../design/rail.css"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const MOUNTED = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const LEGACY = Object.values(MOUNTED).join("\n");
+
+const RAILS = import.meta.glob("../design/rail.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SHEETS = [LEGACY, RAILS["../design/rail.css"] ?? ""];
 
 interface Rule {
   selector: string;

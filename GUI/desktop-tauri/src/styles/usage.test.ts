@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-const RAW = import.meta.glob(["./app.css", "./tokens.css", "./TOKENS.md"], {
+const SHEETS = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SHEET = Object.values(SHEETS).join("\n");
+
+const RAW = import.meta.glob(["./tokens.css", "./TOKENS.md"], {
   query: "?raw", import: "default", eager: true,
 }) as Record<string, string>;
-const SHEET = RAW["./app.css"];
 const TOKENS = RAW["./tokens.css"];
 const TOKEN_DOC = RAW["./TOKENS.md"];
 

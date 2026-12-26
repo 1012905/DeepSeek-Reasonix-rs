@@ -1,0 +1,153 @@
+  .mode .nm { overflow: hidden; text-overflow: ellipsis; max-width: 22ch }
+
+  .mode .lb { color: var(--faint); font: var(--w-reg) var(--fs-meta) var(--ui); transition: color var(--m-line) }
+  .mode .vl {
+    color: var(--muted); font: var(--w-med) var(--fs-ui) var(--mono);
+    transition: color var(--m-line); animation: m-card var(--t-panel) var(--ease-spring);
+  }
+  .mode:hover .lb, .mode[aria-expanded="true"] .lb { color: var(--muted) }
+  .mode:hover .vl, .mode[aria-expanded="true"] .vl { color: var(--text) }
+
+  .mode .ic { display: grid; place-items: center; width: 12px; height: 12px; flex: none }
+  .mode .ic svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
+    .mode.danger { color: var(--err-ink); border-color: color-mix(in srgb, var(--err) 45%, var(--border)) }
+  .mode.danger .lb, .mode.danger .vl { color: var(--err-ink) }
+
+  .mode.danger::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+    background: color-mix(in srgb, var(--err) 12%, transparent);
+    animation: m-pulse var(--t-live) var(--ease) infinite;
+  }
+
+  .sep { width: 1px; height: 14px; flex: none; margin-inline: -1px; background: var(--border); opacity: .75 }
+
+  .side .block { transition: opacity var(--m-panel) , filter var(--m-panel) }
+  [data-plan="on"] .side [data-b="files"] { opacity: .28; filter: saturate(.35) }
+  [data-apv="yolo"] .side [data-b="files"] .lbl { color: var(--err-ink) }
+  .thbtn:hover { background: var(--overlay); color: var(--text) }
+  .thbtn:active { background: var(--border) }
+  .thbtn { transition: background var(--m-line), color var(--m-line), transform var(--m-line);
+    display: grid; place-items: center; width: 28px; height: 28px; flex: none;
+    border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ghost);
+    cursor: pointer; --press: scale(.93)  }
+  .thbtn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+  .thbtn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
+
+  .pip { width: 6px; height: 6px; border-radius: 50%; background: var(--ghost); flex: none }
+
+  .rmark { width: 15px; height: 15px; flex: none; display: block; color: var(--ghost); transition: color var(--m-panel) }
+  .rmark path {
+    fill: none; stroke: currentColor; stroke-width: 1.7;
+    stroke-linecap: round; stroke-linejoin: round;
+    stroke-dasharray: 100; stroke-dashoffset: 0;
+  }
+  .pane[data-run="idle"] .rmark { opacity: .5 }
+  .pane[data-run="running"] .rmark { color: var(--net) }
+  .pane[data-run="running"] .rmark path { stroke-dashoffset: 0 }
+
+  .pane[data-run="halt"] .rmark { color: var(--accent-ink) }
+
+  .pane[data-run="done"] .rmark { color: var(--ok) }
+
+  .queue {
+    display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px;
+    min-height: 0; padding-bottom: 10px; border-bottom: 1px solid var(--hair);
+    font: var(--w-reg) var(--fs-meta) var(--ui);
+    animation: m-card var(--m-card) both;
+  }
+    .qhd { display: flex; align-items: center; gap: 7px; min-width: 0 }
+  .qhd .lb {
+    flex: none; font: var(--w-med) var(--fs-micro) var(--ui); letter-spacing: var(--track-cap);
+    text-transform: uppercase; color: var(--faint);
+  }
+  .qcount {
+    display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px;
+    border-radius: var(--r-pill); background: var(--overlay); color: var(--muted);
+    font: var(--w-med) var(--fs-micro) var(--ui); font-variant-numeric: tabular-nums;
+  }
+  .qsummary {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--faint); font: var(--w-reg) var(--fs-meta) var(--ui);
+  }
+  .qflag { padding: 0 5px; border-radius: var(--r-xs); background: var(--overlay); color: var(--muted) }
+  .qflag[data-warn] { color: var(--warn-ink); background: color-mix(in srgb, var(--warn) 16%, transparent) }
+
+  .qcap {
+    margin-left: auto; display: flex; align-items: center; gap: 10px;
+    color: var(--faint); font-variant-numeric: tabular-nums;
+  }
+  .qcap > span { display: flex; align-items: center; gap: 5px }
+  .qcap > span[data-full] { color: var(--warn-ink) }
+  .mtr { display: inline-block; width: 40px; height: 3px; border-radius: 2px; background: var(--overlay); overflow: hidden }
+  .mtr i { display: block; height: 100%; border-radius: 2px; background: var(--faint); transition: width var(--t-card) var(--ease) }
+  .mtr[data-full] i { background: var(--warn-ink) }
+  .qhold {
+    flex: none; margin-left: auto; padding: 3px 8px; border: 1px solid var(--hair); border-radius: var(--r-pill);
+    background: color-mix(in srgb, var(--raised) 72%, transparent); color: var(--muted); font: inherit; cursor: pointer;
+    transition: color var(--m-line) , border-color var(--m-line) ;
+  }
+  .qhold:hover:not(:disabled) { color: var(--text); border-color: var(--border) }
+  .qhold:disabled { opacity: .45; cursor: default }
+
+  .qitems {
+    display: grid; gap: 2px; min-height: 0; max-height: 208px;
+    overflow-y: auto; overscroll-behavior: contain;
+    mask-image: linear-gradient(to bottom, transparent, #000 5px, #000 calc(100% - 5px), transparent);
+  }
+  .qi {
+    display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 38px; padding: 4px 12px;
+    border: 0; border-radius: var(--r-sm); background: transparent;
+    color: var(--text); animation: m-card var(--t-card) var(--ease-out) both;
+    transition: opacity var(--t-card) var(--ease-out), background var(--t-card) var(--ease-out);
+  }
+  .qi:hover, .qi:focus-within { background: var(--overlay) }
+  .qdot {
+    width: 5px; height: 5px; flex: none; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 11%, transparent);
+  }
+
+  .qi .pill {
+    margin-left: 0; padding: 2px 7px; border-radius: var(--r-xs);
+    font: var(--w-med) var(--fs-micro) var(--mono); letter-spacing: .03em;
+  }
+  .pv { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .rf { flex: none; color: var(--faint) }
+  .qwhy { flex: 0 1 24%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted) }
+  .qwhy[data-err] { color: var(--err-ink) }
+  .qedit {
+    flex: 1; min-width: 0; padding: 2px 5px; border: 1px solid var(--focus); border-radius: var(--r-xs);
+    background: var(--surface); color: var(--text); font: inherit; resize: none;
+  }
+
+  .steermark {
+    flex: none; padding: 1px 6px; border-radius: var(--r-pill);
+    background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--accent-ink);
+    font: var(--w-med) var(--fs-micro) var(--ui); letter-spacing: var(--track-cap);
+  }
+
+  .qacts { display: flex; align-items: center; gap: 1px; flex: none }
+  .qacts button {
+    min-width: 24px; height: 26px; padding: 0 4px; border: none; border-radius: var(--r-xs);
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; color: var(--faint); font: inherit; cursor: pointer;
+    transition: color var(--m-line) , background var(--m-line) ;
+  }
+  .qacts .studio-icon { width: 12px; height: 12px; stroke-width: 1.9 }
+  .qacts button:hover:not(:disabled) { background: var(--overlay); color: var(--text) }
+  .qacts button:disabled { opacity: .3; cursor: default }
+  .qacts .qmove { opacity: 0; width: 0; min-width: 0; padding: 0; overflow: hidden }
+  .qi:hover .qmove, .qi:focus-within .qmove { opacity: 1; width: 24px; min-width: 24px; padding: 0 4px }
+  @media (hover: none) { .qacts .qmove { opacity: 1; width: 24px; min-width: 24px; padding: 0 4px } }
+  .qi .x {
+    flex: none; width: 26px; height: 26px; padding: 2px; border: none; border-radius: var(--r-xs); background: none;
+    color: var(--faint); font: var(--w-med) var(--fs-meta) var(--ui); line-height: 1.3; cursor: pointer;
+    transition: color var(--m-line) , background var(--m-line) ;
+  }
+  .qi .x:hover, .qi .x:focus-visible { color: var(--text); background: var(--overlay) }
+
+            .call[data-pending] > .c { opacity: .7 }
+
+  .app {
+    --nav-w: 0px; --rail-w: var(--rail-open); --side-w: 0px;
+    transition: --nav-w var(--t-panel) cubic-bezier(.32, .72, 0, 1), --rail-w var(--t-panel) cubic-bezier(.32, .72, 0, 1), --side-w var(--t-panel) cubic-bezier(.32, .72, 0, 1);
+  }

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import app from "./app.css?raw";
 
+const SHEETS = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+const app = SHEETS["./markdown.css"]!;
 const rule = (selector: string): string => {
   const at = app.indexOf(selector + " {");
   return at < 0 ? "" : app.slice(at, app.indexOf("}", at));

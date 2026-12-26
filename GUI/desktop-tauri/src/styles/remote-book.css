@@ -1,0 +1,152 @@
+  .pickact button:hover:not(:disabled) { color: var(--text) }
+  .pickact button[data-go] { border-color: var(--accent); color: var(--accent-ink) }
+  .pickact button[data-go]:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent) }
+  .pickact button:disabled { opacity: .38; cursor: default }
+
+  .rmtbook { display: grid; gap: 0 }
+  .rmtrow { border-top: 1px solid var(--hair); padding: 10px 2px }
+  .rmtrow:last-of-type { border-bottom: 1px solid var(--hair) }
+
+  .rmtprobe {
+    margin: 8px 0 2px 15px; padding: 7px 0 7px 11px;
+    display: flex; flex-direction: column; gap: 4px;
+    border-left: 2px solid var(--warn);
+    animation: m-panel var(--t-panel) var(--ease-out) both;
+  }
+  .rmtprobe[data-ok] { border-left-color: var(--ok) }
+  .rmtprobe-r { display: flex; gap: 10px; font: var(--w-reg) var(--fs-ui) var(--mono) }
+  .rmtprobe-r .k { flex: none; width: 9ch; color: var(--ghost) }
+  .rmtprobe-r .v { min-width: 0; color: var(--muted); word-break: break-all }
+
+  .rmtprobe-why { margin: 3px 0 0; font: var(--w-reg) var(--fs-ui)/1.6 var(--ui); color: var(--warn-ink) }
+  .rmtprobe-end { margin-top: 5px; font: var(--w-med) var(--fs-ui) var(--ui); color: var(--faint) }
+  .rmtprobe[data-ok] .rmtprobe-end { color: var(--ok-ink) }
+  .rmtrow .hd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: var(--w-reg) var(--fs-ui) var(--ui) }
+  .rmtrow .hd b { font-weight: var(--w-med); color: var(--text) }
+  .rmtrow .tg { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--ghost) }
+
+  .rmtrow .st { flex: 1; min-width: fit-content; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .rmtrow[data-state="connected"] .st { color: var(--net) }
+  .rmtrow[data-state="degraded"] .st { color: var(--warn-ink) }
+  .rmtrow[data-state="stopped"] .st { color: var(--err-ink) }
+  .rmtrow .sub {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 4px 0 0 14px; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--faint);
+  }
+  .rmtrow .sub .dim { color: var(--ghost) }
+  .rmtrow .sub .tag {
+    padding: 0 6px; border: 1px solid var(--border); border-radius: var(--r-pill);
+    font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--ghost);
+  }
+  .rmtbook .rmtlnk {
+    flex: none; border: 0; background: none; cursor: pointer; padding: 0 2px;
+    font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint);
+  }
+  .rmtbook .rmtlnk:hover { color: var(--accent-ink) }
+  .rmtbook .rmtlnk[data-danger]:hover { color: var(--err-ink) }
+  .rmtconfirm {
+    display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; padding: 8px 10px;
+    border: 1px solid var(--warn); border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--warn) 8%, transparent);
+    font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--text);
+  }
+  .rmtconfirm span { flex: 1; min-width: 0 }
+  .rmtconfirm button {
+    flex: none; padding: 4px 10px; border-radius: var(--r-xs);
+    border: 1px solid var(--border); background: var(--overlay); color: var(--text);
+    font: var(--w-med) var(--fs-meta) var(--ui); cursor: pointer;
+  }
+  .rmtconfirm button[data-danger] { border-color: var(--err); color: var(--err-ink) }
+  .rmtempty { margin: 4px 0 10px; font: var(--w-reg) var(--fs-ui)/1.7 var(--ui); color: var(--faint); max-width: 46ch }
+
+  .rmtcands { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0 2px }
+  .rmtcands .cap { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost) }
+  .rmtcands .rmtcand {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 9px; border: 1px dashed var(--border); border-radius: var(--r-pill);
+    background: transparent; color: var(--faint); cursor: pointer;
+    font: var(--w-reg) var(--fs-meta) var(--mono);
+  }
+  .rmtcands .rmtcand:hover { border-style: solid; border-color: var(--accent); color: var(--text) }
+
+  .rmtform {
+    display: grid; gap: 8px; margin-top: 12px; padding: 12px;
+    border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--overlay);
+  }
+  .rmtform > * { min-width: 0 }
+  .rmtf { display: flex; align-items: center; gap: 10px; font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--muted) }
+  .rmtf > span { flex: none; width: 13ch }
+  .rmthint { margin: -2px 0 2px calc(13ch + 10px); font: var(--w-reg) var(--fs-meta)/1.55 var(--ui); color: var(--faint) }
+  .rmtf select { flex: 1 }
+  .rmtf input { flex: 1; font-family: var(--mono) }
+  .rmtck { gap: 8px }
+  .rmtkinds { display: flex; gap: 6px; flex: 1; flex-wrap: wrap }
+  .rmtkinds button {
+    padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent;
+    color: var(--muted); font: var(--w-reg) var(--fs-ui) var(--ui); cursor: pointer; white-space: nowrap;
+  }
+  .rmtkinds button[aria-checked="true"] { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 10%, transparent) }
+  .rmtkinds button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+
+  .rmtdirs { display: grid; gap: 2px }
+  .rmtdirs .sublb { font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--muted) }
+  .rmtdirs .prule input { background: var(--surface) }
+  .rmtdirs .tag {
+    flex: none; padding: 1px 6px; border-radius: var(--r-pill);
+    font: var(--w-med) var(--fs-micro) var(--ui); color: var(--accent-ink);
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+  }
+  .rmtck input { flex: none; width: auto }
+  .rmtck > span { width: auto; flex: 1 }
+  .rmtform .rmtact { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px }
+  .rmtform .rmtact button {
+    padding: 5px 14px; border-radius: var(--r-xs);
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    font: var(--w-med) var(--fs-ui) var(--ui); cursor: pointer;
+  }
+  .rmtform .rmtact button[data-go] { border-color: var(--accent); color: var(--accent-ink) }
+  .rmtform .rmtact button:disabled { opacity: .4; cursor: default }
+  .rmtadd {
+    margin-top: 12px; height: 24px; padding: 0 10px; border-radius: var(--r-pill);
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    font: var(--w-reg) var(--fs-meta) var(--ui); cursor: pointer;
+  }
+  .rmtadd:hover { border-color: var(--accent); color: var(--text) }
+
+  .chrome:has(.phonecard) { z-index: 40 }
+  .phonepop { position: relative; display: flex }
+  .phone-action[data-live] { color: var(--accent-ink) }
+  .phone-action[data-live]::after {
+    content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px;
+    border-radius: 50%; background: var(--net);
+  }
+  .phone-action { position: relative }
+  .phone-action[data-online]::after { display: none }
+  .pc-count {
+    position: absolute; top: 1px; right: 0; min-width: 13px; height: 13px; padding: 0 3px; box-sizing: border-box;
+    display: grid; place-items: center; border-radius: var(--r-pill);
+    background: var(--net); color: var(--accent-fg, #fff); font: var(--w-semi) var(--fs-micro)/1 var(--mono);
+  }
+  .pc-note-pop {
+    position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; white-space: nowrap;
+    padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
+    background: var(--raised); box-shadow: 0 12px 30px -16px var(--shade);
+    color: var(--text); font: var(--w-med) var(--fs-meta)/1 var(--ui);
+    animation: m-panel var(--t-card, .14s) var(--ease-out, ease-out) both;
+  }
+  .chrome:has(.pc-note-pop) { z-index: 40 }
+  .app:has(> .devicebar) .rail { top: 30px }
+  .viamark {
+    flex: none; padding: 1px 7px; border-radius: var(--r-pill);
+    background: color-mix(in srgb, var(--net) 14%, transparent); color: var(--text);
+    font: var(--w-med) var(--fs-micro)/1.5 var(--ui);
+  }
+  .apv-by { display: block; margin-top: 4px; color: var(--faint); font: var(--w-reg) var(--fs-micro)/1.4 var(--ui) }
+  .devicebar {
+    display: flex; align-items: center; gap: 8px; flex: none; height: 30px; padding: 0 12px;
+    border-bottom: 1px solid var(--hair);
+    background: color-mix(in srgb, var(--net) 11%, var(--page));
+    color: var(--text); font: var(--w-med) var(--fs-meta)/1.3 var(--ui);
+  }
+  .devicebar > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--net) }

@@ -1,0 +1,148 @@
+  .plan .s { display: flex; align-items: baseline; gap: 9px; padding: 6px 0 6px 10px; font-size: var(--fs-ui); color: var(--muted); border-bottom: 1px solid var(--hair); transition: color var(--m-card), opacity var(--m-card), background var(--m-line); border-radius: var(--r-xs) }
+  .plan .s:hover { background: var(--overlay) }
+  .plan .s:last-child { border-bottom: 0 }
+
+  .plan .s .b {
+    width: 11px; height: 11px; flex: none; align-self: center; border-radius: 50%;
+    border: 1.5px dotted var(--ghost); box-sizing: border-box;
+    transition: border-color var(--m-card), background var(--m-card);
+  }
+  .plan .s[data-now] .b {
+    border: 1.5px solid var(--hair); border-top-color: var(--accent); border-right-color: var(--accent);
+    animation: m-spin var(--t-live) linear infinite;
+  }
+    .plan .s[data-done] { color: var(--faint) }
+  .plan .s[data-done] .b { border: 1.5px solid var(--ok); background: var(--ok) }
+  @media (prefers-reduced-motion: reduce) {
+    .plan .s[data-now] .b { animation: none; border-color: var(--accent) }
+  }
+
+  .plan .s .t .ln, .steps .s .t .ln {
+    background: linear-gradient(var(--ghost), var(--ghost)) no-repeat 0 62% / 0 1px;
+    -webkit-box-decoration-break: clone;
+            box-decoration-break: clone;
+    transition: background-size var(--m-panel) ;
+  }
+  .plan .s[data-done] .t .ln, .steps .s[data-done] .t .ln { background-size: 100% 1px }
+  .plan .s[data-now] { color: var(--text) }
+  .plan .s[data-now] .b { color: var(--net) }
+  .plan .s[data-now] .t { font-weight: var(--w-med) }
+  .plan .s .n { margin-left: auto; font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--ghost); flex: none; font-variant-numeric: tabular-nums }
+
+  .prog2 { display: flex; align-items: center; gap: 9px }
+  .prog2 .track { flex: 1; height: 3px; border-radius: var(--r-sm); background: var(--overlay); overflow: hidden }
+  .prog2 .track i { display: block; height: 100%; width: 0; background: var(--ok); transition: width var(--t-live) var(--ease) }
+
+  .agents { display: flex; flex-direction: column; gap: 7px; min-height: 18px }
+  .ag { display: flex; align-items: center; gap: 9px; font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--muted); animation: m-card var(--t-card) var(--ease-out) both }
+  .ag .nm { color: var(--text); flex: none } .ag .lbl { display: block; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .ag .rt { margin-left: auto; font-size: var(--fs-meta); color: var(--ghost); font-variant-numeric: tabular-nums; white-space: nowrap }
+  .ag .ran, .nest-hd .ran, .agent-tx-hd .ran { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--faint) }
+  .ag .ran { flex: none; max-width: 60% }
+  .ag[data-status="done"] .rt { color: var(--ok-ink) }
+  .ag[data-status="failed"] .rt { color: var(--warn-ink) }
+
+  .jobs { display: flex; flex-direction: column; gap: 7px; min-height: 18px }
+  .job { display: flex; align-items: center; gap: 8px; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--muted); animation: m-card var(--t-card) var(--ease-out) both }
+  .job .cmd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .job .job-name { position: relative; min-width: 0; flex: 0 1 auto; display: block }
+  .job .job-name > .cmd { display: block; max-width: 100% }
+  .job-tip { position: fixed; z-index: 60; width: max-content; max-width: min(420px, 80vw); display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--raised); box-shadow: 0 4px 14px color-mix(in srgb, var(--text) 12%, transparent); user-select: text; cursor: text; white-space: normal }
+  .job-tip .jt-name { color: var(--text); font: var(--w-med) var(--fs-ui)/1.5 var(--ui); overflow-wrap: anywhere }
+  .job-tip .jt-cmd { color: var(--muted); font: var(--w-reg) var(--fs-meta)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+  .job .rt { margin-left: auto; color: var(--ghost); font-variant-numeric: tabular-nums; flex: none }
+  .job[data-done] { color: var(--faint) }
+
+  .srvs { display: flex; flex-direction: column; gap: 7px; min-height: 18px }
+
+  .srvrow {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 4px 7px 5px; border: 0; border-radius: var(--r-sm);
+    background: transparent;
+    color: inherit; font: inherit; text-align: left; cursor: pointer;
+    animation: m-card var(--t-card) var(--ease-out) both;
+    transition: background var(--t-line) var(--ease-out);
+  }
+  .srvrow:hover { background: var(--overlay) }
+  .srvrow:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+  .srvrow .hd { display: flex; align-items: center; gap: 8px; min-width: 0 }
+  .srvrow .pip { background: var(--err) }
+
+  .srvrow .nm {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--text);
+  }
+
+  .srvrow .fix {
+    margin-left: auto; flex: none;
+    font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--accent-ink);
+  }
+  .srvrow:hover .fix { text-decoration: underline; text-underline-offset: 2px }
+  .srvs .more { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+
+  .sparkbox { display: grid; gap: 4px; margin-top: 2px }
+  .sparkbox .sphd { display: flex; align-items: baseline; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .sparkbox .sphd .m { margin-left: auto; font: var(--w-reg) var(--fs-micro) var(--ui); color: var(--ghost) }
+
+  .sparkbox .spark { width: 100%; height: 30px; overflow: visible }
+
+  .files { display: flex; flex-direction: column; min-height: 18px }
+
+  .file {
+    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+    padding: 5px 6px; margin-inline: -6px; border: 0; border-radius: var(--r-xs);
+    background: transparent; font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--muted);
+    animation: m-card var(--t-card) var(--ease-out) both;
+    transition: background var(--m-line), color var(--m-line);
+  }
+  button.file { cursor: pointer }
+  button.file:hover { background: var(--overlay); color: var(--text) }
+  button.file[data-on] { background: var(--accent-wash); color: var(--accent-ink) }
+  button.file:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
+
+  .file .st {
+    flex: none; width: 15px; padding: 1px 0; border-radius: var(--r-xs);
+    font: var(--w-med) var(--fs-micro) var(--mono); font-style: normal; text-align: center;
+    background: var(--overlay); color: var(--faint);
+  }
+  .file .st[data-s="M"] { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn-ink) }
+  .file .st[data-s="A"] { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok-ink) }
+  .file .st[data-s="D"] { background: color-mix(in srgb, var(--err) 16%, transparent); color: var(--err-ink) }
+  .file .st[data-s="R"] { background: color-mix(in srgb, var(--net) 16%, transparent); color: var(--net) }
+
+  .file .p { min-width: 0; display: flex; white-space: nowrap; overflow: hidden }
+  .file .p .d { color: var(--ghost); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 9999 auto }
+  .file .p .f { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; color: var(--muted) }
+  .file .n { margin-left: auto; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; letter-spacing: var(--track-tight); flex: none }
+  .file .n .a { color: var(--add) } .file .n .r { color: var(--del) }
+  .file .n .mk { margin-right: 6px; color: var(--faint); font-size: var(--fs-micro) }
+
+  .file[data-fresh] { animation: m-card var(--t-card) var(--ease-out) both, flash 1s var(--ease-out) var(--t-line) }
+  @keyframes flash {
+    from { background: color-mix(in srgb, var(--accent) 22%, transparent) }
+    to { background: transparent }
+  }
+  .empty { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost) }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pip, .caret { opacity: 1 }
+    .glowring { display: none }
+    .pane[data-run="running"] .compose::after { border-color: var(--net) }
+    .pane[data-run="halt"] .compose::after { border-color: var(--accent) }
+    .pane[data-intake] .compose { transform: none }
+    .rmark path { stroke-dashoffset: 0 }
+
+    .pane[data-run="done"] .rmark { filter: none }
+    .bar .c::after { display: none }
+
+    .gutter[data-edge]::after { animation: m-pulse var(--t-card) var(--ease) }
+
+    .compose .row:has([data-pending])::after { animation: none; background: var(--net); opacity: .5 }
+    .scroll { scroll-behavior: auto }
+  }
+
+  [data-fold~="side"] .cols {
+    grid-template-columns: var(--nav-w) var(--rail-w) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+  }
+  [data-fold~="side"] .flow { padding-inline: 14px }

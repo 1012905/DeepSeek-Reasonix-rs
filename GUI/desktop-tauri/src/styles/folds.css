@@ -1,0 +1,151 @@
+  [data-fold~="side"] .compose { width: calc(100% - 28px) }
+
+  [data-fold~="rail"][data-fold~="side"] .pane { --srail-w: 24px }
+  [data-fold~="side"] .chrome .goal,
+  [data-fold~="side"] .chrome .crumb .sep:last-of-type { display: none }
+  [data-fold~="side"] .side { border-left: 0; border-top: 1px solid var(--border); max-height: calc(40vh / var(--zoom, 1)); grid-column: 1 / -1 }
+  [data-fold~="side"] .side .scroll { padding: 12px 14px 16px; gap: 16px }
+
+  [data-fold~="side"] .side > * { width: 100% }
+
+  [data-fold~="side"] [data-side="on"] .gutter-r { display: none }
+  [data-fold~="side"] .app:not([data-side="on"]) .side { display: none }
+
+  .railveil { display: none }
+  [data-fold~="scene"] .cols { grid-template-columns: var(--nav-w) 0 minmax(0, 1fr) var(--side-w) }
+  [data-fold~="scene"] :is(.gutter-l, .pane > .gutter-r) { display: none }
+  [data-fold~="scene"] .app[data-browser="on"] .pane:has(> .pbody[data-dock]) { grid-template: "nav nav" auto "find find" auto "side side" minmax(0, 1fr) / 0 minmax(0, 1fr) }
+  [data-fold~="scene"] .app[data-browser="on"] .pane:has(> .pbody[data-dock]) > :is(.pbody, .compose) { display: none }
+  [data-fold~="scene"] .app[data-browser="on"] .pane:has(> .pbody[data-dock]) > .scroll[data-pane="browser"] { border-left: 0 }
+  [data-fold~="scene"] .app[data-rail="on"] .railveil {
+    display: block; position: fixed; inset: 0; z-index: 11; padding: 0; border: 0;
+    background: color-mix(in srgb, #000 34%, transparent); cursor: default;
+  }
+  [data-fold~="short"] .compose { --aux-budget: min(calc(24vh / var(--zoom, 1)), 176px); --notes-floor: 0px }
+  [data-fold~="short"] .compose textarea { max-height: min(calc(var(--read, 15px) * 9.6), calc(24vh / var(--zoom, 1))) }
+  [data-fold~="short"] .slashmenu { max-height: min(calc(38vh / var(--zoom, 1)), 220px) }
+  [data-fold~="short"][data-fold~="side"] .side { max-height: calc(26vh / var(--zoom, 1)) }
+
+  .pane { container: conversation / inline-size }
+  @container conversation (max-width: 460px) {
+    .composeguide { flex-wrap: wrap; gap-block: 5px }
+    .composehint { order: 2; width: 100%; margin-left: 0 }
+    .fcount { margin-left: auto }
+    .call:not([data-k="me"], [data-k="say"], [data-k="ask"]) > .c > .hl { flex-wrap: wrap }
+    .call:not([data-k="me"], [data-k="say"], [data-k="ask"]) > .c > .hl .arg { order: 5; flex: 1 0 100% }
+    .call:not([data-k="me"], [data-k="say"], [data-k="ask"]) > .c > .hl .cost { margin-left: 0 }
+    .ask-foot { flex-direction: column; align-items: stretch; gap: 9px }
+    .ask-foot .dismiss { align-self: flex-end; margin-left: 0; white-space: nowrap }
+    .ask-foot .btn { order: -1 }
+    .apv-ft .btn[data-primary] { flex: 1 0 100% }
+
+    .apv-ft .btn:not([data-primary]) { flex: 1; align-self: stretch }
+  }
+
+  .onb { position: relative; z-index: 3; width: min(452px, calc(100% - 56px)) }
+  .oobe[data-play][data-held] .onb { opacity: 0; animation: m-card .8s var(--ease-out) 9.9s forwards }
+  .onb-card { width: 100%; display: grid; gap: 11px; text-align: left }
+    .onb-t { margin: 0; font: var(--w-reg) var(--fs-ui) var(--ui); color: rgb(255 255 255 / .62) }
+  .onb-s { margin: -4px 0 2px; font: var(--w-reg) var(--fs-ui)/1.6 var(--ui); color: rgb(255 255 255 / .48) }
+
+  .onb-field { width: 100%; display: grid; gap: 5px; text-align: left }
+
+  .onb-field > label {
+    display: flex; align-items: center; gap: 6px;
+    font: var(--w-reg) var(--fs-meta) var(--mono); color: rgb(255 255 255 / .48); letter-spacing: var(--track-lead);
+  }
+  .onb-field > label code {
+    font: var(--w-reg) var(--fs-micro) var(--mono); color: rgb(255 255 255 / .52);
+    padding: 1px 5px; border-radius: var(--r-xs); background: rgb(255 255 255 / .06);
+  }
+  .onb-field > input {
+    width: 100%; padding: 9px 11px; border-radius: var(--r-sm);
+    border: 1px solid rgb(255 255 255 / .14); background: rgb(255 255 255 / .05); color: #fff;
+    font: var(--w-reg) var(--fs-ui) var(--mono); outline: none;
+  }
+  .onb-field > input::placeholder { color: rgb(255 255 255 / .26) }
+  .onb-field > input:focus-visible,
+  .onb-chip:focus-visible,
+  .onb-go:focus-visible,
+  .onb-pick > .picker > button:focus-visible,
+  .onb-getkey:focus-visible,
+  .onb-fix:focus-visible {
+    outline: 2px solid #7391FF; outline-offset: 1px;
+  }
+
+  .onb-getkey {
+    margin-left: auto; padding: 0; cursor: pointer; letter-spacing: 0;
+    font: var(--w-reg) var(--fs-meta) var(--ui); color: rgb(255 255 255 / .5);
+    background: none; border: 0; border-bottom: 1px solid rgb(255 255 255 / .2);
+  }
+  .onb-getkey:hover { color: #FFE0A0; border-bottom-color: rgb(221 161 68 / .6) }
+  .onb-err { font: var(--w-reg) var(--fs-ui)/1.6 var(--ui); color: #E4675D; overflow-wrap: anywhere }
+  .onb-fix {
+    display: block; margin-top: 6px; padding: 4px 10px; cursor: pointer;
+    font: var(--w-reg) var(--fs-ui) var(--ui); color: #FFE0A0; border-radius: var(--r-sm);
+    background: rgb(221 161 68 / .13); border: 1px solid rgb(221 161 68 / .4);
+  }
+  .onb-fix:hover { background: rgb(221 161 68 / .2) }
+  .onb-go {
+    justify-self: start; padding: 9px 20px; font: var(--w-med) var(--fs-ui) var(--ui);
+    background: #DDA144; color: #171104; border: 1px solid #DDA144; border-radius: var(--r-sm);
+  }
+  .onb-go[disabled] { opacity: .45 }
+  .onb-note { font: var(--w-reg) var(--fs-meta)/1.6 var(--ui); color: rgb(255 255 255 / .48) }
+
+  .prefs {
+    position: fixed; inset: var(--chrome-h, 39px) 0 0; z-index: 50;
+    display: grid; place-items: center; padding: 28px; outline: none;
+    background: color-mix(in srgb, var(--page) 40%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(.92); backdrop-filter: blur(14px) saturate(.92);
+    animation: m-fade var(--t-card) var(--ease-out) both;
+  }
+  .prefs-sheet {
+    width: min(1120px, 100%); height: min(800px, 100%);
+    display: flex; flex-direction: column; overflow: hidden;
+    border: 1px solid var(--border); border-radius: var(--r-lg);
+    background: var(--float); box-shadow: var(--shadow-float);
+    animation: m-panel var(--t-panel) var(--ease-spring) both;
+  }
+
+  @supports (view-transition-name: none) {
+    :root { view-transition-name: none }
+    .prefs { view-transition-name: prefsveil; animation: none }
+    .prefs-sheet { view-transition-name: prefssheet; animation: none }
+    [data-vt="prefs"]::view-transition-new(prefsveil) { animation: m-fade var(--m-card) both }
+    [data-vt="prefs"]::view-transition-old(prefsveil) { animation: m-exit var(--t-line) var(--ease-in) both }
+    [data-vt="prefs"]::view-transition-new(prefssheet) { animation: m-panel var(--t-panel) var(--ease-spring) both }
+    [data-vt="prefs"]::view-transition-old(prefssheet) { animation: m-exit var(--t-line) var(--ease-in) both }
+          }
+
+  .cpv {
+    position: fixed; inset: var(--chrome-h, 39px) 0 0; z-index: 60;
+    display: grid; place-items: center; padding: 24px;
+    background: color-mix(in srgb, var(--page) 40%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(.92); backdrop-filter: blur(14px) saturate(.92);
+    animation: m-fade var(--t-card) var(--ease-out) both;
+  }
+  .cpv-sheet {
+    width: min(980px, 100%); max-height: min(720px, 100%);
+    display: flex; flex-direction: column; overflow: hidden;
+    border: 1px solid var(--border); border-radius: var(--r-lg);
+    background: var(--float); box-shadow: var(--shadow-float);
+    animation: m-panel var(--t-panel) var(--ease-spring) both;
+  }
+  .cpv-hd {
+    flex: none; display: flex; align-items: center; gap: 12px; padding: 11px 12px 11px 16px;
+    border-bottom: 1px solid var(--hair); background: var(--surface);
+  }
+  .cpv-hd .p {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--text);
+  }
+  .cpv-hd .esc { margin-left: 5px; font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--ghost) }
+  .cpv-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 20px }
+
+  @supports (view-transition-name: none) {
+    .cpv { view-transition-name: cpv; animation: none }
+    .cpv-sheet { animation: none }
+    [data-vt="cpv"]::view-transition-new(cpv) { animation: m-fade var(--t-card) var(--ease-out) both }
+    [data-vt="cpv"]::view-transition-old(cpv) { animation: m-exit var(--t-card) var(--ease-in) both }
+  }

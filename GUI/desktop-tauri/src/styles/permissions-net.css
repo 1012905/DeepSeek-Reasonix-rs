@@ -1,0 +1,194 @@
+  .rg-hd .what { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+
+  .rg-hd .how { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost) }
+  .rg-hd .cnt { margin-left: auto; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--ghost) }
+
+  .rrow { display: flex; align-items: center; gap: 10px; padding: 5px 2px 5px 13px }
+  .rrow + .rrow { border-top: 1px solid color-mix(in srgb, var(--hair) 60%, transparent) }
+
+  .rrow .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ghost) }
+  .rrow[data-k="deny"] .dot { background: var(--err) }
+  .rrow[data-k="ask"] .dot { background: var(--warn) }
+  .rrow[data-k="allow"] .dot { background: var(--ok) }
+  .rrow .pat { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap }
+  .rrow .pat code { font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--text); word-break: break-all }
+  .rrow .pat .says { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost) }
+  .rrow select { flex: none }
+
+  .rrow .act.ghost { opacity: 0; transition: opacity var(--m-line) }
+  .rrow:hover .act.ghost, .rrow:focus-within .act.ghost { opacity: 1 }
+  .rtable .empty { padding: 14px 2px; font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--faint) }
+
+  .box .sec + .sec { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--hair) }
+  .box h3 { margin: 0; font: var(--w-med) var(--fs-ui) var(--ui); color: var(--text) }
+  .box .note { margin: 6px 0 0; font: var(--w-reg) var(--fs-meta)/1.7 var(--ui); color: var(--faint); max-width: 60ch }
+  .box .find { margin-top: 10px }
+  .box .fields { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: flex-end }
+  .box .fields label { display: flex; flex-direction: column; gap: 4px }
+  .box .fields label.grow { flex: 1; min-width: 150px }
+  .box .fields label.full { flex-basis: 100% }
+  .box .fields span { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .box .fields input {
+    padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--raised); color: var(--text); font: var(--w-reg) var(--fs-ui) var(--mono);
+  }
+  .box .fields input:focus { outline: 2px solid var(--focus); outline-offset: 1px }
+  .box .extra { margin-top: 12px }
+  .box .sublb { margin-bottom: 6px; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+
+  .prule { display: flex; align-items: center; gap: 10px; margin-top: 8px }
+  .prule code {
+    flex: 1; min-width: 0; padding: 4px 8px; border-radius: var(--r-xs); background: var(--overlay);
+    font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--text); word-break: break-all;
+  }
+  .prule input {
+    flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--raised); color: var(--text); font: var(--w-reg) var(--fs-meta) var(--mono);
+  }
+  .prule input:focus { outline: 2px solid var(--focus); outline-offset: 1px }
+
+  .pinpath { margin-top: 14px }
+  .pinpath summary { cursor: pointer }
+  .pinpath summary .fold { font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--muted) }
+  .pinpath summary:hover .fold { color: var(--text) }
+
+  .box .lrow { margin-top: 12px }
+  .box .kv { margin-top: 16px }
+  .box .kv .v { display: flex; flex-direction: column; gap: 4px }
+  .box .kv .v code { font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--text) }
+  .box .seg { margin-top: 12px }
+
+  .net .note { margin: 8px 0 0; font: var(--w-reg) var(--fs-meta)/1.6 var(--ui); color: var(--faint) }
+  .net .kv { border-top: 1px solid var(--hair) }
+  .net .kv:first-of-type { margin-top: 12px }
+  .net .fields { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px }
+  .net .fields label { display: flex; flex-direction: column; gap: 4px }
+  .net .fields label.grow { flex: 1; min-width: 150px }
+  .net .fields label.full { flex-basis: 100% }
+  .net .fields span { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .net .fields input { font-family: var(--mono) }
+  .net .fields .port { width: 76px }
+  .net .fields label.chk { flex-direction: row; align-items: center; gap: 7px; align-self: flex-end; padding-bottom: 7px }
+  .net .fields label.chk span { color: var(--muted) }
+  .net .acts { display: flex; gap: 8px; margin-top: 14px }
+  .net > .why { margin-top: 10px; font: var(--w-reg) var(--fs-ui)/1.55 var(--ui); color: var(--err-ink) }
+
+  .probes { margin-top: 14px; display: flex; flex-direction: column }
+  .probe { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; padding: 7px 0; border-top: 1px solid var(--hair) }
+  .probe:last-of-type { border-bottom: 1px solid var(--hair) }
+  .probe .mk { flex: none; width: 16px; font-style: normal; color: var(--err) }
+  .probe[data-ok] .mk { color: var(--ok) }
+  .probe .lb { flex: none; min-width: 68px; font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--muted) }
+  .probe .dt { flex: 1; min-width: 0; font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--text); word-break: break-all }
+  .probe:not([data-ok]) .dt { color: var(--err-ink) }
+  .probe .ms { flex: none; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--ghost); font-variant-numeric: tabular-nums }
+
+  .probe .adv { flex-basis: 100%; margin-left: 91px; margin-top: 4px; font: var(--w-reg) var(--fs-meta)/1.6 var(--ui); color: var(--muted) }
+
+  .memhist { margin: 7px 0 0 12px; padding-left: 10px; border-left: 1px solid var(--hair);
+    display: flex; flex-direction: column; gap: 8px }
+  .memhist > .ds { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .memhist .histrow { display: grid; grid-template-columns: auto auto 1fr auto; align-items: baseline; gap: 9px }
+  .memhist .rev { font: var(--w-med) var(--fs-meta) var(--ui); color: var(--muted); font-variant-numeric: tabular-nums }
+  .memhist .at { font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--ghost); font-variant-numeric: tabular-nums }
+  .memhist .histrow > .ds { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--muted) }
+  .memhist .histrow pre {
+    grid-column: 1 / -1; margin: 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--overlay);
+    font: var(--w-reg) var(--fs-meta)/1.7 var(--mono); color: var(--faint); white-space: pre-wrap; word-break: break-word;
+  }
+  .memhist .hint { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost) }
+
+  .remember { display: flex; flex-direction: column; gap: 2px }
+  .remember .ti { font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--text) }
+  .remember .ds { font: var(--w-reg) var(--fs-ui)/1.6 var(--ui); color: var(--muted) }
+  .call[data-gone] { opacity: .6 }
+  .call[data-gone] .remember .ti { text-decoration: line-through; color: var(--faint) }
+
+  .lrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-top: 1px solid var(--hair) }
+  .lrow .tx { flex: 1 1 12em; min-width: 0; display: flex; flex-direction: column; gap: 2px }
+  .lrow .lb { font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--text) }
+  .lrow .ds { font: var(--w-reg) var(--fs-meta)/1.55 var(--ui); color: var(--faint) }
+  .lrow:last-of-type { border-bottom: 1px solid var(--hair) }
+  .lrow .sa { margin-left: auto; flex: none }
+  .lrow .sa + .sc { margin-left: 8px }
+  .lrow .sc { margin-left: auto; flex: none; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--faint) }
+
+  .pers-field { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px 0 }
+  .pers-field .lb { font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--text) }
+  .pers-field .ds { font: var(--w-reg) var(--fs-meta)/1.55 var(--ui); color: var(--faint) }
+  .pers-field textarea {
+    min-height: 84px; padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--r-sm);
+    background: var(--raised); color: var(--text); outline: none; resize: vertical;
+    font: var(--w-reg) var(--fs-ui)/1.6 var(--mono);
+  }
+  .pers-field textarea:focus-visible { border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in oklab, var(--focus) 26%, transparent) }
+  .pers-field textarea:disabled { opacity: .6 }
+  .box .persona-name { margin: 10px 0 0; font: var(--w-reg) var(--fs-ui)/1.6 var(--ui); color: var(--muted) }
+
+  .skrow { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--hair) }
+  .skrow:last-of-type { border-bottom: 1px solid var(--hair) }
+  .skrow[data-off] .nm, .skrow[data-off] .ds { color: var(--ghost) }
+  .skrow[data-off] .how, .skrow[data-off] .face { opacity: .45 }
+  .skrow .nm { flex: none; min-width: 152px; font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--text) }
+  .skrow .ds { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--muted) }
+  .skrow .how, .skrow .face { flex: none; display: flex; gap: 5px }
+  .skrow .w {
+    padding: 1px 6px; border-radius: var(--r-pill); font: var(--w-reg) var(--fs-micro) var(--ui); font-style: normal;
+    color: var(--faint); background: var(--overlay);
+  }
+  .skrow .w.none { color: var(--err-ink); background: color-mix(in srgb, var(--err) 10%, transparent) }
+  .skrow .ro {
+    padding: 1px 5px; border-radius: var(--r-pill); font: var(--w-med) var(--fs-micro) var(--ui); font-style: normal;
+    color: var(--ok-ink); background: color-mix(in srgb, var(--ok) 13%, transparent);
+  }
+  .skrow .sc { flex: none; min-width: 44px; text-align: right; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--faint) }
+  .skrow .sw { margin-left: 4px; align-self: center }
+  .skrow:has(> .skprofile) { flex-wrap: wrap }
+  .skprofile { flex-basis: 100%; min-width: 0; font: var(--w-reg) var(--fs-meta)/1.55 var(--ui); color: var(--muted) }
+  .skprofile > p { margin: 8px 0 }
+  .skprofile > dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 8px 0 0 }
+  .skprofile dt { color: var(--faint) }
+  .skprofile dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono) }
+  .skprofile code { display: block; font: inherit }
+
+  .seg {
+    display: inline-flex; flex: none; align-self: start; flex-wrap: wrap;
+    padding: 2px; gap: 2px; border-radius: var(--r-sm); background: var(--overlay);
+  }
+
+  .seg[data-text] button { font: var(--w-reg) var(--fs-ui) var(--ui) }
+  .seg button:hover:not(:disabled) { color: var(--text) }
+  .seg button { --press: scale(.96) ;
+    flex: none; min-width: 0; padding: 4px 11px; border: 0; border-radius: var(--r-xs);
+    background: transparent; color: var(--muted); font: var(--w-reg) var(--fs-ui) var(--mono);
+    white-space: nowrap; cursor: pointer;
+    transition: background var(--m-line), color var(--m-line), box-shadow var(--m-line), transform var(--t-line) var(--ease-spring)}
+
+  .seg button[aria-pressed="true"], .seg button[aria-checked="true"] {
+    background: var(--raised); color: var(--text); font-weight: var(--w-med);
+    box-shadow: var(--lit), 0 1px 2px rgb(0 0 0 / .07);
+  }
+
+  .seg button:disabled { cursor: default }
+  .seg button[data-locked] { color: var(--ghost); cursor: not-allowed }
+  .seg button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+
+  @media (prefers-reduced-motion: reduce) {
+    .app[data-prefs] > .chrome, .app[data-prefs] > .cols { transform: none }
+
+  }
+
+  .ws[data-busy] { opacity: .5; pointer-events: none }
+  .ws-empty { padding: 12px 13px; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost) }
+
+  .errbar {
+    display: flex; align-items: center; gap: 10px; padding: 7px 10px; max-width: min(460px, calc(100% - 24px));
+    border-radius: var(--r-sm); border: 1px solid color-mix(in srgb, var(--err) 40%, var(--border));
+    background: color-mix(in srgb, var(--err) 9%, var(--surface)); box-shadow: var(--shadow-float);
+    font: var(--w-reg) var(--fs-ui)/1.5 var(--ui); color: var(--err-ink);
+    animation: m-card var(--t-card) var(--ease-out) both;
+  }
+  .errbar span { flex: 1; min-width: 0; word-break: break-word }
+  .cmpalert { position: absolute; top: 0; left: 0; right: 0; height: 0; z-index: 6; pointer-events: none }

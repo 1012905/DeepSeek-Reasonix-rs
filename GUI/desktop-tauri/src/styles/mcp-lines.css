@@ -1,0 +1,151 @@
+  .scope-pick .pk .pt {
+    grid-column: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--faint);
+  }
+  .scope-pick .pk .ct {
+    grid-row: 1 / span 2; align-self: center; font-style: normal; white-space: nowrap;
+    padding: 1px 7px; border-radius: var(--r-pill);
+    font: var(--w-reg) var(--fs-micro) var(--ui); color: var(--accent-ink);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  .scope-pick .empty { padding: 10px 8px; font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--faint) }
+
+  .exc {
+    flex: none; padding: 1px 7px; border-radius: var(--r-pill); cursor: pointer;
+    font: var(--w-reg) var(--fs-micro) var(--ui); color: var(--accent-ink);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  .exc:hover:not(:disabled) { border-color: var(--accent) }
+  .exc:disabled { opacity: .5; cursor: default }
+  .exc:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+  .srv[data-local] .srv-hd,
+  .srv[data-local] > summary,
+  .skrow[data-local] { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent) }
+
+  .msearch { display: flex; align-items: center; gap: 10px; margin-bottom: 12px }
+  .msearch input {
+    flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--border);
+    border-radius: var(--r-sm); background: var(--raised); color: var(--text); font: var(--w-reg) var(--fs-ui) var(--ui);
+  }
+  .msearch input:focus { outline: 2px solid var(--focus); outline-offset: 1px }
+  .msearch .cnt { flex: none; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--faint) }
+
+  .vway { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 2px 12px 10px;
+    border-bottom: 1px solid var(--hair) }
+  .vway .lb { font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint); flex: none }
+
+  .vway .seg { flex: none; width: auto; flex-wrap: nowrap }
+  .vway .seg button { flex: none; min-width: 0; padding: 4px 12px; white-space: nowrap;
+    font: var(--w-reg) var(--fs-meta) var(--ui) }
+  .vway .why { flex: 1 1 100%; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost); min-width: 0 }
+
+  .menu .mi.head {
+    display: flex; align-items: baseline; gap: 8px; padding: 7px 10px 4px; cursor: default;
+  }
+  .menu .mi.head .lb { font: var(--w-med) var(--fs-meta) var(--ui); letter-spacing: var(--track-lead); color: var(--faint) }
+  .menu .mi.head .rt { margin-left: auto; font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--faint) }
+
+  .vway .seg button .perk { margin-left: 6px; padding: 0 5px; border-radius: var(--r-pill);
+    background: var(--net-wash); color: var(--net); font: var(--w-reg) var(--fs-micro) var(--ui) }
+
+  .addp[data-edit] { border-top: 0; border-left: 2px solid var(--border); padding-left: 12px; margin: 4px 0 10px }
+  .mlist { margin-top: 12px; display: flex; flex-direction: column }
+  .mlhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-bottom: 4px }
+  .mlhead .ttl { flex: none; white-space: nowrap; font: var(--w-med) var(--fs-ui) var(--ui); color: var(--text) }
+  .mlhead .count { flex: none; white-space: nowrap; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .mlhead .mrefresh {
+    margin-left: auto; height: 24px; padding: 0 10px; border: 0; border-radius: var(--r-pill);
+    background: transparent; color: var(--muted); font: var(--w-reg) var(--fs-meta) var(--ui); cursor: pointer;
+  }
+  .mlhead .mrefresh + .mrefresh { margin-left: 0 }
+  .msummary:empty { margin: 0 }
+  .mlhead .mrefresh:hover { background: var(--overlay); color: var(--text) }
+  .mlhead .mrefresh:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+  .mlhead .mrefresh:disabled { opacity: .45; cursor: default }
+  .msearch .mfetch {
+    flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-pill);
+    background: transparent; color: var(--muted); font: var(--w-reg) var(--fs-meta) var(--ui); cursor: pointer;
+  }
+  .msearch .mfetch:hover { background: var(--overlay); color: var(--text) }
+  .msearch .mfetch:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+  .msearch .mfetch:disabled { opacity: .45; cursor: default }
+  .mguide, .mdiff { margin: 0 0 8px; font: var(--w-reg) var(--fs-meta)/1.55 var(--ui); color: var(--faint) }
+  .msummary { margin: 0 0 8px; font: var(--w-med) var(--fs-meta)/1.55 var(--ui); color: var(--muted) }
+  .mlist > .find { margin-bottom: 12px }
+  .addp-section > .find { margin: 8px 0 12px }
+  .mdiff { padding: 5px 8px; border-left: 2px solid var(--net); background: var(--net-wash); color: var(--muted) }
+  .mline {
+    display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center;
+    gap: 8px; min-height: 42px; padding: 5px 2px; border-top: 1px solid var(--hair);
+  }
+  .mline:last-child { border-bottom: 1px solid var(--hair) }
+  .mline[data-off] .nm { color: var(--ghost) }
+  .mline .mid { min-width: 0; display: flex; flex-direction: column; gap: 2px }
+  .mline .nm { min-width: 0; font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--text); overflow-wrap: anywhere }
+  .mline .tick {
+    width: 28px; height: 28px; padding: 0; display: grid; place-items: center;
+    border: 0; border-radius: var(--r-xs); background: transparent; cursor: pointer;
+  }
+  .mline .tick i {
+    width: 14px; height: 14px; display: grid; place-items: center; border: 1.5px solid var(--ghost);
+    border-radius: var(--r-xs); background: transparent; transition: border-color var(--t-line) var(--ease-out), background var(--t-line) var(--ease-out);
+  }
+  .mline .tick i::after {
+    content: ""; width: 6px; height: 3px; border-left: 1.5px solid var(--accent-fg);
+    border-bottom: 1.5px solid var(--accent-fg); opacity: 0; transform: translateY(-1px) rotate(-45deg);
+  }
+  .mline .tick[aria-checked="true"] i { border-color: var(--accent); background: var(--accent) }
+  .mline .tick[aria-checked="true"] i::after { opacity: 1 }
+  .mline .tick:focus-visible { outline: 2px solid var(--focus); outline-offset: 0 }
+  .mevidence { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; color: var(--faint); font: var(--w-reg) var(--fs-micro) var(--ui) }
+  .mevidence > i { width: 5px; height: 5px; margin-left: 2px; border-radius: 50%; background: var(--ghost) }
+  .mevidence > i[data-state="available"] { background: var(--ok) }
+  .mevidence > i[data-state="unavailable"] { background: var(--err) }
+  .mevidence > .mhttp { font-family: var(--mono) }
+  .mevidence > .mdetail { flex-basis: 100%; font-family: var(--mono); overflow-wrap: anywhere }
+  .mevidence > i[data-state="checking"] { background: var(--net) }
+  .mops { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 5px }
+  .mline .mverify {
+    height: 24px; padding: 0 10px; border: 0; border-radius: var(--r-pill);
+    background: transparent; color: var(--muted); font: var(--w-reg) var(--fs-meta) var(--ui); cursor: pointer;
+  }
+  .mline .mverify:hover { background: var(--overlay); color: var(--text) }
+  .mline .mverify:disabled { opacity: .38; cursor: default }
+  .mline .vtag, .mline .dtag {
+    flex: none; min-height: 26px; padding: 2px 8px; border: 1px solid var(--hair); border-radius: var(--r-pill);
+    background: var(--surface); color: var(--ghost); font: var(--w-reg) var(--fs-micro) var(--ui); cursor: pointer;
+  }
+  .mline .vtag[aria-pressed="true"] { color: var(--deleg); background: var(--deleg-wash);
+    border-color: color-mix(in srgb, var(--deleg) 32%, transparent) }
+  .mline .dtag[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-wash);
+    border-color: color-mix(in srgb, var(--accent) 32%, transparent) }
+  .mline .mverify:focus-visible, .mline .vtag:focus-visible, .mline .dtag:focus-visible {
+    outline: 2px solid var(--focus); outline-offset: 1px;
+  }
+  .mline .vtag:disabled, .mline .dtag:disabled { opacity: .35; cursor: default }
+
+  .mline .vtag[data-flat] { color: var(--deleg); background: var(--deleg-wash); border-color: transparent; cursor: default }
+
+  .mlist .mmore { margin-top: 7px; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .mlist .empty { margin-top: 9px }
+
+  .mnew {
+    display: flex; align-items: flex-start; gap: 9px; width: 100%; margin-top: 8px;
+    padding: 8px 9px; text-align: left; cursor: pointer;
+    border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: var(--r-sm); background: color-mix(in srgb, var(--accent) 7%, transparent);
+    transition: background var(--t-line) var(--ease-out);
+  }
+  .mnew:hover { background: color-mix(in srgb, var(--accent) 13%, transparent) }
+  .mnew:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+  .mnew .k { flex: none; font: var(--w-med) var(--fs-ui)/1.2 var(--mono); color: var(--accent-ink) }
+  .mnew .tx { min-width: 0 }
+  .mnew .lb { display: block; font: var(--w-med) var(--fs-ui) var(--mono); color: var(--text); overflow-wrap: anywhere }
+  .mnew .ds { display: block; margin-top: 2px; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .addp {
+    min-inline-size: 0;
+    margin: 0 0 14px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--raised) 88%, var(--overlay));
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 22%, transparent);
+  }

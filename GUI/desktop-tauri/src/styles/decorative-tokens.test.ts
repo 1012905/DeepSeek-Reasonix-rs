@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-const SHEETS = import.meta.glob("./{app,studio,feedback}.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-const sheet = (name: string) => SHEETS[`./${name}.css`];
+const SHEETS = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+const cssOfNamed = (...names: string[]) => names.map((n) => { const text = SHEETS[`./${n}.css`]; if (!text) throw new Error(`no readable styles/${n}.css`); return text; }).join("\n");
+const cssOf = (name: string | string[]) => cssOfNamed(...(Array.isArray(name) ? name : [name]));
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function bodies(css: string, selector: string): string {
@@ -13,13 +15,13 @@ const STATUS_HUES = /var\(--(net|deleg)(-wash)?\)/;
 
 // A decorative role reads its own token; the token's default is the status
 // colour it used to borrow, so what is painted does not change.
-const DECORATIVE: [string, string, string[]][] = [
-  ["app", ".hit-row .u", ["--link"]],
-  ["app", ".lk", ["--link"]],
-  ["app", ".md a", ["--link"]],
+const DECORATIVE: [string | string[], string, string[]][] = [
+  ["output-find", ".hit-row .u", ["--link"]],
+  ["sidebar", ".lk", ["--link"]],
+  ["markdown", ".md a", ["--link"]],
   ["feedback", ".fbk a", ["--link"]],
-  ["app", ".hl .who", ["--label-agent", "--label-agent-wash"]],
-  ["app", ".nest-hd .who", ["--label-agent"]],
+  ["calls", ".hl .who", ["--label-agent", "--label-agent-wash"]],
+  ["output-find", ".nest-hd .who", ["--label-agent"]],
   ["studio", ".agent-tx-hd .who", ["--label-agent"]],
   ["studio", '.chipmirror .skillchip[data-kind="subagent"]', ["--label-agent", "--label-agent-wash"]],
   ["studio", ".chipmirror .skillchip", ["--brand", "--brand-wash"]],
@@ -29,23 +31,23 @@ const DECORATIVE: [string, string, string[]][] = [
   ["feedback", '.fbk-chip:is([data-status="in_progress"], [data-status="answered"])', ["--brand", "--brand-wash"]],
   ["feedback", '.fbk-tl li[data-state="current"] i', ["--brand"]],
   ["feedback", ".fbs-form[data-over] .fbs-shots", ["--halo", "--brand-wash"]],
-  ["app", ".ws[aria-selected=\"true\"]", ["--brand"]],
-  ["app", ".tshot:hover", ["--halo"]],
-  ["app", '.pane[data-intake="ref"] .compose', ["--halo"]],
-  ["app", '.pane[data-intake="ref"] .compose::after', ["--halo"]],
-  ["app", ".uhero:hover, .utile:hover, .ucard:hover, .storage .item:hover", ["--halo"]],
+  ["columns", '.ws[aria-selected="true"]', ["--brand"]],
+  ["output-find", ".tshot:hover", ["--halo"]],
+  ["asks", '.pane[data-intake="ref"] .compose', ["--halo"]],
+  ["asks", '.pane[data-intake="ref"] .compose::after', ["--halo"]],
+  ["storage-usage", ".uhero:hover, .utile:hover, .ucard:hover, .storage .item:hover", ["--halo"]],
 ];
 
 // Running, connected, live and delegated-out say what the agent is doing and
 // stay on the status hues, which a pack cannot reach.
-const STATUS: [string, string, string][] = [
-  ["app", ".caret", "--net"],
-  ["app", '.ws[data-s="running"] .pip', "--net"],
-  ["app", '.call[data-k="net"] > .g .sym', "--net"],
-  ["app", '.call[data-k="deleg"] > .g .sym', "--deleg"],
-  ["app", ".nest", "--deleg"],
-  ["app", '.rmtrow[data-state="connected"] .st', "--net"],
-  ["app", ".pane[data-run=\"running\"] .compose:focus-within", "--net"],
+const STATUS: [string | string[], string, string][] = [
+  [["output-find", "rules-fold"], ".caret", "--net"],
+  ["columns", '.ws[data-s="running"] .pip', "--net"],
+  ["calls", '.call[data-k="net"] > .g .sym', "--net"],
+  ["calls", '.call[data-k="deleg"] > .g .sym', "--deleg"],
+  ["output-find", ".nest", "--deleg"],
+  ["remote-book", '.rmtrow[data-state="connected"] .st', "--net"],
+  ["shots", '.pane[data-run="running"] .compose:focus-within', "--net"],
   ["studio", '.tool-state[data-state="running"]', "--net"],
   ["studio", ".run-live", "--net"],
   ["studio", ".activity-running", "--net"],
@@ -55,7 +57,7 @@ const STATUS: [string, string, string][] = [
 describe("decorative roles are not painted with a status hue", () => {
   for (const [file, selector, tokens] of DECORATIVE) {
     it(`${file}: ${selector}`, () => {
-      const body = bodies(sheet(file), selector);
+      const body = bodies(cssOf(file), selector);
       expect(body, "selector not found").not.toBe("");
       expect(body).not.toMatch(STATUS_HUES);
       for (const token of tokens) expect(body).toContain(`var(${token})`);
@@ -64,7 +66,7 @@ describe("decorative roles are not painted with a status hue", () => {
 });
 
 it("keeps composer labels quiet until the pane is running", () => {
-  const css = sheet("studio");
+  const css = SHEETS["./studio.css"]!;
   const label = css.match(/^\.studio-runlabel\s*\{([^}]*)\}/m)?.[1] ?? "";
   expect(label).toMatch(/font:\s*inherit/);
   expect(label).not.toMatch(/padding:|background:|font-weight:/);
@@ -75,7 +77,7 @@ it("keeps composer labels quiet until the pane is running", () => {
 describe("status roles keep the status hues", () => {
   for (const [file, selector, hue] of STATUS) {
     it(`${file}: ${selector}`, () => {
-      const body = bodies(sheet(file), selector);
+      const body = bodies(cssOf(file), selector);
       expect(body, "selector not found").not.toBe("");
       expect(body).toContain(`var(${hue}`);
     });

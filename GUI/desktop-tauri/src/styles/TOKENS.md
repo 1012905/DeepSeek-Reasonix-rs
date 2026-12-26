@@ -332,7 +332,7 @@ of button only — a small one with the pill, a medium one with `--r-md`.
   reference the same number.
 - Tracking varies with size rather than staying constant: large sizes need the
   air between letters pulled back, small caps need it opened or the word packs
-  together. The Chinese tier is zeroed by `:lang(zh)` at the top of `app.css` —
+  together. The Chinese tier is zeroed by `:lang(zh)` at the top of `shell.css` —
   negative tracking squeezes a Han character's em box, not the air between
   letters.
 

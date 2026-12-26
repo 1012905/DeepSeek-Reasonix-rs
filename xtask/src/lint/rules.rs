@@ -17,7 +17,7 @@ const CODEOWNERS_PATH: &str = ".github/CODEOWNERS";
 const PROSE_WIDTH: usize = 500;
 /// The width unit a prose excess is reported in.
 const PROSE_UNIT: usize = 80;
-const LAYERED_SHEETS: [&str; 2] = ["app.css", "studio.css"];
+const LAYERED_SHEETS: [&str; 1] = ["studio.css"];
 /// A file's length tracks how many cases it covers, not how many concerns it
 /// carries; above this ceiling the file is doing more than one job.
 const MAX_FILE_LINES: usize = 1000;

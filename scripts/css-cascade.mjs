@@ -1,6 +1,6 @@
-// What this file proves: for every !important unit the xtask lint counts in
-// GUI/desktop-tauri/src/styles/{app,studio}.css, whether removing it changes the
-// cascade winner. Read-only: it edits no CSS, no baseline, and runs no Cargo.
+// What this file proves: for every !important unit the xtask lint counts in the
+// layered sheets it names, whether removing it changes the cascade winner.
+// Read-only: it edits no CSS, no baseline, and runs no Cargo.
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -587,6 +587,14 @@ export function buildRepoCascade() {
   return { sheets, notes, legacy, design };
 }
 
+// The sheets the lint charges for size are the sheets whose !important units it
+// counts, so the scope is read from that declaration instead of copied here.
+export function layeredSheets() {
+  const rules = readFileSync(path.join(repoRoot, "xtask", "src", "lint", "rules.rs"), "utf8");
+  const list = /const LAYERED_SHEETS: \[&str; \d+\] = \[([^\]]*)\]/.exec(rules)?.[1] ?? "";
+  return [...list.matchAll(/"([^"]+)"/g)].map((m) => path.join("src", "styles", m[1]));
+}
+
 // Every counted occurrence in one linted sheet, mapped to its declaration when
 // it is that declaration's effective trailing slot.
 export function extractUnits(relFile) {
@@ -620,10 +628,9 @@ export function extractUnits(relFile) {
 export function runRepo(opts = {}) {
   const { sheets, notes, legacy, design } = buildRepoCascade();
   const cascade = buildCascade(sheets);
-  const appUnits = extractUnits(path.join("src", "styles", "app.css")).units;
-  const studioUnits = extractUnits(path.join("src", "styles", "studio.css")).units;
+  const units = layeredSheets().flatMap((rel) => extractUnits(rel).units);
   const rows = [];
-  for (const unit of appUnits.concat(studioUnits)) {
+  for (const unit of units) {
     if (!unit.effective) {
       rows.push({
         file: unit.file,

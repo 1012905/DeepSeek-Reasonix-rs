@@ -1,0 +1,156 @@
+  .onb-chips { display: flex; flex-wrap: wrap; gap: 6px; width: 100% }
+  .onb-chip {
+    font: var(--w-reg) var(--fs-ui) var(--ui); color: rgb(255 255 255 / .62); cursor: pointer;
+    padding: 5px 12px; border-radius: var(--r-pill);
+    background: rgb(255 255 255 / .05); border: 1px solid rgb(255 255 255 / .12);
+    transition: color var(--t-line) var(--ease), border-color var(--t-line) var(--ease);
+  }
+  .onb-chip:hover { color: #fff; border-color: rgb(255 255 255 / .26) }
+  .onb-chip[aria-pressed="true"] {
+    color: #FFE0A0; background: rgb(221 161 68 / .13); border-color: rgb(221 161 68 / .55);
+  }
+  .onb-chip[data-custom] { border-style: dashed }
+
+  .onb-field .lb { font: var(--w-reg) var(--fs-meta) var(--mono); color: rgb(255 255 255 / .48); letter-spacing: var(--track-lead) }
+  .onb-pick .picker { display: block }
+
+  .onb-pick > .picker > button {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 9px 11px; border-radius: var(--r-sm); cursor: pointer;
+    font: var(--w-reg) var(--fs-ui) var(--mono); color: #fff; text-align: left;
+    background: rgb(255 255 255 / .05); border: 1px solid rgb(255 255 255 / .14);
+  }
+  .onb-pick > .picker > button::after {
+    content: ""; flex: none; width: 7px; height: 7px; margin-right: 1px;
+    border-right: 1.4px solid rgb(255 255 255 / .4); border-bottom: 1.4px solid rgb(255 255 255 / .4);
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .onb-pick > .picker > button:hover { border-color: rgb(255 255 255 / .26) }
+  .onb-pick > .picker > button[aria-expanded="true"] { border-color: rgb(221 161 68 / .55) }
+  .onb-pick[data-busy] { opacity: .45; pointer-events: none }
+
+  .onb-pick .menu {
+    background: #12151C; color: #fff;
+    border-color: rgb(255 255 255 / .14);
+    box-shadow: 0 18px 40px -14px rgb(0 0 0 / .7);
+  }
+  .onb-pick .mi .lb { color: rgb(255 255 255 / .92) }
+  .onb-pick .mi .ds, .onb-pick .mi .rt { color: rgb(255 255 255 / .5) }
+  .onb-pick .mi .dot { background: rgb(255 255 255 / .22) }
+  .onb-pick .mi[data-on] .dot, .onb-pick .mi[data-on] .rt { background: #DDA144; color: #FFE0A0 }
+  .onb-pick .mi[data-on] .rt { background: none }
+  .onb-pick .mi:hover, .onb-pick .mi[data-lead] { background: rgb(255 255 255 / .07) }
+  .onb-pick .mfind {
+    background: #12151C; color: #fff;
+    border-bottom-color: rgb(255 255 255 / .1);
+  }
+  .onb-pick .mfind::placeholder { color: rgb(255 255 255 / .3) }
+  .onb-pick .mnone { color: rgb(255 255 255 / .4) }
+  .onb-found {
+    width: 100%; display: grid; gap: 7px; padding: 11px 13px; text-align: left;
+    border-radius: var(--r-sm); background: rgb(255 255 255 / .05);
+    border: 1px solid rgb(255 255 255 / .14);
+  }
+  .onb-found-hd { display: flex; align-items: center; gap: 8px; font-size: var(--fs-ui); color: rgb(255 255 255 / .86) }
+  .onb-found-hd .tick { color: #52B87C; font-weight: var(--w-semi) }
+  .onb-found-hd .k { font: var(--w-reg) var(--fs-meta) var(--mono); color: rgb(255 255 255 / .36) }
+  .onb-why { margin: 0; font: var(--w-reg) var(--fs-ui)/1.65 var(--ui); color: rgb(255 255 255 / .5) }
+
+  .panes { position: relative; flex: 1; min-height: 0 }
+  .panes > .pane { transition: opacity var(--m-line) }
+  .panes[aria-busy="true"] > .pane[data-active] { opacity: .6; transition-delay: var(--t-card) }
+  .pane {
+    position: absolute; inset: 0; min-width: 0; min-height: 0;
+    display: flex; flex-direction: column;
+  }
+  .pane[data-off] { visibility: hidden; pointer-events: none; content-visibility: hidden }
+
+  .pane:not([data-off]) { view-transition-name: pane }
+  [data-vt="tab"] .pane:not([data-off]) .scroll[data-pane]:not([hidden]) { view-transition-name: tabbody }
+  [data-vt="tab"] .pane:has(> .pbody[data-dock]) > .scroll[data-pane="browser"] { view-transition-name: none }
+  [data-vt="tab"]::view-transition-old(tabbody) { animation: m-exit var(--t-line) var(--ease-in) both }
+  [data-vt="tab"]::view-transition-new(tabbody) { animation: m-card var(--m-card) both }
+      [data-vt="pane"]::view-transition-old(pane) { animation: m-exit var(--t-card) var(--ease-in) both }
+  [data-vt="pane"]::view-transition-new(pane) { animation: m-card var(--m-panel) both }
+
+  .panetabs {
+    position: relative;
+    flex: none; display: flex; align-items: stretch; gap: 2px;
+    padding: 8px 12px 0; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 82%, var(--page));
+    overflow-x: auto; scrollbar-width: none;
+  }
+  .panetabs::-webkit-scrollbar { display: none }
+
+  .ptab {
+    position: relative; flex: none; min-width: 132px; max-width: 216px;
+    display: flex; align-items: center; gap: 7px;
+    padding: 7px 8px 8px 11px; cursor: pointer; border-radius: var(--r-xs) var(--r-xs) 0 0;
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+    font: var(--w-med) var(--fs-ui) var(--ui); color: var(--faint); white-space: nowrap;
+    transition: color var(--m-line), background var(--m-line);
+  }
+  .ptab:hover { color: var(--text); background: var(--overlay) }
+  .ptab[aria-selected="true"] { color: var(--text); background: var(--surface); box-shadow: inset 0 1px 0 var(--border) }
+  .ptab:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
+  .ptab-nm { flex: 1; min-width: 4em; overflow: hidden; text-overflow: ellipsis }
+  .ptab-ws, .ptab-host { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis }
+  .ptab-ws { font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--ghost) }
+  .ptab-host { display: inline-flex; align-items: center; gap: 3px; font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--net) }
+  .ptab-host .studio-icon { width: 12px; height: 12px; opacity: .7 }
+  .ptab .pip { flex: none; background: var(--ghost) }
+
+  .ptab[data-run="running"] .pip { background: var(--net); animation: m-pulse var(--t-live) ease-in-out infinite }
+  @media (prefers-reduced-motion: reduce) { .ptab[data-run="running"] .pip { animation: none } }
+  .ptab[data-run="halt"] .pip { background: var(--accent-ink) }
+  .ptab[data-run="done"] .pip { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ok) }
+  .ptab:not([data-run="running"]) .pip[data-unread] { background: var(--accent-ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-ink) 28%, transparent) }
+  .ptab-x {
+    flex: none; width: 17px; height: 17px; display: grid; place-items: center;
+    border: 0; border-radius: var(--r-xs); background: transparent; color: var(--ghost);
+    font: var(--w-reg) var(--fs-ui)/1 var(--mono); cursor: pointer; opacity: 0; transition: opacity var(--m-line), color var(--m-line); margin-left: auto;
+  }
+  .ptab:hover .ptab-x, .ptab[aria-selected="true"] .ptab-x, .ptab-x:focus-visible { opacity: 1 }
+  .ptab-x:hover { color: var(--err) }
+
+  .panes-empty {
+    position: absolute; inset: 0;
+    display: grid; place-content: center; justify-items: center; gap: 10px;
+    text-align: center; color: var(--faint);
+    animation: m-card var(--t-card) var(--ease-out) both;
+  }
+  .panes-empty .mk { font: var(--w-reg) calc(30px * var(--fs-scale, 1))/1 var(--ui); color: var(--ghost); margin-bottom: 2px }
+  .panes-empty .t { margin: 0; font: var(--w-med) var(--fs-lead) var(--ui); color: var(--muted) }
+  .panes-empty .h { margin: 0 0 4px; font: var(--w-reg) var(--fs-ui)/1.6 var(--ui); color: var(--faint); max-width: 34ch }
+  .panes-empty button {
+    justify-self: center; padding: 7px 15px; border-radius: var(--r-pill);
+    border: 1px solid var(--border); background: var(--overlay); color: var(--text);
+    font: var(--w-med) var(--fs-ui) var(--ui); cursor: pointer;
+  }
+  .panes-empty button:hover { border-color: var(--faint) }
+
+  .wsnode { padding-bottom: 7px; padding-left: 12px }
+
+  .twist {
+    flex: none; width: 10px; height: 10px; display: grid; place-items: center;
+    border: 0; background: none; padding: 0; color: var(--ghost); cursor: pointer;
+  }
+  .twist svg {
+    width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round; transition: transform var(--t-card) var(--ease, ease);
+  }
+  .machrow[aria-expanded="true"] .twist svg, .rmtwsrow[aria-expanded="true"] .twist svg { transform: rotate(90deg) }
+  .twist:hover { color: var(--text) }
+
+  .wsdot { width: 5px; height: 5px; border-radius: 50%; background: var(--ghost); opacity: .45; grid-area: 1 / 2 }
+
+  .wsmeta {
+    display: flex; align-items: center; gap: 5px; min-width: 0;
+    font: var(--w-reg) var(--fs-micro)/1.25 var(--mono); color: var(--ghost); grid-area: 2 / 3; justify-self: start; margin-top: 1px;
+  }
+
+  .wsdel {
+    flex: none; width: 20px; height: 20px; display: grid; place-items: center;
+    border: 0; padding: 0; border-radius: var(--r-xs); cursor: pointer;
+    background: transparent; color: var(--faint);
+    transition: background var(--m-line), color var(--m-line);
+  }

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-const CSS = import.meta.glob("./app.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SHEETS = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 describe("the docked pane's grid", () => {
-  const css = Object.values(CSS)[0];
+  const css = SHEETS["./columns.css"]!;
   const rule = css.match(/\.pane:has\(> \.pbody\[data-dock\]\) \{\s*display: grid;\s*grid-template:([^;]*);/);
 
   it("is found", () => {

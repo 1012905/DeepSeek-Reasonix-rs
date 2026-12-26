@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-const SHEETS = import.meta.glob("./{app,studio,feedback,community,chart}.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const MOUNTED = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SHEET_TEXTS = Object.entries(MOUNTED).map(([file, text]) => [file.slice(2), text] as [string, string]);
+
+// Sheets whose bare status hue is outstanding debt: each is a text colour that
+// should read through its ink token. A name here hides a violation, so the list
+// only shrinks, and it is never widened to land a change.
+const DEBT = ["modelmenu", "peerthreads", "session-rename", "worktree-setup"];
+const SHEETS = SHEET_TEXTS.filter(([file]) => !DEBT.includes(file.replace(/\.css$/, "")));
 
 const GLYPHS = [
   /\.sym\b/, /\.rmark\b/, /\.mk\b/, /\.rc-tick\b/, /\.ic$/,
@@ -24,7 +31,7 @@ function offenders(css: string): string[] {
 
 describe("semantic hues read as text through their ink token", () => {
   it("never sets a text colour to a bare --warn, --ok or --err outside a glyph", () => {
-    for (const [file, css] of Object.entries(SHEETS)) {
+    for (const [file, css] of SHEETS) {
       expect(offenders(css), `${file}: use var(--warn-ink) / --ok-ink / --err-ink for text`).toEqual([]);
     }
   });

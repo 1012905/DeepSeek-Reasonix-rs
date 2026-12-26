@@ -1,0 +1,160 @@
+  .call > .c { min-width: 0; padding: var(--y-card) 0 }
+  .call:has(> .c > .out:empty) > .c { padding: var(--y-line) 0 }
+  .call:has(.nest, .ask) > .c { padding: var(--y-panel) 0 }
+
+  .call[data-k="net"] > .g .sym { color: var(--net); background: var(--net-wash) }
+  .call[data-k="deleg"] > .g .sym { color: var(--deleg); background: var(--deleg-wash) }
+  .call[data-k="write"] > .g .sym { color: var(--warn-ink); background: color-mix(in srgb, var(--warn) 14%, transparent) }
+  .call[data-k="ask"] > .g .sym { color: var(--accent-wash); background: var(--accent-ink) }
+  .call[data-k="mcp"] > .g .sym { color: var(--net); background: var(--net-wash) }
+  .call[data-k="mem"] > .g .sym { color: var(--deleg) }
+  .call[data-k="me"] > .g .sym { background: var(--text); color: var(--surface) }
+
+  .call[data-k="me"] { margin-top: 28px }
+  .call[data-k="me"]::before {
+    content: ""; grid-column: 1 / -1; height: 1px; margin-bottom: 12px; background: var(--hair);
+  }
+
+  .call[data-k="host"] > .g .sym {
+    background: none; color: var(--ok);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 38%, transparent);
+  }
+  .call[data-k="host"][data-lvl="warn"] > .g .sym {
+    color: var(--warn);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 38%, transparent);
+  }
+  .call[data-k="host"][data-lvl="err"] > .g .sym {
+    color: var(--err);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--err) 38%, transparent);
+  }
+  .call[data-k="host"] > .c .hl .nm { font-weight: var(--w-reg); color: var(--muted) }
+
+  .call[data-k="say"] > .g .sym { background: none; box-shadow: none; color: var(--text) }
+
+  .call[data-k="say"] > .g {
+    background: linear-gradient(color-mix(in srgb, var(--border) 88%, transparent) 0 0) no-repeat 50% 0 / 2px 16px;
+  }
+  .call[data-k="say"] > .c { padding: var(--y-say) 0 }
+
+  .call[data-k="say"] > .c > .out > .txt {
+    color: var(--text); line-height: 1.78; font-size: calc(var(--read) * 1.08);
+  }
+
+  .call:not([data-k="me"], [data-k="say"], [data-k="ask"]) > .c > .hl { flex-wrap: nowrap }
+
+  .enterbox[data-enter] :is(.term-l, .dl, .plan .s) { animation: m-fade var(--m-line) both }
+  .enterbox[data-enter] :is(.hits > *, .steps > *) { animation: m-card var(--m-card) both }
+
+  .enterbox { display: contents }
+  .enterbox[data-enter] > .call { animation: m-card var(--m-card) both }
+
+  .enterbox[data-enter] .nest-bd .call { animation: m-card var(--m-card) both }
+
+  .enterbox[data-enter] :is(.nest, .ask) { animation: m-panel var(--m-panel) both }
+
+        .nest, .ask { transform-origin: top }
+
+  .hl { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; transition: opacity var(--m-exit) }
+  .hl[data-swap] { opacity: 0 }
+  .enterbox[data-enter] .hl .cost { animation: m-panel var(--t-card) var(--ease-out) both }
+
+  .call > .g .sym {
+    transition: opacity var(--t-card) var(--ease-out), box-shadow var(--t-card) var(--ease-out);
+  }
+  .call > .g .sym[data-done] { animation: symdone var(--m-panel) }
+  @keyframes symdone { 0% { transform: scale(1) } 38% { transform: scale(.86) } 100% { transform: scale(1) } }
+  .hl .nm { font: var(--w-med) var(--fs-ui) var(--ui); color: var(--text) }
+
+  .call:not([data-k="net"], [data-k="write"], [data-k="ask"], [data-k="deleg"], [data-k="mcp"], [data-k="me"], [data-k="say"]) > .c .hl .nm { font-weight: var(--w-reg) }
+
+  .hl:empty { display: none }
+
+  .hl .nm + .tag, .hl .nm + .who, .hl .nm + .src { margin-left: -3px }
+  .hl .arg { margin-left: 3px; font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .hl .tag { font: var(--w-med) var(--fs-micro) var(--mono); letter-spacing: var(--track-cap); text-transform: uppercase; padding: 1.5px 5px; border-radius: var(--r-xs); color: var(--faint); background: var(--overlay) }
+
+  .hl .src {
+    font: var(--w-med) var(--fs-micro) var(--mono); letter-spacing: var(--track-cap); padding: 1.5px 6px;
+    border-radius: var(--r-xs); color: var(--net); background: var(--net-wash);
+  }
+
+  .hl .who {
+    font: var(--w-med) var(--fs-micro) var(--mono); letter-spacing: var(--track-cap); padding: 1.5px 6px;
+    border-radius: var(--r-xs); color: var(--label-agent); background: var(--label-agent-wash);
+  }
+
+  .cost { margin-left: auto; display: inline-flex; align-items: baseline; gap: 7px; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none }
+
+  .cost > span + span { color: var(--ghost) }
+  .cost > span + span::before {
+    content: "·"; margin-right: 7px; color: var(--hair); font-variant-numeric: normal;
+  }
+  .cost .hit { color: var(--ok-ink) }
+
+  .cost .live { color: var(--muted) }
+
+  .cost .took {
+    height: 3px; border-radius: var(--r-xs); flex: none; align-self: center;
+    background: color-mix(in srgb, var(--faint) 58%, transparent);
+  }
+
+  .shim {
+    color: var(--text);
+  }
+
+  .doing { font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .doing .d { color: var(--ghost) }
+
+  .stepctl { display: flex; gap: 5px; opacity: 0; transition: opacity var(--m-line); flex: none }
+  .call > .c:hover .stepctl, .call > .c:focus-within .stepctl { opacity: 1 }
+  .stepctl button {
+    position: relative; display: inline-flex; align-items: center; gap: 4px;
+    border: 0; background: var(--overlay); color: var(--faint); cursor: pointer;
+    font: var(--w-med) var(--fs-micro) var(--ui); padding: 4px 9px; border-radius: var(--r-sm); white-space: nowrap;
+  }
+.stepctl button::after { content: ""; position: absolute; inset: -5px -2px }
+  .stepctl button .studio-icon { width: 12px; height: 12px }
+  .stepctl button:hover { background: var(--border); color: var(--text) }
+  .stepctl button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+
+  .rewind { margin-left: auto }
+
+  .stepctl[data-open] { opacity: 1 }
+
+  .rewindmenu {
+    position: fixed; z-index: 60; min-width: 208px;
+    animation: m-card var(--m-line) both;
+  }
+
+  .await { display: flex; align-items: center; gap: 5px; padding: 4px 0; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--ghost) }
+  .await i { width: 4px; height: 4px; border-radius: 50%; background: var(--ghost); animation: bob 1.15s ease-in-out infinite }
+  .await i:nth-child(2) { animation-delay: .15s }
+  .await i:nth-child(3) { animation-delay: .3s }
+  .await .t { margin-left: 5px }
+  .await[data-retry] { color: var(--warn-ink) }
+  .await[data-retry] i { background: var(--warn) }
+  @keyframes bob { 0%, 100% { opacity: .22; transform: translateY(0) } 50% { opacity: 1; transform: translateY(-3px) } }
+
+  .think { margin-top: 5px }
+  .think > summary { display: flex; flex-direction: column; max-width: 100%; gap: 0 }
+  .thinking-preview { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 5px 0 0 14px; padding-left: 10px; border-left: 1px solid var(--hair); font: var(--w-reg) var(--fs-ui)/1.68 var(--ui); color: var(--faint) }
+  .think .tk {
+    margin-top: 5px; padding-left: 14px;
+    font: var(--w-reg) var(--fs-ui)/1.68 var(--ui); color: var(--faint); white-space: pre-wrap;
+  }
+  .think[open] > summary .fold { color: var(--faint) }
+
+  .think::details-content {
+    block-size: 0; overflow: hidden;
+    transition: block-size var(--t-card) var(--ease-out), content-visibility var(--t-card) allow-discrete;
+  }
+  .think[open]::details-content { block-size: auto }
+
+  .out { margin-top: 6px }
+
+  .call[data-k="me"] .out .txt {
+    color: var(--text); white-space: pre-wrap;
+    width: fit-content; max-width: 100%;
+    padding: 11px 13px; background: var(--raised); border-radius: var(--r-md);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  }

@@ -1,0 +1,196 @@
+  .wsconfirm {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 9px 8px 11px;
+    background: var(--overlay); border-left: 2px solid var(--accent);
+    animation: m-card var(--m-line) both;
+  }
+  .wsconfirm[data-wide] { flex-direction: column; align-items: stretch; gap: 6px }
+  .wsconfirm[data-wide] .wsconfirm-a { flex-wrap: wrap; justify-content: flex-end }
+  .wsconfirm-t { flex: 1; min-width: 0; display: grid; gap: 1px }
+  .wsconfirm-t .q {
+    font: var(--w-med) var(--fs-ui) var(--ui); color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .wsconfirm-t .h { font: var(--w-reg) var(--fs-micro) var(--ui); color: var(--ghost) }
+  .wsconfirm-a { flex: none; display: flex; gap: 4px }
+  .wsconfirm-a button {
+    padding: 4px 9px; border-radius: var(--r-xs); cursor: pointer;
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    font: var(--w-med) var(--fs-meta) var(--ui); white-space: nowrap;
+    transition: color var(--m-line), border-color var(--m-line), background var(--m-line);
+  }
+  .wsconfirm-a button:hover { color: var(--text); border-color: var(--faint) }
+  .wsconfirm-a button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+  .wsconfirm-a button[data-primary], .wsconfirm-a button[data-primary]:hover { border-color: var(--accent); background: var(--accent); color: var(--accent-fg) }
+  .wsconfirm-a button[data-danger] { color: var(--err-ink); border-color: color-mix(in srgb, var(--err) 45%, var(--border)) }
+  .wsconfirm-a button[data-danger]:hover { background: var(--err); border-color: var(--err); color: var(--err-fg) }
+
+  .ptab-in {
+    flex: 1; min-width: 0; padding: 1px 4px; border-radius: var(--r-xs);
+    border: 1px solid var(--accent); background: var(--page); color: var(--text);
+    font: var(--w-med) var(--fs-ui) var(--ui);
+  }
+  .ptab-in:focus { outline: none }
+
+  .tabmenu {
+    position: fixed; z-index: 60; min-width: 132px;
+    display: grid; padding: 4px; border-radius: var(--r-sm);
+    background: var(--float); border: 1px solid var(--border);
+    box-shadow: var(--shadow-float);
+    animation: m-card var(--m-line) both;
+  }
+  .tabmenu button {
+    padding: 6px 9px; border: 0; border-radius: var(--r-xs); background: none;
+    color: var(--muted); font: var(--w-reg) var(--fs-ui) var(--ui); text-align: left; cursor: pointer;
+  }
+  .tabmenu button:hover:not(:disabled) { background: var(--float-hi); color: var(--text) }
+  .tabmenu button:disabled { color: var(--ghost); cursor: default }
+
+  .tabconfirm {
+    position: fixed; z-index: 61; width: max-content; max-width: min(340px, 92vw);
+    display: flex; flex-direction: column; gap: 3px;
+    padding: 9px 11px 10px; border-radius: var(--r-sm);
+    background: var(--float); border: 1px solid var(--border);
+    box-shadow: var(--shadow-float);
+    animation: m-panel var(--m-card) both;
+  }
+    .tabconfirm .q { font: var(--w-med) var(--fs-ui) var(--ui); color: var(--text) }
+  .tabconfirm .h { font: var(--w-reg) var(--fs-meta)/1.55 var(--ui); color: var(--muted) }
+  .tabconfirm .a { display: flex; gap: 6px; margin-top: 6px; justify-content: flex-end }
+  .tabconfirm .a button {
+    padding: 4px 10px; border-radius: var(--r-xs); cursor: pointer;
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    font: var(--w-med) var(--fs-meta) var(--ui);
+  }
+  .tabconfirm .a button:hover { color: var(--text); border-color: var(--faint) }
+  .tabconfirm .a button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+  .tabconfirm .a button[data-danger] { color: var(--err-ink); border-color: color-mix(in srgb, var(--err) 45%, var(--border)) }
+  .tabconfirm .a button[data-danger]:hover { background: var(--err); border-color: var(--err); color: var(--err-fg) }
+
+  .ptab { user-select: none }
+  .ptab-in { user-select: text }
+
+  .mode.attach { padding-inline: 8px; color: var(--faint) }
+  .mode.attach:hover { color: var(--accent-ink) }
+
+  :root[data-bg] .prefs-sheet {
+    background: color-mix(in srgb, var(--float) 80%, transparent);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  }
+  :root[data-bg] .cpv-sheet {
+    background: color-mix(in srgb, var(--float) 80%, transparent);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  }
+  :root[data-bg] .cpv-hd { background: color-mix(in srgb, var(--surface) 34%, transparent) }
+  :root[data-bg] .prefs-hd,
+  :root[data-bg] .prefs-nav { background: color-mix(in srgb, var(--surface) 34%, transparent) }
+
+  .block[data-b="ctx"] .lbl { display: flex; align-items: baseline; gap: 8px }
+  .block[data-b="ctx"] .lbl .n { margin-left: auto; font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--ghost) }
+
+  .ctxnote { margin: 5px 0 0; font: var(--w-reg) var(--fs-meta)/1.5 var(--ui); color: var(--faint) }
+  .ctxnote[data-lvl="warn"] { color: var(--warn-ink) }
+
+  .drow .v .ctxq { display: inline }
+
+  .block[data-b="ctx"] > .drow:first-of-type .v .ctxq {
+    font: var(--w-semi) var(--fs-display)/1.1 var(--mono);
+    font-variant-numeric: tabular-nums; letter-spacing: -.01em;
+  }
+  .block[data-b="ctx"] .ctxbar { height: 10px; margin-top: 10px }
+
+  .drow .v .ctxq em { font-style: normal; margin-left: 7px; color: var(--ghost) }
+  .ctxden {
+    padding: 0; border: 0; background: none; cursor: pointer;
+    font: inherit; color: inherit; letter-spacing: inherit;
+    border-bottom: 1px dashed var(--faint); transition: color var(--m-line), border-color var(--m-line);
+  }
+  .ctxden:hover, .ctxden[aria-expanded="true"] { color: var(--accent-ink); border-bottom-color: var(--accent) }
+
+  .ctxwin { margin-top: 7px }
+
+  .ctxfold { margin-top: 7px; display: grid; gap: 5px }
+  .ctxfold .ctxnote { margin: 0 }
+
+  .ctxfold .ctxfine { margin: 0; font: var(--w-reg) var(--fs-micro)/1.45 var(--ui); color: var(--ghost) }
+  .ctxwin .r { display: flex; gap: 6px }
+  .ctxwin input {
+    flex: 1 1 auto; min-width: 0; padding: 4px 7px;
+    border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--surface); color: var(--text);
+    font: var(--w-reg) var(--fs-ui) var(--mono); font-variant-numeric: tabular-nums;
+  }
+  .ctxwin input:focus-visible { outline: none; border-color: var(--accent) }
+  .ctxwin button {
+    flex: none; padding: 4px 11px; border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--overlay); color: var(--text); font: var(--w-med) var(--fs-meta) var(--ui); cursor: pointer;
+    transition: background var(--m-line), color var(--m-line), border-color var(--m-line);
+  }
+  .ctxwin button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink) }
+  .ctxwin button:disabled { color: var(--ghost); cursor: default }
+
+  .ctxbar {
+    position: relative; display: flex; gap: 2px; height: 6px; margin-top: 7px;
+    border-radius: var(--r-md); background: var(--overlay); overflow: visible; cursor: default;
+  }
+  .ctxbar > i {
+    height: 100%; min-width: 2px; transition: width var(--m-panel) ;
+    border-radius: var(--r-xs);
+  }
+  .ctxbar > i:first-child { border-radius: var(--r-md) var(--r-xs) var(--r-xs) var(--r-md) }
+  .ctxbar > i:last-of-type { border-radius: var(--r-xs) var(--r-md) var(--r-md) var(--r-xs) }
+  .ctxbar > i[data-p="system"] { background: var(--cat-1) }
+  .ctxbar > i[data-p="tools"] { background: var(--cat-2) }
+  .ctxbar > i[data-p="user"] { background: var(--cat-3) }
+  .ctxbar > i[data-p="reply"] { background: var(--cat-4) }
+  .ctxbar > i[data-p="output"] { background: var(--cat-5) }
+
+  .ctxbar[data-press="near"] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent) }
+  .ctxbar[data-press="soon"] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 58%, transparent) }
+  .ctxnote[data-press] { color: var(--accent-ink) }
+
+  .ctxcap { margin-top: 9px }
+  .ctxcap .drow .k, .ctxcap .drow .v { color: var(--ghost) }
+  .ctxcapbar {
+    position: relative; height: 3px; margin-top: 4px; border-radius: var(--r-md);
+    background: var(--overlay);
+  }
+  .ctxcapbar > i {
+    display: block; height: 100%; border-radius: var(--r-md);
+    background: var(--faint); transition: width var(--m-panel) ;
+  }
+
+  .ctxcapbar > b {
+    position: absolute; top: -2px; bottom: -2px; width: 1.5px; margin-left: -0.75px;
+    background: var(--text); transition: left var(--m-panel), width var(--m-line), top var(--m-line), bottom var(--m-line);
+  }
+
+  .ctxcapbar[data-live] > b {
+    top: -5px; bottom: -5px; width: 3px; margin-left: -1.5px;
+    border-radius: 1.5px; transition: none;
+  }
+  .ctxcapbar:has(.ctxslide:focus-visible) > b {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+
+  .ctxslide {
+    position: absolute; left: -4px; right: -4px; top: -9px; height: 21px;
+    margin: 0; padding: 0; width: auto; appearance: none; background: none;
+    cursor: ew-resize;
+  }
+  .ctxslide:focus-visible { outline: none }
+  .ctxslide::-webkit-slider-runnable-track { height: 21px; background: none }
+  .ctxslide::-webkit-slider-thumb { appearance: none; width: 18px; height: 21px; background: none }
+  .ctxslide:disabled { cursor: default }
+
+  .ctxwhy { margin: 6px 0 0; font: var(--w-reg) var(--fs-micro)/1.5 var(--ui); color: var(--ghost) }
+
+  .ctxlg { display: grid; gap: 4px }
+  .ctxlg .r { display: flex; align-items: center; gap: 8px; font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--muted) }
+  .ctxlg .r i { width: 8px; height: 8px; border-radius: 2px; flex: none }
+  .ctxlg .r i[data-p="system"] { background: var(--cat-1) }
+  .ctxlg .r i[data-p="tools"] { background: var(--cat-2) }
+  .ctxlg .r i[data-p="user"] { background: var(--cat-3) }
+  .ctxlg .r i[data-p="reply"] { background: var(--cat-4) }
+  .ctxlg .r i[data-p="output"] { background: var(--cat-5) }
+  .ctxlg .r em { font: var(--w-reg) var(--fs-micro) var(--mono); font-style: normal; color: var(--ghost) }

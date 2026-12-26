@@ -1,0 +1,150 @@
+  .slotrail {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 4px 5px 6px; max-height: 84px; overflow-y: auto;
+  }
+  .slotrail .xview { flex-direction: row; align-items: center; gap: 8px }
+
+  .slotted { position: relative; display: flex; align-items: center; gap: 6px }
+  .movegrip {
+    flex: none; padding: 0 4px; border: 0; background: none; cursor: pointer;
+    color: transparent; font: var(--w-reg) var(--fs-ui) var(--ui); line-height: 1; transition: color var(--m-line);
+  }
+  .slotted:hover .movegrip, .movegrip:focus-visible { color: var(--ghost) }
+  .movegrip:hover { color: var(--muted) }
+  .movemenu {
+    position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 30;
+    display: flex; flex-direction: column; min-width: 132px; padding: 4px;
+    border: 1px solid var(--border); border-radius: var(--r-sm);
+    background: var(--float); box-shadow: var(--shadow-float);
+    transition: opacity var(--t-card) var(--ease-out), transform var(--t-card) var(--ease-out), display var(--t-card) allow-discrete;
+  }
+  .movemenu[hidden] {
+    display: none; opacity: 0; pointer-events: none;
+    transform: translateY(-4px) scaleY(.985);
+  }
+  @starting-style {
+    .movemenu:not([hidden]) { opacity: 0; transform: translateY(-4px) scaleY(.985) }
+  }
+  .movemenu .who { padding: 3px 8px 5px; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--ghost) }
+  .movemenu button {
+    padding: 5px 8px; border: 0; border-radius: var(--r-xs); background: none;
+    color: var(--muted); font: var(--w-reg) var(--fs-ui) var(--ui); text-align: left; cursor: pointer;
+  }
+  .movemenu button:hover { background: var(--float-hi); color: var(--text) }
+  .movemenu button[aria-checked="true"] { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text) }
+
+  .drawnby { margin-top: 6px; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost) }
+
+  .oobe {
+    position: fixed; inset: 0; z-index: 90; overflow: hidden;
+    background: #05060A; color: #fff; isolation: isolate;
+    display: grid; grid-template-rows: auto auto; justify-items: center;
+    align-content: safe center; row-gap: 30px; padding-block: 26px;
+    overflow: hidden auto;
+  }
+  .oobe[data-leaving] { animation: oobeout var(--m-panel) forwards }
+  @keyframes oobeout { to { opacity: 0; visibility: hidden } }
+
+  .oobe-glow {
+    position: fixed; border-radius: 50%; pointer-events: none; z-index: 0;
+    filter: blur(80px); will-change: transform;
+  }
+  .oobe-glow.g1 { width: 46%; aspect-ratio: 1; left: 4%; top: -12%;
+    background: radial-gradient(circle, rgba(221,161,68,.62), transparent 68%) }
+  .oobe-glow.g2 { width: 52%; aspect-ratio: 1; right: -6%; top: 18%;
+    background: radial-gradient(circle, rgba(66,102,214,.55), transparent 68%) }
+  .oobe-glow.g3 { width: 40%; aspect-ratio: 1; left: 22%; bottom: -18%;
+    background: radial-gradient(circle, rgba(62,169,186,.42), transparent 70%) }
+  .oobe[data-play] .g1 { animation: drift1 24s ease-in-out infinite }
+  .oobe[data-play] .g2 { animation: drift2 30s ease-in-out infinite }
+  .oobe[data-play] .g3 { animation: drift3 27s ease-in-out infinite }
+  @keyframes drift1 { 0%,100% { transform: translate(0,0) scale(1) }   50% { transform: translate(14%,16%) scale(1.22) } }
+  @keyframes drift2 { 0%,100% { transform: translate(0,0) scale(1.1) } 50% { transform: translate(-16%,-12%) scale(.92) } }
+  @keyframes drift3 { 0%,100% { transform: translate(0,0) scale(.95) } 50% { transform: translate(10%,-18%) scale(1.18) } }
+
+  .oobe-vig {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 45%, transparent 30%, rgba(3,4,7,.72) 100%);
+  }
+  .oobe-scene {
+    position: relative; z-index: 2; display: grid; place-items: center;
+    text-align: center; padding: 0 40px; width: 100%;
+  }
+
+  .oobe-lockup { display: grid; justify-items: center; }
+  .oobe-mark {
+    display: block; margin: 0 auto; width: 300px; aspect-ratio: 1692.66 / 392.25;
+    filter: drop-shadow(0 0 18px rgb(1 83 229 / .45));
+  }
+  .oobe[data-play] .oobe-mark {
+    opacity: 0;
+    animation: oobebrand .9s var(--ease-out) var(--t-panel) forwards, oobelume 1.6s ease-in-out 1.25s forwards;
+  }
+  @keyframes oobelume {
+    0% { filter: drop-shadow(0 0 5px rgb(255 215 130 / .9)) brightness(1.45) }
+    32% { filter: drop-shadow(0 0 26px rgb(255 233 184 / .85)) brightness(1.25) }
+    100% { filter: drop-shadow(0 0 18px rgb(1 83 229 / .45)) brightness(1) }
+  }
+
+  .oobe-brand {
+    margin: 16px 0 0; font: var(--w-med) var(--fs-display)/1 var(--mono); letter-spacing: .21em;
+    text-transform: uppercase; white-space: nowrap;
+    color: rgb(255 255 255 / .72);
+  }
+
+  .oobe-sub {
+    margin: 14px 0 0; font: var(--w-reg) var(--fs-ui) var(--mono); letter-spacing: .01em;
+    color: rgb(255 255 255 / .48);
+  }
+  .oobe[data-play] .oobe-brand {
+    opacity: 0;
+    animation: oobebrand .9s var(--ease-out) 1.5s forwards;
+  }
+  .oobe[data-play] .oobe-sub { opacity: 0; animation: m-card .8s var(--ease-out) 2.1s forwards }
+  @keyframes oobebrand { from { opacity: 0; transform: translateY(10px); filter: blur(6px) }
+                         to { opacity: 1; transform: none; filter: none } }
+
+  .oobe-lines { position: relative; height: 96px; width: 100%; margin-top: 4px }
+  .oobe-line { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0 }
+  .oobe-line b { display: block; font: var(--w-reg) calc(30px * var(--fs-scale, 1))/1.35 var(--ui); color: #fff }
+  .oobe-line span { display: block; margin-top: 12px; max-width: 40ch;
+                    font: var(--w-reg) var(--fs-lead)/1.7 var(--ui); color: rgb(255 255 255 / .5) }
+  .oobe[data-play] .l1 { animation: oobesay 2.6s var(--ease-out) 4s forwards }
+  .oobe[data-play] .l2 { animation: oobesay 2.6s var(--ease-out) 6s forwards }
+  .oobe[data-play] .l3 { animation: oobesay 2.4s var(--ease-out) 8s forwards }
+  @keyframes oobesay { 0% { opacity: 0; transform: translateY(12px); filter: blur(4px) }
+                       18%,72% { opacity: 1; transform: none; filter: none }
+                       100% { opacity: 0; transform: translateY(-10px); filter: blur(3px) } }
+
+  .oobe[data-play][data-held] .oobe-scene { animation: oobecollapse .85s var(--ease-out) 9.6s forwards }
+  .oobe[data-play][data-held] .oobe-lines { animation: oobeshrink .85s var(--ease-out) 9.6s forwards }
+  @keyframes oobecollapse { to { transform: translateY(calc(-14vh / var(--zoom, 1))) scale(.62); opacity: .96 } }
+  @keyframes oobeshrink { to { height: 0; opacity: 0 } }
+
+  .oobe:not([data-play])[data-held] .oobe-scene { transform: translateY(calc(-14vh / var(--zoom, 1))) scale(.62) }
+  .oobe:not([data-play])[data-held] .oobe-lines { height: 0; opacity: 0 }
+
+  .oobe-prog {
+    position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 2;
+    width: 148px; height: 2px; border-radius: var(--r-sm); background: rgb(255 255 255 / .1); overflow: hidden;
+  }
+  .oobe-prog i { display: block; height: 100%; width: 0; border-radius: var(--r-sm);
+                 background: linear-gradient(90deg, rgba(221,161,68,.35), #FFE0A0) }
+  .oobe[data-play] .oobe-prog i { animation: oobefill 9.4s linear forwards }
+  .oobe[data-play] .oobe-prog,
+  .oobe[data-play] .oobe-skip { animation: oobegone var(--m-panel) 9.5s forwards }
+  @keyframes oobefill { to { width: 100% } }
+  @keyframes oobegone { to { opacity: 0; visibility: hidden } }
+  .oobe-skip { position: absolute; right: 18px; bottom: 16px; z-index: 3;
+               font: var(--w-reg) var(--fs-meta) var(--mono); color: rgb(255 255 255 / .56) }
+
+  @media (prefers-reduced-motion: reduce) {
+    .oobe[data-play] .oobe-mark, .oobe[data-play] .oobe-brand, .oobe[data-play] .oobe-sub { opacity: 1 }
+    .oobe[data-play] .oobe-mark { filter: drop-shadow(0 0 18px rgb(1 83 229 / .45)) }
+    .oobe[data-play][data-held] .oobe-scene { transform: translateY(calc(-14vh / var(--zoom, 1))) scale(.62) }
+    .oobe[data-play][data-held] .oobe-lines { height: 0; opacity: 0 }
+    .oobe[data-play][data-held] .onb { opacity: 1 }
+  }
+  [data-fold~="scene"] .oobe-mark { width: 240px }
+  [data-fold~="scene"] .oobe-brand { font-size: var(--fs-title) }
+  [data-fold~="scene"] .oobe-line b { font-size: var(--fs-display) }

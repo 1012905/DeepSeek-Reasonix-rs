@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-const CSS = import.meta.glob("./app.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SHEETS = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const LEGACY = Object.values(SHEETS).join("\n");
 
 // `.cols` names four tracks and the window has three panels to put in them, so
 // the fourth is only ever as wide as something mounted in it asks for. It was
@@ -10,7 +11,7 @@ const CSS = import.meta.glob("./app.css", { query: "?raw", import: "default", ea
 // longer existed anywhere, and the workbench lost that much of the window every
 // time the browser was opened.
 describe("the shell reserves a column only for a panel that mounts in it", () => {
-  const css = Object.values(CSS)[0];
+  const css = LEGACY;
 
   it("closes the side track by default", () => {
     // The rule that names the tracks, not whichever `.app` block comes first.

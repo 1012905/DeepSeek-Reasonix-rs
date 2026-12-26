@@ -1,0 +1,150 @@
+  .devicebar[data-down] { background: color-mix(in srgb, var(--ghost) 12%, var(--page)) }
+  .devicebar[data-down] > i { background: var(--ghost) }
+  .devicebar .db-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .devicebar > small { flex: none; color: var(--faint); font: var(--w-reg) var(--fs-micro)/1 var(--ui) }
+  .devicebar > button {
+    flex: none; margin-left: auto; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--r-pill);
+    background: var(--surface); color: var(--muted); cursor: pointer; font: var(--w-med) var(--fs-micro)/1 var(--ui);
+  }
+  .devicebar > button:hover, .devicebar > button[data-armed] { color: var(--err-ink); border-color: color-mix(in srgb, var(--err) 45%, var(--border)) }
+  .phone-action[aria-expanded="true"] { background: var(--overlay); color: var(--text) }
+  .phonecard {
+    position: absolute; top: calc(100% + 8px); right: 0; z-index: 60;
+    width: min(318px, calc(100vw - 24px)); max-height: calc(100dvh - var(--chrome-h, 45px) - 24px); overflow: auto;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; padding: 13px;
+    border: 1px solid var(--border); border-radius: var(--r-md);
+    background: var(--raised); box-shadow: 0 20px 50px -20px var(--shade);
+    color: var(--faint); font: var(--w-med) var(--fs-meta)/1.4 var(--ui); cursor: default; text-align: left;
+    animation: m-panel var(--t-card, .14s) var(--ease-out, ease-out) both;
+  }
+    .phonecard > header {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  .phonecard > header > span { display: grid; gap: 3px; min-width: 0 }
+  .phonecard > header b { color: var(--text); font: var(--w-semi) var(--fs-ui)/1.3 var(--ui) }
+  .phonecard > header small { color: var(--ghost); font: var(--w-reg) var(--fs-micro)/1.45 var(--ui) }
+  .pc-code { display: grid; justify-items: center; gap: 7px; padding-top: 2px }
+  .pc-code[data-cloud] { padding: 10px 8px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--net) 9%, transparent) }
+  .pc-code img {
+    width: 148px; height: 148px; padding: 8px; box-sizing: content-box;
+    border: 1px solid var(--hair); border-radius: var(--r-sm); background: #fff; image-rendering: pixelated;
+  }
+  .pc-when { color: var(--muted); font: var(--w-med) var(--fs-meta)/1 var(--ui) }
+  .pc-acts { display: flex; align-items: center; gap: 9px }
+  .pc-acts > i { width: 1px; height: 10px; background: var(--border) }
+  .pc-acts button, .pc-mint, .pc-dev button {
+    padding: 2px 0; border: 0; background: none; cursor: pointer;
+    color: var(--muted); font: var(--w-med) var(--fs-meta)/1 var(--ui);
+  }
+  .pc-acts button:hover, .pc-mint:hover { color: var(--text) }
+  .pc-acts button:disabled, .pc-mint:disabled { opacity: .5; cursor: default }
+  .pc-row {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px;
+    padding-top: 10px; border-top: 1px solid var(--border);
+  }
+  .pc-row > span { color: var(--ghost) }
+  .pc-row select { flex: 1 }
+  .phonecard > section { display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--border) }
+  .pc-hd { display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 2px }
+  .pc-hd > span { display: grid; gap: 3px; min-width: 0 }
+  .pc-hd b { color: var(--text); font: var(--w-semi) var(--fs-meta)/1 var(--ui) }
+  .pc-hd span small { color: var(--ghost); font: var(--w-reg) var(--fs-micro)/1.3 var(--ui) }
+  .pc-hd small { color: var(--ghost); font: var(--w-reg) var(--fs-micro)/1 var(--mono) }
+  .pc-dev {
+    min-height: 24px; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+    padding: 0 5px; border-radius: var(--r-xs);
+  }
+  .pc-dev:hover { background: var(--overlay) }
+  .pc-dev > i { width: 6px; height: 6px; border-radius: 50%; background: var(--ghost); opacity: .6 }
+  .pc-dev[data-online] > i { background: var(--net); opacity: 1 }
+  .pc-dev > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted) }
+  .pc-dev > small { color: var(--ghost); font: var(--w-reg) var(--fs-micro)/1 var(--mono) }
+  .pc-dev button { color: var(--ghost); font-size: var(--fs-micro) }
+  .pc-dev button:hover, .pc-dev button[data-armed] { color: var(--err-ink) }
+  .pc-dev button[data-armed] { font-weight: var(--w-semi) }
+  .phonecard > section > p { margin: 0; padding: 2px 5px; color: var(--ghost) }
+  .pc-err { margin: 0; color: var(--err-ink); font: var(--w-reg) var(--fs-micro)/1.5 var(--ui); word-break: break-word }
+  .pc-note { margin: 0; padding-top: 10px; border-top: 1px solid var(--border); color: var(--ghost); font: var(--w-reg) var(--fs-micro)/1.5 var(--ui) }
+  [data-fold~="scene"] .phonecard { position: fixed; top: calc(var(--chrome-h, 45px) + 6px); right: 12px; left: 12px; width: auto }
+  .share .rmtf { margin-top: 10px }
+  .shareopen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px }
+  .shareopen .rmtadd { margin-top: 0; justify-self: start }
+  .shareqr { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap }
+  .shareqr img {
+    flex: none; width: 184px; height: 184px; padding: 8px; box-sizing: content-box;
+    background: #fff; border: 1px solid var(--border); border-radius: var(--r-sm);
+    image-rendering: pixelated;
+  }
+  .sharehow { display: grid; gap: 6px; flex: 1; min-width: 22ch }
+  .sharehow .lb { font: var(--w-med) var(--fs-ui) var(--ui); color: var(--text) }
+  .sharehow .ds { font: var(--w-reg) var(--fs-meta)/1.6 var(--ui); color: var(--faint) }
+  .sharehow .sharecopy { border: 0; background: none; padding: 2px 4px; cursor: pointer; font: var(--w-med) var(--fs-meta) var(--ui); color: var(--accent-ink) }
+  .sharehow .sharecopy:hover { text-decoration: underline }
+  .sharehow code { font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--muted); overflow-wrap: anywhere }
+  .sharedevs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px }
+  .sharedev { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 2px; border-top: 1px solid var(--hair) }
+  .sharedev .nm {
+    flex: 1 1 18ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--text);
+  }
+  .sharedev .st { flex: none; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint) }
+  .sharedev .rmtlnk {
+    flex: none; border: 0; background: none; cursor: pointer; padding: 0 2px;
+    font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint);
+  }
+  .sharedev .rmtlnk:hover { color: var(--err-ink) }
+  .sharedev .rmtconfirm { flex: 1 1 100%; margin: 0 }
+  .sharewarn {
+    margin: 0; padding: 8px 10px; border-left: 2px solid var(--warn);
+    font: var(--w-reg) var(--fs-meta)/1.6 var(--ui); color: var(--muted); max-width: 64ch;
+  }
+
+  .find .ntimes {
+    margin-left: 6px; padding: 0 5px; border-radius: var(--r-pill);
+    background: var(--overlay); color: var(--faint);
+    font: var(--w-reg) var(--fs-micro) var(--mono);
+  }
+
+  .rmts { margin-top: 8px }
+  .rmt { padding-bottom: 2px }
+
+  .rmt + .rmt, .rail .scroll > .rmt:first-of-type { margin-top: 20px }
+
+  .machrow {
+    display: grid; gap: 0 7px; align-items: center;
+    grid-template-columns: 10px 6px minmax(0, 1fr) auto;
+    padding: 6px 6px 7px 6px; border-radius: var(--r-sm); cursor: pointer;
+    font: var(--w-med) var(--fs-ui) var(--ui); color: var(--muted);
+    transition: background var(--m-line), color var(--m-line);
+  }
+  .machrow:hover { background: var(--overlay); color: var(--text) }
+  .machrow .twist { grid-area: 1 / 1 }
+  .rmtpip { grid-area: 1 / 2 }
+  .rmtname { grid-area: 1 / 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+  .rmttarget {
+    grid-area: 2 / 3; justify-self: start; margin-top: 1px; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--w-reg) var(--fs-micro)/1.25 var(--mono); color: var(--ghost);
+  }
+  .rmtsub {
+    grid-area: 2 / 4; justify-self: end; margin-top: 1px; flex: none;
+    font: var(--w-reg) var(--fs-micro)/1.25 var(--ui); color: var(--ghost);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 96px;
+  }
+
+  .rmtpip { width: 6px; height: 6px; border-radius: 50%; background: var(--ghost); flex: none }
+
+  .machrow[data-here] .rmtpip { background: none; box-shadow: inset 0 0 0 1.5px var(--faint) }
+  .rmt[data-state="connected"] .rmtpip, .rmtrow[data-state="connected"] .rmtpip { background: var(--net) }
+  .rmt[data-state="connecting"] .rmtpip,
+  .rmtrow[data-state="connecting"] .rmtpip,
+  .rmt[data-state="reconnecting"] .rmtpip,
+  .rmtrow[data-state="reconnecting"] .rmtpip {
+    background: var(--accent-ink);
+  }
+  .rmt[data-state="degraded"] .rmtpip, .rmtrow[data-state="degraded"] .rmtpip { background: var(--warn) }
+  .rmt[data-state="stopped"] .rmtpip, .rmtrow[data-state="stopped"] .rmtpip { background: var(--err) }
+  .rmt[data-state="connected"] .rmtname,
+  .rmt[data-state="degraded"] .rmtname { color: var(--text) }

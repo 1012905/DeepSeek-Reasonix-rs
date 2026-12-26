@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-const CSS = import.meta.glob("./app.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SHEETS = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 // A docked panel reaches the bottom of the window only as a child of the pane:
 // inside the body it stops at the composer's top edge and leaves the rest of
 // that row empty. Both halves are read here because either one alone is a panel
 // that stops short — the grid, and the column that spans the two rows.
 describe("a docked browser panel spans the composer's row", () => {
-  const css = Object.values(CSS)[0];
+  const css = Object.values(SHEETS).join("\n");
 
   it("turns the pane into a grid while the pages are docked", () => {
     expect(css, "no docked-pane grid rule found; this file matches nothing")

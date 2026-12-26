@@ -1,0 +1,148 @@
+  .app[data-rail="off"] { --rail-w: 0px }
+  .app[data-side="on"] { --side-w: var(--side-open) }
+
+  .app[data-drag] { transition: none }
+  .app[data-drag="pointer"] { user-select: none; cursor: col-resize }
+  .app[data-drag="pointer"] * { cursor: col-resize }
+
+  .cols { flex: 1; display: grid; grid-template-columns: var(--nav-w) var(--rail-w) minmax(0, 1fr) var(--side-w); min-height: 0 }
+  .rail, .side { overflow: hidden }
+  [data-rail="off"] .rail { border-right: 0 }
+  .app:not([data-side="on"]) .side { border-left: 0 }
+
+  .rail > * { width: var(--rail-open); flex: none }
+  .side > * { width: var(--side-open) }
+  .rail > .scroll, .side > .scroll { flex: 1 }
+  .rail, .side { transition: opacity var(--m-card) var(--m-step) }
+  [data-rail="off"] .rail, .app:not([data-side="on"]) .side { opacity: 0; transition: opacity var(--m-exit) }
+
+  .gutter {
+    position: absolute; top: 0; bottom: 0; width: 7px; z-index: 5;
+    cursor: col-resize; touch-action: none;
+  }
+  .gutter-l { left: -1px; z-index: 13 }
+  .gutter-r { right: -6px }
+  .gutter::after {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px;
+    background: var(--faint); opacity: 0;
+    transform: translateX(var(--over, 0px));
+    transition: opacity var(--m-line) var(--t-line), transform var(--t-panel) var(--ease-spring);
+  }
+  .gutter:hover::after { opacity: .55; transition-delay: 0s }
+
+  .gutter:focus-visible::after { opacity: .7; transition-delay: 0s }
+
+  .gutter[data-on]::after { opacity: .9; transition-delay: 0s; transition-duration: var(--t-line), 0s }
+  .gutter[data-edge]::after { animation: edgebump var(--m-card) }
+  @keyframes edgebump { 0%, 100% { transform: none } 40% { transform: translateX(var(--bump, 0px)) } }
+  .gutter:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; border-radius: var(--r-xs) }
+
+  [data-rail="off"] .gutter-l { left: 0 }
+  .gutter-r[data-shut] { right: 0 }
+
+  .scroll { flex: 1; overflow: auto; min-height: 0 }
+
+  .ovf {
+    position: fixed; z-index: 70;
+    max-width: min(52ch, calc(100vw - 24px));
+    max-height: min(calc(30vh / var(--zoom, 1)), 220px);
+    padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
+    background: var(--float); box-shadow: var(--shadow-float); color: var(--text);
+    font: var(--w-reg) var(--fs-ui)/1.65 var(--mono);
+    overflow: auto; overscroll-behavior: contain;
+    white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+    animation: m-card var(--m-line) both;
+  }
+
+  [data-cut] { cursor: help }
+  [data-cut]:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: var(--r-xs) }
+
+  .lbl { display: flex; align-items: baseline; gap: 9px; font: var(--w-med) var(--fs-micro) var(--ui); letter-spacing: var(--track-cap); text-transform: uppercase; color: var(--ghost) }
+  .lbl .c { margin-left: auto; letter-spacing: 0; font-variant-numeric: tabular-nums }
+
+  .rail { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0 }
+
+  .railscroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden }
+  .ws:hover { background: var(--overlay) }
+  .ws:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px }
+  .ws[aria-selected="true"] { background: var(--overlay); border-left-color: var(--brand) }
+  .ws[aria-selected="true"][data-s="awaiting"] { border-left-color: var(--accent) }
+
+  .ws .goal { padding-right: 22px; display: flex; align-items: baseline; gap: 7px; font: var(--w-med) var(--fs-ui)/1.45 var(--ui); color: var(--muted) }
+  .ws[data-confirm] .goal { padding-right: 82px }
+  .ws .goal > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .ws[aria-selected="true"] .goal { color: var(--text) }
+  .ws .pip { margin-top: 6px }
+  .ws[data-s="awaiting"] .pip { background: var(--accent-ink) }
+  .ws[data-s="running"] .pip { background: var(--net) }
+  .ws[data-s="done"] .pip { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ok) }
+  .ws .meta { margin-top: 3px; padding-left: 13px; display: flex; gap: 8px; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden }
+  .ws[data-s="awaiting"] .meta .st { color: var(--accent-ink) }
+  .ws .meta .cost { margin-left: auto; font-variant-numeric: tabular-nums }
+  .ws .meta .loc { color: var(--ok-ink) }
+  .ws { position: relative;
+    display: block; width: 100%; text-align: left; background: none; border: 0;
+    border-left: 2px solid transparent; padding: 8px 12px 9px 11px; cursor: pointer;
+    font: inherit; color: inherit; transition: background var(--m-line) }
+  .wsdel {
+    position: absolute; top: 7px; right: 7px; width: 17px; height: 17px;
+    display: grid; place-items: center; border: 0; border-radius: var(--r-xs);
+    background: var(--overlay); color: var(--ghost); font: var(--w-reg) var(--fs-ui)/1 var(--ui);
+    cursor: pointer; opacity: 0; transition: opacity var(--m-line), background var(--m-line), color var(--m-line);
+  }
+  .ws:hover .wsdel, .wsdel:focus-visible { opacity: 1 }
+  .ws[data-confirm] .wsdel { opacity: 1; width: auto; padding: 0 6px; font: var(--w-med) var(--fs-micro) var(--ui); color: var(--err-ink); background: color-mix(in srgb, var(--err) 15%, transparent) }
+
+  .ws[data-stop] { background: var(--accent-wash) }
+  .ws[data-stop] .meta .st { color: var(--accent-ink) }
+  .ws[data-gone] {
+    height: 0; opacity: 0; padding-block: 0; overflow: hidden;
+    transition: height var(--t-card) var(--ease-in), opacity var(--m-line), padding var(--t-card) var(--ease-in);
+  }
+
+  .ws .where { display: none }
+  .ws[aria-selected="true"] .where {
+    display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-left: 13px;
+    font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint);
+  }
+  .ws .where .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent-ink); flex: none }
+  .ws[data-iso="on"] .where .dot { background: var(--ok) }
+  .ws .where .p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .ws .where .tag { flex: none; color: var(--accent-ink) }
+  .ws[data-iso="on"] .where .tag { color: var(--ok-ink) }
+
+  .main { position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--surface) }
+
+  .vtabs { display: flex; align-items: center; gap: 2px; min-width: 0 }
+
+  .tabmark {
+    position: absolute; bottom: 0; left: 0; height: 2px; border-radius: var(--r-xs);
+    background: var(--accent-ink); pointer-events: none;
+    transition: transform var(--m-panel) , width var(--m-panel) ;
+  }
+  .tab {
+    flex: none; padding: 5px 11px; border: 0; border-radius: var(--r-sm);
+    background: none; cursor: pointer; white-space: nowrap;
+    font: var(--w-med) var(--fs-ui) var(--ui); color: var(--faint);
+    transition: color var(--m-line), background var(--m-line);
+  }
+  .tab:hover { color: var(--text) }
+  .tab[aria-selected="true"], .tab.on { background: var(--overlay); color: var(--text) }
+  .tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+
+  .tab .n { font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--faint); margin-left: 5px; font-variant-numeric: tabular-nums }
+
+  .scroll[data-pane="browser"] { display: flex; flex-direction: column; overflow: hidden }
+  .scroll[data-pane="browser"][hidden] { display: none }
+
+  .pbody { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative }
+  .pviews { flex: 1; min-height: 0; display: flex; flex-direction: column }
+  .pane > .scroll[data-pane="browser"] { flex: 1; min-height: 0 }
+
+  .pbody[data-full] { display: none }
+
+  .pane:has(> .pbody[data-dock]) {
+    display: grid;
+    grid-template: "find side" auto "body side" minmax(0, 1fr) "compose side" auto / minmax(var(--dock-left-min), 1fr) minmax(0, var(--dock-w));
+  }
+  .pane:has(> .pbody[data-dock]) > .findhost { grid-area: find }

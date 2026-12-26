@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+const MOUNTED = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const LEGACY = Object.values(MOUNTED).join("\n");
+
 const SHEETS = import.meta.glob(
-  ["./app.css", "./studio.css", "../design/composer.css"],
+  ["../design/composer.css"],
   { query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
 
@@ -42,7 +45,7 @@ function narrowRules(css: string): Rule[] {
   return out;
 }
 
-const all = Object.values(SHEETS).flatMap(narrowRules);
+const all = [LEGACY, SHEETS["../design/composer.css"] ?? ""].flatMap(narrowRules);
 
 /** Declarations of one top-level rule, by exact selector text. */
 function ruleDecls(css: string, selector: string): Map<string, string> | null {

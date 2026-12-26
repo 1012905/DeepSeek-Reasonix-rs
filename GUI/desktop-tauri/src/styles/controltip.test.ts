@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-const SHEETS = import.meta.glob(["./app.css", "./studio.css"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SHEETS = import.meta.glob("./*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const css = Object.values(SHEETS).join("\n");
 const HOSTS = ["studio-attach", "studio-refine"];
 

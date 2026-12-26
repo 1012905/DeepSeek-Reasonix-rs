@@ -1,0 +1,150 @@
+  .cpv-body .dif { margin-top: 0 }
+
+  .prefs-hd {
+    position: relative; flex: none;
+    display: flex; align-items: center; gap: 14px; padding: 14px 16px 14px 20px;
+    border-bottom: 1px solid var(--hair); background: var(--surface);
+  }
+
+  .prefs-hd::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+    background: linear-gradient(90deg, transparent 4%, color-mix(in srgb, var(--accent) 34%, transparent) 50%, transparent 96%);
+  }
+  .prefs-hd h1 { margin: 0; flex: none; font: var(--w-semi) var(--fs-lead) var(--ui); color: var(--text); letter-spacing: .01em }
+
+  .prefs-find {
+    flex: 1; min-width: 0; max-width: 340px; min-height: 32px; margin-left: auto;
+    padding: 7px 12px; border-radius: var(--r-pill);
+    border: 1px solid var(--border); background: var(--overlay);
+    font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--text);
+    transition: border-color var(--m-line), background-color var(--m-line);
+  }
+  .prefs-find::placeholder { color: var(--ghost) }
+  .prefs-find:focus { outline: none; border-color: var(--focus); background: var(--raised) }
+
+  .prefs-found {
+    position: absolute; z-index: 5; top: 100%; right: 16px; width: min(460px, calc(100% - 32px));
+    max-height: min(52vh, 420px); overflow-y: auto;
+    display: flex; flex-direction: column; padding: 5px;
+    border: 1px solid var(--border); border-radius: 0 0 var(--r-md) var(--r-md);
+    border-top: 0; background: var(--float); box-shadow: var(--shadow-float);
+    animation: m-card var(--m-line) both;
+  }
+  .prefs-found button {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: baseline;
+    gap: 4px 9px; flex: none; padding: 7px 9px; overflow-wrap: anywhere;
+    border: 0; border-radius: var(--r-xs); background: none; text-align: left; cursor: pointer;
+  }
+  .prefs-found button:not(:disabled):hover { background: var(--float-hi) }
+  .prefs-found button:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px }
+  .prefs-found .where { min-width: 0; font: var(--w-reg) var(--fs-micro) var(--ui); letter-spacing: var(--track-cap); text-transform: uppercase; color: var(--faint) }
+  .prefs-found .what { grid-column: 1 / -1; grid-row: 1; min-width: 0; font: var(--w-med) var(--fs-ui) var(--ui); color: var(--text) }
+  .prefs-found .cost { display: block; min-width: 0; margin-left: 0; white-space: normal; text-align: right; font: var(--w-reg) var(--fs-meta) var(--mono); color: var(--faint) }
+  .prefs-found .none { margin: 0; padding: 9px; font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--faint) }
+
+  .apply {
+    margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--hair);
+    font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--ghost);
+    display: flex; align-items: center; gap: 5px;
+  }
+  .apply::before {
+    content: ""; width: 4px; height: 4px; border-radius: 50%;
+    background: color-mix(in srgb, currentColor 70%, transparent);
+  }
+  .apply[data-apply="runtime-rebuild"]::before { background: color-mix(in srgb, var(--net) 60%, transparent) }
+
+  .grp[data-landed] { animation: landed .9s var(--ease-out) both }
+  @keyframes landed {
+    0% { outline-color: color-mix(in srgb, var(--accent) 66%, transparent) }
+    100% { outline-color: transparent }
+  }
+  .prefs-hd p {
+    margin: 0; flex: 1; min-width: 0; font: var(--w-reg) var(--fs-ui) var(--ui); color: var(--faint);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .prefs-hd > .btn { flex: none; align-self: center; height: 32px; display: inline-flex; align-items: center; justify-content: center }
+  .prefs-hd .esc { margin-left: 5px; font: var(--w-reg) var(--fs-micro) var(--mono); color: var(--ghost) }
+
+  .prefs-body { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 0 }
+  .prefs-nav {
+    display: grid; align-content: start; gap: 2px; padding: 14px 10px;
+    border-right: 1px solid var(--hair); overflow: auto; background: var(--surface);
+  }
+
+  .prefs-nav .navsec {
+    padding: 15px 10px 5px; font: var(--w-reg) var(--fs-micro) var(--ui);
+    letter-spacing: .14em; text-transform: uppercase; color: var(--faint);
+  }
+  .prefs-nav .navsec:first-child { padding-top: 2px }
+
+  .prefs-nav button {
+    position: relative; overflow: hidden;
+    display: flex; align-items: center; gap: 9px;
+    min-height: 34px; text-align: left; padding: 7px 10px; border: 0; border-radius: var(--r-sm); cursor: pointer;
+    background: transparent; color: var(--text); font: var(--w-reg) var(--fs-ui) var(--ui);
+    transition: background var(--m-line), color var(--m-line);
+  }
+  .prefs-nav button svg {
+    width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor;
+    stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round;
+    color: var(--muted); transition: color var(--m-line);
+  }
+
+  .prefs-nav .nm { flex: 1 1 auto; min-width: 6.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+  .prefs-nav button::before {
+    content: ""; position: absolute; left: 0; top: 50%; width: 2px; height: 0;
+    border-radius: 0 2px 2px 0; background: var(--muted); transform: translateY(-50%);
+    transition: height var(--t-card) var(--ease-spring);
+  }
+  .prefs-nav button:not(:disabled):hover { background: var(--overlay); color: var(--text) }
+  .prefs-nav button:not(:disabled):hover svg { color: var(--muted) }
+  .prefs-nav button:disabled, .prefs-found button:disabled { opacity: .45; cursor: default }
+  .prefs-nav button[aria-selected="true"] {
+    background: var(--overlay); font-weight: var(--w-med);
+  }
+  .prefs-nav button[aria-selected="true"] svg { color: var(--text) }
+  .prefs-nav button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px } .prefs-nav button[data-open] { font-weight: var(--w-med) } .prefs-nav button.prefs-page { min-height: 30px; padding-left: 34px }
+
+  .prefs-nav .nv {
+    flex: 0 99 auto; min-width: 0; max-width: 74px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; font: var(--w-reg) var(--fs-meta) var(--ui); color: var(--faint);
+  }
+  .prefs-nav button[aria-selected="true"] .nv { color: var(--text) }
+  .prefs-nav .nv[data-danger] { color: var(--err-ink) }
+  @media (prefers-reduced-motion: reduce) {
+    .prefs-nav button::before, .prefs-nav button svg { transition: none }
+  }
+
+  .prefs-main {
+    --main-pad-b: 64px; overflow: auto; padding: 30px 36px var(--main-pad-b);
+    background: color-mix(in srgb, var(--page) 54%, var(--float));
+  }
+
+  .prefs-main[data-sec="ext"] .prefs-col { max-width: 980px }
+
+  .grp {
+    margin-bottom: 16px; padding: 19px 20px 17px; outline: 3px solid transparent; outline-offset: 2px;
+    border-radius: var(--r-md); background: var(--surface);
+    box-shadow: 0 1px 0 rgb(0 0 0 / .025);
+    transition: box-shadow var(--t-card) var(--ease-out), background-color var(--t-card) var(--ease-out);
+  }
+  .prefs-col { animation: m-card var(--m-line) both; max-width: 760px }
+    .grp:last-child { margin-bottom: 0 }
+
+  @media (hover: hover) {
+    .grp:hover { background: color-mix(in srgb, var(--accent) 3%, var(--surface)) }
+  }
+  .grp:focus-within {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 34%, var(--border)), 0 0 0 3px color-mix(in srgb, var(--accent) 7%, transparent), 0 14px 34px -30px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+
+  .advset {
+    margin-bottom: 16px; padding: 0 20px;
+    border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--surface);
+    transition: border-color var(--t-card) var(--ease-out), box-shadow var(--t-card) var(--ease-out);
+  }
+  .advset:not(.appearance-advanced) > summary {
+    display: flex; align-items: center; gap: 10px; padding: 16px 0; cursor: pointer;
+    color: var(--muted); list-style: none;
+  }
