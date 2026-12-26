@@ -599,4 +599,57 @@ mod tests {
             "{answer:?}"
         );
     }
+
+    #[test]
+    fn each_proxy_scheme_becomes_the_provider_hop_it_means() {
+        let base = MarketProxy {
+            scheme: MarketProxyScheme::Http,
+            host: "127.0.0.1".to_owned(),
+            port: 8080,
+            username: String::new(),
+            password: String::new(),
+        };
+        let mapped = [
+            (MarketProxyScheme::Http, ProxyScheme::Http),
+            (MarketProxyScheme::Https, ProxyScheme::Https),
+            (MarketProxyScheme::Socks5, ProxyScheme::Socks5),
+            (MarketProxyScheme::Socks5h, ProxyScheme::Socks5h),
+        ];
+        for (scheme, want) in mapped {
+            let hop = MarketProxy {
+                scheme,
+                ..base.clone()
+            }
+            .endpoint();
+            assert_eq!(hop.scheme, want, "{scheme:?} dials the wrong hop");
+            assert_eq!(
+                (hop.host.as_str(), hop.port),
+                ("127.0.0.1", 8080),
+                "the authority is carried, never re-derived"
+            );
+        }
+
+        let held = MarketProxy {
+            host: "proxy.example".to_owned(),
+            port: 3128,
+            username: "user".to_owned(),
+            password: "s3cret".to_owned(),
+            ..base.clone()
+        };
+        let hop = held.endpoint();
+        assert_eq!(
+            (hop.username.as_str(), hop.password.as_str()),
+            ("user", "s3cret"),
+            "the dial needs what a rendering must not show"
+        );
+        assert!(
+            format!("{base:?}").contains("credentials: \"none\"")
+                && format!("{held:?}").contains("credentials: \"set\""),
+            "the state is legible without the secret: {held:?}"
+        );
+        assert!(
+            !format!("{held:?}").contains("s3cret"),
+            "a rendering leaked the proxy password"
+        );
+    }
 }
