@@ -128,22 +128,21 @@ impl Conn {
         timeout: Option<Duration>,
     ) -> Result<Value, BrowserError> {
         let (id, reply) = self.send(session_id, method, params)?;
-        let answered = match timeout {
+        match timeout {
             Some(limit) => match reply.recv_timeout(limit) {
                 Ok(answered) => answered,
                 Err(RecvTimeoutError::Timeout) => {
                     self.forget(id);
-                    return Err(BrowserError::Timeout);
+                    Err(BrowserError::Timeout)
                 }
                 // Only a reader that died mid-answer disconnects without a reason.
                 Err(RecvTimeoutError::Disconnected) => {
                     self.forget(id);
-                    return Err(BrowserError::Closed);
+                    Err(BrowserError::Closed)
                 }
             },
             None => reply.recv().map_err(|_| BrowserError::Closed)?,
-        };
-        answered
+        }
     }
 
     /// Queue every event of `session_id` until the subscription is dropped.
@@ -260,7 +259,7 @@ impl Inner {
             shared
                 .subscribers
                 .get(session_id)
-                .map(|listed| listed.clone())
+                .cloned()
                 .unwrap_or_default()
         };
         let mut delivered = 0;
@@ -329,13 +328,14 @@ impl Subscription {
     }
 
     /// The next event, waiting for one. `None` means the connection ended, which
-    /// leaves events already queued still readable.
-    pub fn next(&mut self) -> Option<Event> {
+    /// leaves events already queued still readable. Named for the channel it
+    /// reads, because an iterator here would promise a size it does not have.
+    pub fn recv(&mut self) -> Option<Event> {
         self.rx.recv().ok()
     }
 
     /// The next event if one is already queued.
-    pub fn try_next(&mut self) -> Option<Event> {
+    pub fn try_recv(&mut self) -> Option<Event> {
         self.rx.try_recv().ok()
     }
 }

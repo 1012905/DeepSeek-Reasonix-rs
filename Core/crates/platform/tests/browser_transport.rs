@@ -439,20 +439,20 @@ fn an_event_reaches_only_the_subscribers_of_its_session() {
     conn.call("", "Page.enable", None, Some(Duration::from_secs(5)))
         .expect("enable");
     assert_eq!(first.session_id(), "A");
-    let arrived = first.next().expect("A's event");
+    let arrived = first.recv().expect("A's event");
     assert_eq!(arrived.method, "Page.loadEventFired");
     assert_eq!(arrived.params, json!({"ts": 1}));
     assert_eq!(
-        browser.next().expect("the browser's event").method,
+        browser.recv().expect("the browser's event").method,
         "Browser.downloadWillBegin"
     );
-    assert_eq!(other.next().expect("B's event").params, json!({"ts": 2}));
+    assert_eq!(other.recv().expect("B's event").params, json!({"ts": 2}));
     assert!(
-        first.try_next().is_none(),
+        first.try_recv().is_none(),
         "no other session's event is queued for A"
     );
     assert!(
-        browser.try_next().is_none(),
+        browser.try_recv().is_none(),
         "an event is delivered once per queue"
     );
     conn.close().expect("close");
@@ -620,7 +620,7 @@ fn delivering_counts_the_queues_that_took_it() {
     );
     let mut watcher = conn.subscribe("A").expect("subscribe");
     assert_eq!(conn.deliver("A", event.clone()).expect("delivered"), 1);
-    assert_eq!(watcher.next().expect("queued").method, event.method);
+    assert_eq!(watcher.recv().expect("queued").method, event.method);
     drop(watcher);
     assert_eq!(
         conn.deliver("A", event).expect("dropped again"),
