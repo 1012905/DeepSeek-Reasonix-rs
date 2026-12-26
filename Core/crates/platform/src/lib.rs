@@ -7,6 +7,7 @@
 //! platform -> {contract, core}).
 #![deny(unsafe_code)]
 
+pub mod browser;
 pub mod crashreport;
 pub mod editor;
 pub mod fatallog;
