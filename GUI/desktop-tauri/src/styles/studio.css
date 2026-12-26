@@ -374,10 +374,8 @@ body { background: var(--page); }
   width: var(--rail-w);
   display: flex;
   flex-direction: column;
-  background: var(--page) !important;
   border-right: 1px solid var(--hair);
   color: var(--text);
-  transition: width var(--t-panel) var(--ease-out), opacity var(--m-card) !important;
 }
 .rail > * { width: var(--rail-open); }
 .railscroll { min-height: 0; }
@@ -811,7 +809,6 @@ body { background: var(--page); }
 .tool-delta { display: inline-flex; align-items: center; gap: 5px; flex: none; font: var(--w-reg) var(--fs-micro)/1 var(--mono); }
 .tool-delta b { color: var(--ghost); font-weight: var(--w-reg); }
 .tool-delta i { color: var(--err-ink); font-style: normal; }
-.reads-disclosure > .out { margin-top: 2px !important; padding: 2px 0 4px !important; }
 .reads-disclosure .peek { gap: 1px; }
 .reads-disclosure .peek button.row {
   min-height: 27px; align-items: center; padding: 0 7px; border-radius: var(--r-xs);
@@ -845,7 +842,7 @@ body { background: var(--page); }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .c > .out .find { padding: 0; border-left: 0; }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .c > .out .find + .find { margin-top: 8px; }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .c > .out .find .t { font-weight: var(--w-reg); }
-.flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) { display: block; position: relative; margin: 12px 0 !important; }
+.flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) { display: block; position: relative; }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .g, .flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) > .g { position: absolute; top: 1px; left: 1px; z-index: 1; width: 34px; height: 38px; display: grid; place-items: center; pointer-events: none; }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .g .sym, .flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) > .g .sym { width: 14px; height: 14px; margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--faint); }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"]) > .g .sym svg, .flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) > .g .sym svg { width: 12px; height: 12px; }
@@ -853,7 +850,6 @@ body { background: var(--page); }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"])[data-lvl="warn"] > .g .sym { color: var(--warn); }
 .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"])[data-lvl="err"] > .g .sym { color: var(--err); }
 .flow .call[data-prompt="pending"]:not([data-k="me"]):not([data-k="say"]) > .g .sym { color: #c49b5d; }
-.flow .call[data-prompt] > .c > .hl { padding-left: 34px !important; }
 .flow .md h1,
 .flow .md h2,
 .flow .md h3 { margin-top: 1.35em; margin-bottom: .55em; letter-spacing: -.01em; }
@@ -1556,14 +1552,6 @@ body { background: var(--page); }
 
 [data-pane="flow"]:has(.flow[data-empty]) { background: transparent; }
 
-/* Illustrated packs deliberately expose the backdrop through the shell. The
-   Studio layer used to repaint these surfaces after app.css had made them
-   transparent, leaving only the pack's tint visible and hiding its image. */
-:root[data-bg] :is(.main, .panes, .pane, .pane > .scroll) {
-  background-color: transparent !important;
-}
-:root[data-bg] .rail { background: var(--bg-rail-background, color-mix(in srgb, var(--page) 80%, transparent)) !important; }
-
 @keyframes studio-ambient-drift {
   from { transform: translate3d(-3%, -2%, 0) scale(.96); }
   to { transform: translate3d(4%, 3%, 0) scale(1.05); }
@@ -2121,7 +2109,6 @@ button, input, textarea { font-size: var(--fs-ui); }
    while arguments and results remain one disclosure away. */
 .flow .call[data-call] .tool-disclosure > summary.hl { margin-left: 0; padding-inline: 3px; }
 .flow .call[data-call] .tool-disclosure > summary.hl:hover { background: var(--float); }
-.flow .call[data-call] .tool-disclosure > .out { margin-top: 5px !important; }
 .flow .call[data-call] .txt.bad {
   margin-top: 6px; padding: 8px 10px; border: 1px solid var(--hair);
   border-radius: var(--r-sm); background: var(--surface); color: #d39a93;
@@ -2129,18 +2116,12 @@ button, input, textarea { font-size: var(--fs-ui); }
 
 /* A decision stays inside the transcript, but reads as a small choice surface
    rather than a full-page form. Each row carries its own hit area and state. */
-.flow .call[data-prompt] {
-  margin-block: 4px 12px !important;
-}
 .flow .call[data-prompt] > .c,
 .flow .call[data-prompt] > .c:has(.apv:not([data-sealed])) {
   overflow: hidden;
-  border: 1px solid var(--border) !important;
-  background: var(--surface) !important;
   box-shadow: none;
 }
 .flow .call[data-prompt] > .c > .hl {
-  min-height: 38px !important;
   box-sizing: border-box;
   align-items: center;
   gap: 7px;
@@ -2160,7 +2141,6 @@ button, input, textarea { font-size: var(--fs-ui); }
   font-size: var(--fs-micro);
   letter-spacing: 0;
 }
-.flow .call[data-prompt] > .c > .out { margin-top: 0 !important; }
 .flow .call[data-approval] .apv { margin-top: 0; }
 .flow .apv-ft + .apv-note { margin-top: 0; padding: 8px 12px 10px; font-size: var(--fs-meta); }
 .flow .call[data-approval] .apv-hd {
@@ -2616,8 +2596,6 @@ button, input, textarea { font-size: var(--fs-ui); }
   color: var(--text);
 }
 
-/* Sidebar utility dock is part of the rail, not a second dark footer. */
-:root[data-theme="light"][data-bg] .rail { background: var(--bg-rail-background, color-mix(in srgb, var(--page) 86%, transparent)) !important; }
 .side .scroll,
 .studio-browser,
 .studio-browser-toolbar { background: var(--surface); border-color: var(--hair); color: var(--text); }
@@ -2628,7 +2606,6 @@ button, input, textarea { font-size: var(--fs-ui); }
    own surface to stay readable. */
 :root[data-bg] .compose,
 :root[data-bg] .flow:not([data-empty])::before {
-  background: color-mix(in srgb, var(--raised) 78%, transparent) !important;
   -webkit-backdrop-filter: blur(11px) saturate(1.04);
   backdrop-filter: blur(11px) saturate(1.04);
 }
@@ -2857,24 +2834,6 @@ button, input, textarea { font-size: var(--fs-ui); }
   .run-analysis { --ra-columns: 26px minmax(100px, 1fr); }
   .run-round-copy { display: none; }
 }
-:root[data-theme="light"] .grp:not(.ext-md-list .grp, [data-setting="market"]),
-:root[data-theme="light"] .advset,
-:root[data-theme="light"] .setting {
-  background: color-mix(in srgb, var(--float) 96%, var(--surface)) !important;
-}
-
-/* Dark packs may deliberately keep --float neutral for small menus. Settings
-   is a full workspace, so its large planes must stay in the pack's surface
-   family instead of turning into unrelated charcoal slabs. */
-:root[data-theme="dark"] .grp:not(.ext-md-list .grp, [data-setting="market"]),
-:root[data-theme="dark"] .setting,
-:root[data-theme="dark"] .addp {
-  background: color-mix(in srgb, var(--raised) 90%, var(--surface)) !important;
-}
-:root[data-theme="dark"] .grp:focus-within:not(.ext-md-list .grp, [data-setting="market"]) {
-  background: color-mix(in srgb, var(--raised) 94%, var(--accent-wash)) !important;
-}
-
 :root .advset.appearance-advanced { padding: 0; border: 0; margin-bottom: 0; box-shadow: none; }
 .appearance-advanced > summary { cursor: pointer; list-style: none; }
 .appearance-advanced > summary > .hint { display: block; }

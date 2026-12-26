@@ -69,3 +69,29 @@
 .prefs-nav { border-color: var(--hair); }
 :root[data-theme="dark"] .prefs-sheet, :root[data-theme="dark"] .prefs-hd, :root[data-theme="dark"] .prefs-body { background: color-mix(in srgb, var(--surface) 92%, var(--page)); }
 :root .advset.appearance-advanced { background: transparent; }
+:root .rail { background: var(--page); }
+:root .rail { transition: width var(--t-panel) var(--ease-out), opacity var(--m-card); }
+:root .reads-disclosure > .out { margin-top: 2px; padding: 2px 0 4px; }
+.flow .call[data-prompt]:not([data-k="me"]):not([data-k="say"]) { margin: 12px 0; }
+.flow .call[data-prompt] > .c > .hl { padding-left: 34px; }
+:root[data-bg] :is(.main, .panes, .pane, .pane > .scroll) { background-color: transparent; }
+:root[data-bg] .rail { background: var(--bg-rail-background, color-mix(in srgb, var(--page) 80%, transparent)); }
+.flow .call[data-call] .tool-disclosure > .out { margin-top: 5px; }
+.flow .call[data-prompt] { margin-block: 4px 12px; }
+.flow .call[data-prompt] > .c,
+.flow .call[data-prompt] > .c:has(.apv:not([data-sealed])) { border: 1px solid var(--border); background: var(--surface); }
+.flow .call[data-prompt] > .c > .hl { min-height: 38px; }
+.flow .call[data-prompt] > .c > .out { margin-top: 0; }
+:root[data-theme="light"][data-bg] .rail { background: var(--bg-rail-background, color-mix(in srgb, var(--page) 86%, transparent)); }
+:root[data-bg] .compose,
+:root[data-bg] .flow:not([data-empty])::before { background: color-mix(in srgb, var(--raised) 78%, transparent); }
+:root[data-theme="light"] .grp:not(.ext-md-list .grp, [data-setting="market"]),
+:root[data-theme="light"] .advset,
+:root[data-theme="light"] .setting { background: color-mix(in srgb, var(--float) 96%, var(--surface)); }
+:root[data-theme="dark"] .grp:not(.ext-md-list .grp, [data-setting="market"]),
+:root[data-theme="dark"] .setting,
+:root[data-theme="dark"] .addp { background: color-mix(in srgb, var(--raised) 90%, var(--surface)); }
+:root[data-theme="dark"] .grp:focus-within:not(.ext-md-list .grp, [data-setting="market"]) { background: color-mix(in srgb, var(--raised) 94%, var(--accent-wash)); }
+@media (prefers-reduced-motion: reduce) {
+  .btn:active, .navbtn:active, .tab:active, .copy:active, .act:active, .chip:active, .scope button:active { transform: none; }
+}
