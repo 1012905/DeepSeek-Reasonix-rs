@@ -460,7 +460,9 @@ pub(crate) fn sample() -> Snapshot {
                 category: Category::EXTENSIONS,
                 kind: kind::MCP.to_owned(),
                 name: "notes".to_owned(),
-                data: raw(r#"{"toml":"name = \"notes\"\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"srv\"]\n"}"#),
+                data: raw(
+                    r#"{"toml":"name = \"notes\"\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"srv\"]\n"}"#,
+                ),
             },
         ],
         omitted: vec![Omission {
@@ -501,7 +503,10 @@ mod tests {
     fn the_category_catalog_is_the_export_form() {
         let catalog = categories();
         let ids: Vec<&str> = catalog.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["settings", "extensions", "memory", "automation", "secrets"]);
+        assert_eq!(
+            ids,
+            ["settings", "extensions", "memory", "automation", "secrets"]
+        );
         let secrets = categories().pop().expect("secrets");
         assert!(!secrets.default_on, "keys are opt-in");
         let automation = categories()
@@ -524,7 +529,10 @@ mod tests {
             vec![Category::SETTINGS, Category::MEMORY],
             "the answer is display order, not request order"
         );
-        assert_eq!(parse_categories(&strings(&["settings"])).expect("some"), vec![Category::SETTINGS]);
+        assert_eq!(
+            parse_categories(&strings(&["settings"])).expect("some"),
+            vec![Category::SETTINGS]
+        );
         assert!(matches!(
             parse_categories(&[]),
             Err(BackupError::NoCategories)
@@ -539,7 +547,10 @@ mod tests {
     fn a_kind_is_filed_in_one_category() {
         assert_eq!(category_of_kind(kind::HOOK), Some(Category::AUTOMATION));
         assert_eq!(category_of_kind(kind::SECRET), Some(Category::SECRETS));
-        assert_eq!(category_of_kind(kind::AGENT_PRESET), Some(Category::SETTINGS));
+        assert_eq!(
+            category_of_kind(kind::AGENT_PRESET),
+            Some(Category::SETTINGS)
+        );
         assert_eq!(category_of_kind("no-such-kind"), None);
         assert!(!foreign("no-such-category").is_known());
         assert!(Category::SETTINGS.is_known());
@@ -563,9 +574,18 @@ mod tests {
             "2026-01-02T03:04:05.123456+02:00",
             "Go's time.Time layout, offset included"
         );
-        assert_eq!(json["items"][0]["id"].as_str().expect("id"), "general:appearance");
-        assert_eq!(json["items"][6]["data"]["key"].as_str().expect("key"), "DEEPSEEK_RS_KEY");
-        assert_eq!(json["omitted"][0]["reason"].as_str().expect("reason"), omission::TOO_LARGE);
+        assert_eq!(
+            json["items"][0]["id"].as_str().expect("id"),
+            "general:appearance"
+        );
+        assert_eq!(
+            json["items"][6]["data"]["key"].as_str().expect("key"),
+            "DEEPSEEK_RS_KEY"
+        );
+        assert_eq!(
+            json["omitted"][0]["reason"].as_str().expect("reason"),
+            omission::TOO_LARGE
+        );
         assert!(json.get("appVersion").is_some());
     }
 
@@ -593,29 +613,26 @@ mod tests {
         ));
         let mut renamed = sample();
         renamed.items[0].id = "general:other".to_owned();
-        assert!(matches!(
-            renamed.validate(),
-            Err(BackupError::Malformed(_))
-        ));
+        assert!(matches!(renamed.validate(), Err(BackupError::Malformed(_))));
         let mut unknown = sample();
         unknown.items[0].category = foreign("nowhere");
-        assert!(matches!(
-            unknown.validate(),
-            Err(BackupError::Malformed(_))
-        ));
+        assert!(matches!(unknown.validate(), Err(BackupError::Malformed(_))));
         let mut doubled = sample();
         doubled.items.push(doubled.items[0].clone());
-        assert!(matches!(
-            doubled.validate(),
-            Err(BackupError::Malformed(_))
-        ));
+        assert!(matches!(doubled.validate(), Err(BackupError::Malformed(_))));
     }
 
     #[test]
     fn too_many_items_is_too_large_not_malformed() {
         let mut big = sample();
         big.items = (0..=MAX_ITEMS)
-            .map(|index| item(kind::MEMORY, &format!("m{index}.md"), r#"{"path":"m.md","data":""}"#))
+            .map(|index| {
+                item(
+                    kind::MEMORY,
+                    &format!("m{index}.md"),
+                    r#"{"path":"m.md","data":""}"#,
+                )
+            })
             .collect();
         assert_eq!(big.validate(), Err(BackupError::TooLarge));
     }
@@ -623,7 +640,9 @@ mod tests {
     #[test]
     fn a_decompression_bomb_is_refused_before_it_is_read() {
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        encoder.write_all(&vec![b'a'; MAX_SNAPSHOT_BYTES + 64 * 1024]).expect("write");
+        encoder
+            .write_all(&vec![b'a'; MAX_SNAPSHOT_BYTES + 64 * 1024])
+            .expect("write");
         let bomb = encoder.finish().expect("finish");
         assert!(bomb.len() < 1 << 20, "the bomb is small: {}", bomb.len());
         assert_eq!(decode(&bomb), Err(BackupError::TooLarge));
@@ -651,7 +670,11 @@ mod tests {
             name: "x".to_owned(),
             data: None,
         };
-        assert_eq!(bare.data_json(), "null", "Go's nil RawMessage marshals as null");
+        assert_eq!(
+            bare.data_json(),
+            "null",
+            "Go's nil RawMessage marshals as null"
+        );
         assert_eq!(bare.decode_data::<String>(), None);
         assert_eq!(
             sample().items[7].data_json(),

@@ -356,7 +356,10 @@ mod tests {
     fn hook_identity_is_the_digest_of_those_bytes() {
         // sha256(event + NUL + GO_HOOK_JSON) truncated to six bytes, and the raw-field
         // recipe of hookSecretScope; both computed independently of this code.
-        assert_eq!(hook_name("pre_tool_use", &populated_hook()), "pre_tool_use#e5dcb3b1a5cf");
+        assert_eq!(
+            hook_name("pre_tool_use", &populated_hook()),
+            "pre_tool_use#e5dcb3b1a5cf"
+        );
         assert_eq!(
             hook_secret_scope("pre_tool_use", &populated_hook()),
             "pre_tool_use#3fc05704c8ad"
@@ -374,7 +377,10 @@ mod tests {
         let mut without = populated_hook();
         without.env = BTreeMap::from([("RUST_LOG".to_owned(), "trace".to_owned())]);
         without.context_file = "C:/other.json".to_owned();
-        assert_ne!(hook_name("pre_tool_use", &with_env), hook_name("pre_tool_use", &without));
+        assert_ne!(
+            hook_name("pre_tool_use", &with_env),
+            hook_name("pre_tool_use", &without)
+        );
         assert_eq!(
             native_hook_name("pre_tool_use", &with_env),
             native_hook_name("pre_tool_use", &without),
@@ -391,7 +397,10 @@ mod tests {
         );
         assert_eq!(strip_url_secrets("C:/bin/x"), "C:/bin/x");
         let masked = strip_url_secrets("https://user:pw@api.example.com/v1");
-        assert!(!masked.contains("pw") && !masked.contains("user:"), "{masked}");
+        assert!(
+            !masked.contains("pw") && !masked.contains("user:"),
+            "{masked}"
+        );
         assert!(masked.contains("api.example.com"), "{masked}");
         let keyed = strip_url_secrets("https://api.example.com/v1?key=sk-secret");
         assert!(!keyed.contains("sk-secret"), "{keyed}");
@@ -403,7 +412,11 @@ mod tests {
         };
         let redacted = secrets_redacted(entry);
         assert!(!redacted.base_url.contains("u:p@"), "{}", redacted.base_url);
-        assert!(!redacted.models_url.contains("token=t"), "{}", redacted.models_url);
+        assert!(
+            !redacted.models_url.contains("token=t"),
+            "{}",
+            redacted.models_url
+        );
         assert_eq!(redacted.chat_url, "");
 
         let local = PluginEntry {
@@ -446,7 +459,10 @@ mod tests {
         let local = BTreeMap::from([("KEPT".to_owned(), "local value".to_owned())]);
         keep_local_secrets(&mut restored, &local);
         assert_eq!(restored["KEPT"], "local value");
-        assert_eq!(restored["NEW"], "${NEW}", "nothing is invented for a fresh key");
+        assert_eq!(
+            restored["NEW"], "${NEW}",
+            "nothing is invented for a fresh key"
+        );
         assert_eq!(restored["PLAIN"], "literal");
     }
 
@@ -466,7 +482,10 @@ mod tests {
         assert!(serde_json::from_str::<FileData>(r#"{"data":"not base64!"}"#).is_err());
         let memory: MemoryData =
             serde_json::from_str(r#"{"root":"docs","path":"n.md","data":"aGk="}"#).expect("read");
-        assert_eq!((memory.root.as_str(), memory.file.path.as_str()), ("docs", "n.md"));
+        assert_eq!(
+            (memory.root.as_str(), memory.file.path.as_str()),
+            ("docs", "n.md")
+        );
         assert_eq!(memory.file.data, b"hi");
     }
 
@@ -512,7 +531,11 @@ mod tests {
 
     #[test]
     fn an_agent_preset_is_read_by_its_own_id() {
-        let wrong_prefix = item("agent_preset", "builtin:plan", r#"{"definition":{"id":"builtin:plan"}}"#);
+        let wrong_prefix = item(
+            "agent_preset",
+            "builtin:plan",
+            r#"{"definition":{"id":"builtin:plan"}}"#,
+        );
         assert!(matches!(
             decode_composition_item(&wrong_prefix),
             Err(BackupError::Malformed(_))

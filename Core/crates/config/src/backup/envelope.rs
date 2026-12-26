@@ -80,7 +80,13 @@ fn kdf_turn() -> MutexGuard<'static, ()> {
 
 /// Go `Seal` (envelope.go:56).
 pub fn seal(snapshot: &Snapshot, passphrase: &str) -> Result<Vec<u8>, BackupError> {
-    seal_at(snapshot, passphrase, KDF_TIME, KDF_MEMORY, KDF_THREADS as u8)
+    seal_at(
+        snapshot,
+        passphrase,
+        KDF_TIME,
+        KDF_MEMORY,
+        KDF_THREADS as u8,
+    )
 }
 
 /// `seal` with the KDF cost the archive should carry. Production always seals at the
@@ -235,8 +241,7 @@ fn parse_header(envelope: &[u8]) -> Result<(EnvelopeHeader, usize), BackupError>
 /// derivations ever in flight, which must be one; `TOTAL` only ever grows and backs
 /// the positive control that a test really derived something.
 #[cfg(test)]
-pub(crate) static KDF_PEAK: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+pub(crate) static KDF_PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[cfg(test)]
 static KDF_ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[cfg(test)]
@@ -413,7 +418,7 @@ mod tests {
     #[test]
     fn a_lowered_kdf_cost_in_the_header_fails_the_tag() {
         let sealed = cheap_seal(&sample());
-        let weaker = header_text(&sealed).replace(r#""t":1,"# , r#""t":2,"# );
+        let weaker = header_text(&sealed).replace(r#""t":1,"#, r#""t":2,"#);
         assert_eq!(weaker.len(), header_text(&sealed).len());
         let forged = rewrite(&sealed, &weaker);
         assert!(
@@ -431,15 +436,24 @@ mod tests {
         let cases = [
             (false, header_json("argon2id", 0, 8192, 1, &salt, &nonce)),
             (false, header_json("argon2id", 11, 8192, 1, &salt, &nonce)),
-            (false, header_json("argon2id", 1, 8 * 1024 - 1, 1, &salt, &nonce)),
+            (
+                false,
+                header_json("argon2id", 1, 8 * 1024 - 1, 1, &salt, &nonce),
+            ),
             (
                 false,
                 header_json("argon2id", 1, 256 * 1024 + 1024, 1, &salt, &nonce),
             ),
             (false, header_json("argon2id", 1, 8192, 0, &salt, &nonce)),
             (false, header_json("argon2id", 1, 8192, 17, &salt, &nonce)),
-            (false, header_json("argon2id", 1, 8192, 1, &[7u8; 8], &nonce)),
-            (false, header_json("argon2id", 1, 8192, 1, &salt, &[9u8; 23])),
+            (
+                false,
+                header_json("argon2id", 1, 8192, 1, &[7u8; 8], &nonce),
+            ),
+            (
+                false,
+                header_json("argon2id", 1, 8192, 1, &salt, &[9u8; 23]),
+            ),
             (true, header_json("argon2d", 1, 8192, 1, &salt, &nonce)),
         ];
         for (unsupported, case) in cases {
@@ -476,13 +490,21 @@ mod tests {
         wrong_version[4] = 2;
         let not_json = rewrite(&sealed, "not json at all");
         let cases = [
-            ("stub", open(&sealed[..3], PASSPHRASE), "not a Reasonix backup"),
-            ("magic", open(&wrong_magic, PASSPHRASE), "not a Reasonix backup"),
+            (
+                "stub",
+                open(&sealed[..3], PASSPHRASE),
+                "not a Reasonix backup",
+            ),
+            (
+                "magic",
+                open(&wrong_magic, PASSPHRASE),
+                "not a Reasonix backup",
+            ),
             ("header", open(&truncated, PASSPHRASE), "truncated"),
             ("json", open(&not_json, PASSPHRASE), "unreadable"),
         ];
         for (label, outcome, phrase) in cases {
-            let err = outcome.as_ref().err().expect(label);
+            let err = outcome.expect_err(label);
             assert!(err.is_malformed(), "{label} read as {err}");
             assert!(err.to_string().contains(phrase), "{label}: {err}");
         }

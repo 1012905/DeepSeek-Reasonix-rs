@@ -478,9 +478,16 @@ mod tests {
         assert!(changed.recommended);
         let fresh = row("memory:new.md");
         assert_eq!(fresh.status, status::NEW);
-        assert!(fresh.recommended, "a plain file the person never has to read twice");
+        assert!(
+            fresh.recommended,
+            "a plain file the person never has to read twice"
+        );
         let pack = row("plugin:pack");
-        assert_eq!(pack.status, status::INSTALL, "plugins return by install, not write");
+        assert_eq!(
+            pack.status,
+            status::INSTALL,
+            "plugins return by install, not write"
+        );
         let hook_row = row("hook:pre_tool_use#deadbeef");
         assert_eq!(
             hook_row.status,
@@ -494,7 +501,10 @@ mod tests {
         assert_eq!(hook_row.consent, crate::backup::consent::CONSENT_EXECUTES);
         assert!(!hook_row.recommended, "an executing item always asks");
         assert!(!same.cross_platform);
-        assert!(hook_row.cross_platform, "plan9 is not this machine, and hooks run");
+        assert!(
+            hook_row.cross_platform,
+            "plan9 is not this machine, and hooks run"
+        );
     }
 
     #[test]
@@ -516,7 +526,11 @@ mod tests {
             consented: Vec::new(),
         };
         let (_snapshot, chosen) = planner.select(&request, &local).expect("apply");
-        assert_eq!(chosen.len(), 1, "the apply acts on the selected subset only");
+        assert_eq!(
+            chosen.len(),
+            1,
+            "the apply acts on the selected subset only"
+        );
         assert_eq!(chosen[0].id, "memory:a.md");
         assert!(
             matches!(planner.peek(&plan.id), Err(BackupError::PlanExpired)),
@@ -540,13 +554,19 @@ mod tests {
             planner.select(&bogus, &local),
             Err(BackupError::UnknownItem(id)) if id == "memory:absent.md"
         ));
-        assert!(planner.peek(&plan.id).is_ok(), "Go apply.go:63: peek, not take, gates the request");
+        assert!(
+            planner.peek(&plan.id).is_ok(),
+            "Go apply.go:63: peek, not take, gates the request"
+        );
         let good = ApplyRequest {
             plan_id: plan.id.clone(),
             items: vec!["memory:a.md".to_owned()],
             consented: Vec::new(),
         };
-        assert!(planner.select(&good, &local).is_ok(), "the preview survived its refusal");
+        assert!(
+            planner.select(&good, &local).is_ok(),
+            "the preview survived its refusal"
+        );
     }
 
     #[test]
@@ -557,7 +577,10 @@ mod tests {
         let snap = snapshot_with(vec![hook.clone()]);
         let local = LocalState::default();
         let plan = planner.preview(&snap, &local, &MockHooks);
-        assert_eq!(plan.items[0].consent, crate::backup::consent::CONSENT_EXECUTES);
+        assert_eq!(
+            plan.items[0].consent,
+            crate::backup::consent::CONSENT_EXECUTES
+        );
 
         let request = ApplyRequest {
             plan_id: plan.id.clone(),
@@ -594,8 +617,14 @@ mod tests {
             "Go plan.go:143: expiry is `now.After(expires)`, so the last second is live"
         );
         now.store(1_000 + PLAN_TTL.as_secs() + 1, SeqCst);
-        assert!(matches!(planner.peek(&plan.id), Err(BackupError::PlanExpired)));
-        assert!(matches!(planner.take(&plan.id), Err(BackupError::PlanExpired)));
+        assert!(matches!(
+            planner.peek(&plan.id),
+            Err(BackupError::PlanExpired)
+        ));
+        assert!(matches!(
+            planner.take(&plan.id),
+            Err(BackupError::PlanExpired)
+        ));
         assert_eq!(planner.held(), 0, "an expired hold counts as none");
     }
 
@@ -612,8 +641,15 @@ mod tests {
         }
         assert_eq!(planner.held(), MAX_HELD_PLANS);
         let newest = planner.preview(&snap, &local, &MockHooks).id;
-        assert_eq!(planner.held(), MAX_HELD_PLANS, "the cap holds while previews arrive");
-        assert!(matches!(planner.peek(&ids[0]), Err(BackupError::PlanExpired)));
+        assert_eq!(
+            planner.held(),
+            MAX_HELD_PLANS,
+            "the cap holds while previews arrive"
+        );
+        assert!(matches!(
+            planner.peek(&ids[0]),
+            Err(BackupError::PlanExpired)
+        ));
         assert!(planner.peek(&ids[1]).is_ok());
         assert!(planner.peek(&newest).is_ok());
 

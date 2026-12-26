@@ -187,21 +187,13 @@ mod tests {
     #[test]
     fn a_segment_must_be_a_plain_name() {
         for bad in [
-            "",
-            ".",
-            "..",
-            "a/b",
-            "a\\b",
-            "C:",
-            "x\0",
-            "readme.",
-            "notes ",
-            "./",
-            "a:b",
+            "", ".", "..", "a/b", "a\\b", "C:", "x\0", "readme.", "notes ", "./", "a:b",
         ] {
             assert!(!valid_segment(bad), "{bad:?} was accepted");
         }
-        for good in ["notes.md", ".hidden", "a b", "SKILL.md", "..config", "v1.2.3"] {
+        for good in [
+            "notes.md", ".hidden", "a b", "SKILL.md", "..config", "v1.2.3",
+        ] {
             assert!(valid_segment(good), "{good:?} was refused");
         }
     }
@@ -230,7 +222,10 @@ mod tests {
             safe_join(Path::new(""), "notes.md"),
             Err(BackupError::UnsafePath(_))
         ));
-        assert_eq!(safe_join(root, "notes.md").expect("join"), root.join("notes.md"));
+        assert_eq!(
+            safe_join(root, "notes.md").expect("join"),
+            root.join("notes.md")
+        );
         assert_eq!(
             safe_join(root, "sub/deep/file.md").expect("deep"),
             root.join("sub").join("deep").join("file.md"),
@@ -293,7 +288,10 @@ mod tests {
         assert!(!rows[2].exists, "a climbing path is not asked about at all");
         assert_eq!(
             serde_json::to_string(&rows[0]).expect("marshal"),
-            format!(r#"{{"path":"{}","exists":true}}"#, here_text.replace('\\', "\\\\"))
+            format!(
+                r#"{{"path":"{}","exists":true}}"#,
+                here_text.replace('\\', "\\\\")
+            )
         );
     }
 
