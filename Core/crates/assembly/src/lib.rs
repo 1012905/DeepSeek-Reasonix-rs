@@ -25,6 +25,7 @@ pub mod host_telemetry;
 pub mod host_tray;
 pub mod jobs;
 pub mod legacy_rescue;
+pub mod market;
 pub mod mcp_dial;
 pub mod mcp_host;
 pub mod mcp_live;
