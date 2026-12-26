@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tungstenite::client::client_with_config;
-use tungstenite::error::{CapacityError, Error as WsError};
-use tungstenite::protocol::{Message, Role, WebSocket, WebSocketConfig};
 use tungstenite::HandshakeError;
+use tungstenite::client::client_with_config;
+use tungstenite::error::{CapacityError, Error as WsError, ProtocolError};
+use tungstenite::protocol::{Message, Role, WebSocket, WebSocketConfig};
 
 use super::fail::BrowserError;
 
@@ -47,7 +47,8 @@ pub trait Transport: Send + Sync {
     /// Send one whole message. Concurrent calls may not interleave partial frames.
     fn write(&self, msg: &[u8]) -> Result<(), BrowserError>;
 
-    /// End the connection, waking a reader blocked in [`Transport::read`].
+    /// End the connection. A transport that can block on a peer must also wake the
+    /// reader parked there, because releasing a multiplexer waits on that thread.
     fn close(&self) -> Result<(), BrowserError>;
 }
 
@@ -127,7 +128,11 @@ impl WsTransport {
         };
         Ok(Self {
             reader: Mutex::new(reader),
-            writer: Mutex::new(WebSocket::from_raw_socket(writer, Role::Client, Some(config))),
+            writer: Mutex::new(WebSocket::from_raw_socket(
+                writer,
+                Role::Client,
+                Some(config),
+            )),
             sink,
         })
     }
@@ -155,11 +160,13 @@ fn connect(url: &str) -> Result<TcpStream, BrowserError> {
 
 /// The host:port a `ws://` URL dials, with the default port filled in.
 fn target_authority(url: &str) -> Result<String, BrowserError> {
-    let uri: tungstenite::http::Uri = url
-        .parse()
-        .map_err(|err: tungstenite::http::uri::InvalidUri| BrowserError::Unreachable {
-            detail: err.to_string(),
-        })?;
+    let uri: tungstenite::http::Uri =
+        url.parse()
+            .map_err(
+                |err: tungstenite::http::uri::InvalidUri| BrowserError::Unreachable {
+                    detail: err.to_string(),
+                },
+            )?;
     match uri.scheme_str() {
         Some("ws") => {}
         Some("wss") => {
@@ -173,11 +180,9 @@ fn target_authority(url: &str) -> Result<String, BrowserError> {
             });
         }
     }
-    let authority = uri
-        .authority()
-        .ok_or_else(|| BrowserError::Unreachable {
-            detail: format!("{url} names no host"),
-        })?;
+    let authority = uri.authority().ok_or_else(|| BrowserError::Unreachable {
+        detail: format!("{url} names no host"),
+    })?;
     Ok(match authority.port_u16() {
         Some(_) => authority.as_str().to_string(),
         None => format!("{}:80", authority.as_str()),
@@ -209,6 +214,10 @@ impl Transport for WsTransport {
                 // a message a caller of this trait asked for.
                 Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
                 Ok(Message::Close(_)) => {
+                    // The reply to the peer's close is queued inside this state, so
+                    // drive it out before the socket goes away; otherwise the browser
+                    // sees an EOF where a handshake should be.
+                    let _ = ws.flush();
                     drop(ws);
                     let _ = self.shutdown_socket();
                     return Err(BrowserError::Closed);
@@ -242,11 +251,22 @@ impl Transport for WsTransport {
 
 impl WsTransport {
     fn shutdown_socket(&self) -> Result<(), BrowserError> {
-        lock(&self.sink.socket)
-            .shutdown(std::net::Shutdown::Both)
-            .map_err(|err| BrowserError::WriteFailed {
+        match lock(&self.sink.socket).shutdown(std::net::Shutdown::Both) {
+            // A socket the peer already tore down holds nothing left to close, so
+            // its kind is the state `close` promises rather than a new failure.
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotConnected | io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                Ok(())
+            }
+            Err(err) => Err(BrowserError::WriteFailed {
                 detail: err.to_string(),
-            })
+            }),
+            Ok(()) => Ok(()),
+        }
     }
 }
 
@@ -293,6 +313,11 @@ fn project_write(err: &WsError) -> BrowserError {
 fn projected(err: &WsError) -> Option<BrowserError> {
     match err {
         WsError::ConnectionClosed | WsError::AlreadyClosed => Some(BrowserError::Closed),
+        // A socket torn down under a reader never delivers a close frame, so the
+        // handshake it skipped says nothing the caller can act on beyond a death.
+        WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
+            Some(BrowserError::Closed)
+        }
         WsError::Capacity(CapacityError::MessageTooLong { max_size, .. }) => {
             Some(BrowserError::FrameTooLarge { limit: *max_size })
         }
@@ -370,10 +395,17 @@ impl<R: Read + Send, W: Write + Send> Transport for StreamTransport<R, W> {
             })
     }
 
+    /// Mark the seam closed and flush what is queued.
+    ///
+    /// `Read + Write` cannot duplicate a descriptor, so a reader parked in `read`
+    /// stays there until the peer hangs up; a pipe transport wakes it the way
+    /// [`WsTransport`] does, with a second handle it shuts down.
     fn close(&self) -> Result<(), BrowserError> {
         self.closed.store(true, Ordering::Release);
-        lock(&self.sink).flush().map_err(|err| BrowserError::WriteFailed {
-            detail: err.to_string(),
-        })
+        lock(&self.sink)
+            .flush()
+            .map_err(|err| BrowserError::WriteFailed {
+                detail: err.to_string(),
+            })
     }
 }

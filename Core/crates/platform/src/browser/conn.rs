@@ -6,7 +6,7 @@
 //! id alone, never by the order the commands left.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -131,9 +131,14 @@ impl Conn {
         let answered = match timeout {
             Some(limit) => match reply.recv_timeout(limit) {
                 Ok(answered) => answered,
-                Err(_) => {
+                Err(RecvTimeoutError::Timeout) => {
                     self.forget(id);
                     return Err(BrowserError::Timeout);
+                }
+                // Only a reader that died mid-answer disconnects without a reason.
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.forget(id);
+                    return Err(BrowserError::Closed);
                 }
             },
             None => reply.recv().map_err(|_| BrowserError::Closed)?,
@@ -347,6 +352,14 @@ impl Drop for Subscription {
     }
 }
 
+impl std::fmt::Debug for Subscription {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Subscription")
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
+    }
+}
+
 fn read_loop(inner: &Arc<Inner>) {
     loop {
         match inner.transport.read() {
@@ -370,7 +383,9 @@ fn dispatch(inner: &Arc<Inner>, raw: &[u8]) {
         return;
     }
     let Some(method) = msg.method else { return };
-    let session_id = msg.session_id.unwrap_or_else(|| BROWSER_SESSION.to_string());
+    let session_id = msg
+        .session_id
+        .unwrap_or_else(|| BROWSER_SESSION.to_string());
     let event = Event {
         method,
         params: msg.params.unwrap_or(Value::Null),
