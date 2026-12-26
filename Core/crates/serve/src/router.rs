@@ -962,15 +962,6 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
     serve_mounted(router, Request::from_parts(parts, body)).await
 }
 
-/// One runtime's own mux (Go `Server.routes()`' subset this build answers),
-/// the handler `publish` freezes for `/rt/{id}/`: the event stream family,
-/// the runtime's session list, the status snapshot, the workspace trust
-/// decision, the pending queue, and the turn-command verbs. Built per dispatch
-/// from the hub's runtime table — the table is the state publish froze; the
-/// router is its view.
-// The arguments are the live seams the pane serves; a struct would carry the
-// same count one call site deeper.
-#[allow(clippy::too_many_arguments)]
 /// The approval boundary, the role table and the job panel (Go
 /// `boundary.go:16-18`, `roles.go:47-51`, `jobs.go:8-11`): all three ride the
 /// runtime's own mux, its config folder and its turn controller.
@@ -995,6 +986,27 @@ fn conveyor_routes(
         .merge(crate::jobs::jobs_routes(ctrl))
 }
 
+/// The workspace file surface (Go `routes.go:111, 117-121`): the project list,
+/// the explorer's read and save, its preview pair and its image route. All three
+/// share one `FilesTarget` so they cannot disagree about which folder is theirs.
+fn explorer_routes(target: crate::workspace_files::FilesTarget) -> Router {
+    Router::new()
+        .merge(crate::workspace_files::workspace_file_routes(
+            target.clone(),
+        ))
+        .merge(crate::workspace_preview::preview_routes(target.clone()))
+        .merge(crate::workspace_image::image_routes(target))
+}
+
+/// One runtime's own mux (Go `Server.routes()`' subset this build answers),
+/// the handler `publish` freezes for `/rt/{id}/`: the event stream family,
+/// the runtime's session list, the status snapshot, the workspace trust
+/// decision, the pending queue, and the turn-command verbs. Built per dispatch
+/// from the hub's runtime table — the table is the state publish froze; the
+/// router is its view.
+// The arguments are the live seams the pane serves; a struct would carry the
+// same count one call site deeper.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
@@ -1115,17 +1127,9 @@ pub(crate) fn runtime_routes(
             appearance,
             credentials,
         ))
-        // The workspace file surface (routes.go:111, :117-121): the project list
-        // and the explorer's read, save, preview pair and image route. Each reads
-        // this runtime's own folder, so a pane's prefix never decides another
-        // runtime's files.
-        .merge(crate::workspace_files::workspace_file_routes(
-            files_target.clone(),
-        ))
-        .merge(crate::workspace_preview::preview_routes(
-            files_target.clone(),
-        ))
-        .merge(crate::workspace_image::image_routes(files_target))
+        // The workspace file surface: each route reads this runtime's own folder,
+        // so a pane's prefix never decides another runtime's files.
+        .merge(explorer_routes(files_target))
         .merge(crate::memory::memory_routes(
             memory,
             config_path.clone(),
