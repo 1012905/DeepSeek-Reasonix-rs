@@ -13,9 +13,9 @@ use std::sync::Arc;
 use reasonix_contract::process::{Cause, Class, Kind, State};
 use reasonix_contract::provider::{Message, Role};
 use reasonix_tools::builtin::delegate::{
-    DelegationError, RunState, SubagentRun, SubagentRunRegistry, SubagentRunTranscript,
-    TRANSCRIPT_PAGE_DEFAULT, TRANSCRIPT_PAGE_MAX, listed_runs, run_processes, run_state_of,
-    transcript_is_live, transcript_window,
+    DelegationError, OwnershipRefusal, RunState, SubagentRun, SubagentRunRegistry,
+    SubagentRunTranscript, TRANSCRIPT_PAGE_DEFAULT, TRANSCRIPT_PAGE_MAX, listed_runs,
+    run_processes, run_state_of, transcript_is_live, transcript_window,
 };
 
 const START: i64 = 1_700_000_000_000;
@@ -316,6 +316,7 @@ impl SubagentRunRegistry for TwoRuns {
         if parent_session != "p1" || workspace_root != "w1" {
             return Err(DelegationError::NotOwned {
                 reference: reference.to_owned(),
+                refusal: OwnershipRefusal::OutsideLineage,
             });
         }
         Ok(SubagentRunTranscript::page(

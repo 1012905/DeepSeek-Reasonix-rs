@@ -361,3 +361,67 @@ fn a_context_without_a_sink_offers_no_progress() {
     drop(sink);
     assert!(progress_from(&CallContext::new()).is_none());
 }
+
+struct LineageProbe {
+    seen: Arc<Mutex<Option<String>>>,
+}
+
+impl Tool for LineageProbe {
+    fn name(&self) -> &str {
+        "lineage_probe"
+    }
+
+    fn description(&self) -> &str {
+        "lineage probe"
+    }
+
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
+
+    fn execute(&self, ctx: &CallContext, _args: &Value) -> ToolResult {
+        *self.seen.lock().expect("lineage lock") =
+            reasonix_tools::builtin::delegate::parent_call_id_from(ctx);
+        Ok(String::new())
+    }
+
+    fn read_only(&self) -> bool {
+        true
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// A delegated child's record is owned by the call that opened it, so the loop
+/// has to hand a tool its own call id (Go `agent.CallContext(ctx)`'s `parentID`,
+/// `runner.go:155`).
+#[test]
+fn the_dispatched_call_names_the_call_it_was_opened_by() {
+    let seen = Arc::new(Mutex::new(None));
+    let registry = Registry::new();
+    registry.add(Arc::new(LineageProbe { seen: seen.clone() }));
+    let stops = CallStops::default();
+    let inputs = BatchInputs {
+        registry: &registry,
+        sink: &Discard,
+        gate: None,
+        admission: None,
+        asker: None,
+        memory: None,
+        progress: None,
+        conversation: None,
+        stops: &stops,
+        cancel: None,
+        observer: None,
+        parent_session: None,
+    };
+    let mut calls = vec![call("call-77", "lineage_probe", json!({}))];
+    execute_batch(&mut calls, &inputs);
+    assert_eq!(
+        seen.lock().expect("lineage lock").as_deref(),
+        Some("call-77"),
+        "the card sees the id the provider gave the call"
+    );
+}

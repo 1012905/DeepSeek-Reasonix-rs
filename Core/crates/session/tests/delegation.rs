@@ -18,10 +18,11 @@ use reasonix_session::hub::{
 };
 use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 use reasonix_session::turns::TurnReceipt;
+use reasonix_state::sessionstore::branch::{ensure_branch_meta, update_branch_meta};
 use reasonix_state::sessionstore::session::load_session;
 use reasonix_state::sessionstore::subagent_records::{SubagentMeta, SubagentStatus, subagents_dir};
 use reasonix_tools::abi::CallContext;
-use reasonix_tools::builtin::delegate::ParentSessionBinding;
+use reasonix_tools::builtin::delegate::{DelegationError, OwnershipRefusal, ParentSessionBinding};
 use serde_json::{Value, json};
 
 /// HTTP/1.1 chunked SSE response around the given data frames.
@@ -517,4 +518,253 @@ async fn reading_without_a_persisted_parent_refuses() {
         "{malformed}"
     );
     hub.close_runtime(&opened.id).expect("runtime closed");
+}
+
+// --- ownership lineage -----------------------------------------------------
+
+/// A session in the hub's own state root whose branch sidecar names `parent` —
+/// the shape a fork writes (`session/src/session_tail.rs:155`).
+fn lineaged(dir: &std::path::Path, id: &str, parent: &str) {
+    let path = dir.join(format!("{id}.jsonl"));
+    std::fs::write(&path, "").expect("transcript");
+    update_branch_meta(&path, false, |meta| {
+        meta.parent_id = parent.to_owned();
+        Ok(())
+    })
+    .expect("branch sidecar");
+}
+
+/// A session with a sidecar of its own and no ancestor: the chain runs out.
+fn rooted(dir: &std::path::Path, id: &str) {
+    let path = dir.join(format!("{id}.jsonl"));
+    std::fs::write(&path, "").expect("transcript");
+    ensure_branch_meta(&path).expect("branch sidecar");
+}
+
+/// The typed ownership refusal a card answered, or a panic naming what it said.
+fn ownership(err: Box<dyn std::error::Error + Send + Sync>) -> OwnershipRefusal {
+    let typed = err
+        .downcast_ref::<DelegationError>()
+        .unwrap_or_else(|| panic!("the card answered a typed delegation error: {err}"));
+    match typed {
+        DelegationError::NotOwned { refusal, .. } => *refusal,
+        other => panic!("expected an ownership refusal, got {other}"),
+    }
+}
+
+fn as_session(id: &str) -> CallContext {
+    CallContext::new().with_value(Arc::new(ParentSessionBinding {
+        session: id.to_owned(),
+    }))
+}
+
+/// The two lineage columns Go writes from the spawn call (`runner.go:166-169`)
+/// reach the stored bytes, not just the in-memory record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_archived_record_names_the_call_and_execution_that_spawned_it() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let record = meta(&run.dir, &reference);
+    assert_eq!(
+        record.parent_tool_call_id, "p_call",
+        "the record names the parent call that opened it"
+    );
+    assert_eq!(
+        record.execution_id, "p_call/0",
+        "Go `executionFor(parentID, spec.Index)`"
+    );
+    let stored: Value = serde_json::from_str(
+        &std::fs::read_to_string(run.dir.join(format!("{reference}.meta.json")))
+            .expect("record sidecar"),
+    )
+    .expect("stored json");
+    assert_eq!(stored["parentToolCallId"], "p_call", "{stored}");
+    assert_eq!(stored["executionId"], "p_call/0", "{stored}");
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// Ownership descends: a branch of the spawning session reads the record its
+/// ancestor opened, one link or two, off the stored sidecars.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_descendant_session_reads_a_record_its_ancestor_spawned() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let ctrl = run
+        .hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("controller");
+    let tool = ctrl
+        .registry()
+        .get("read_subagent_result")
+        .expect("the result card is registered");
+    let dir = std::path::PathBuf::from(ctrl.session_dir());
+    assert!(
+        dir.join(format!("{}.jsonl.meta", run.parent)).exists(),
+        "the turn left the owner's own sidecar, which is the walk's last hop"
+    );
+    lineaged(&dir, "branch-1", &run.parent);
+    lineaged(&dir, "branch-2", "branch-1");
+
+    let one_hop = tool
+        .execute(&as_session("branch-1"), &json!({ "ref": reference }))
+        .expect("a direct branch reads its parent's child");
+    assert!(one_hop.contains("The note holds the number seven."));
+
+    let two_hops = tool
+        .execute(&as_session("branch-2"), &json!({ "ref": reference }))
+        .expect("a branch of a branch reads the record its ancestor opened");
+    assert!(two_hops.contains("The note holds the number seven."));
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// The walk widens ownership along proven descent and nowhere else: a session
+/// with its own lineage still refuses, and the refusal says the lineage was
+/// proven foreign.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sibling_session_still_refuses_and_says_the_lineage_is_foreign() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let ctrl = run
+        .hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("controller");
+    let tool = ctrl
+        .registry()
+        .get("read_subagent_result")
+        .expect("the result card is registered");
+    rooted(&std::path::PathBuf::from(ctrl.session_dir()), "sibling");
+
+    let refused = tool
+        .execute(&as_session("sibling"), &json!({ "ref": reference }))
+        .expect_err("a sibling is not a descendant");
+    assert!(
+        refused.to_string().contains("subagent.not_owned"),
+        "{refused}"
+    );
+    assert_eq!(ownership(refused), OwnershipRefusal::OutsideLineage);
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// An ancestor the store cannot read is a different answer from an ancestor the
+/// store proves is foreign: the chain was never established (Go
+/// `errLineageUnproven`, wrapped in `ErrSubagentNotOwned`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dangling_ancestor_refuses_as_unproven_not_as_foreign() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let ctrl = run
+        .hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("controller");
+    let tool = ctrl
+        .registry()
+        .get("read_subagent_result")
+        .expect("the result card is registered");
+    let dir = std::path::PathBuf::from(ctrl.session_dir());
+    lineaged(&dir, "dangling", "vanished");
+
+    let unproven = ownership(
+        tool.execute(&as_session("dangling"), &json!({ "ref": reference }))
+            .expect_err("a sidecar naming a session that does not exist proves nothing"),
+    );
+    assert_eq!(unproven, OwnershipRefusal::LineageUnproven);
+    assert_ne!(unproven, OwnershipRefusal::OutsideLineage);
+
+    let escaped = ownership(
+        tool.execute(&as_session("../elsewhere"), &json!({ "ref": reference }))
+            .expect_err("a shaped id cannot walk out of the session directory"),
+    );
+    assert_eq!(escaped, OwnershipRefusal::LineageUnproven);
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// A circular stored lineage terminates on its own with a refusal naming the
+/// cycle. The pair of sidecars is a constructed state — a fork always points at
+/// an older file — and the rule under test is that the walk never spins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cycle_in_stored_lineage_refuses_instead_of_spinning() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let ctrl = run
+        .hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("controller");
+    let tool = ctrl
+        .registry()
+        .get("read_subagent_result")
+        .expect("the result card is registered");
+    let dir = std::path::PathBuf::from(ctrl.session_dir());
+    lineaged(&dir, "loop-a", "loop-b");
+    lineaged(&dir, "loop-b", "loop-a");
+
+    let refusal = tool
+        .execute(&as_session("loop-a"), &json!({ "ref": reference }))
+        .expect_err("a circular chain proves nothing");
+    assert_eq!(ownership(refusal), OwnershipRefusal::LineageCycle);
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// A record written for another workspace is refused on that rule, not on
+/// lineage: the owner reads its own record in the workspace it ran in, and a
+/// different workspace is a distinct answer with a distinct thing to do next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_record_of_another_workspace_refuses_on_the_workspace_rule() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let ctrl = run
+        .hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("controller");
+    let tool = ctrl
+        .registry()
+        .get("read_subagent_result")
+        .expect("the result card is registered");
+    let path = run.dir.join(format!("{reference}.meta.json"));
+    let mut stored: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("record sidecar"))
+            .expect("stored json");
+    stored["workspaceRoot"] = json!("elsewhere");
+    std::fs::write(&path, stored.to_string()).expect("rewritten record");
+
+    let refused = tool
+        .execute(&as_session(&run.parent), &json!({ "ref": reference }))
+        .expect_err("the same session in another workspace owns nothing here");
+    assert_eq!(ownership(refused), OwnershipRefusal::OtherWorkspace);
+    run.hub.close_runtime(&run.id).expect("runtime closed");
 }

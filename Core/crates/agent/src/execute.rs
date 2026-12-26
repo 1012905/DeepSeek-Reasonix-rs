@@ -127,6 +127,7 @@ fn call_context(inputs: &BatchInputs<'_>, call_id: &str) -> CallContext {
     if let Some(source) = &inputs.parent_session {
         bindings.parent_session = source.parent_session();
     }
+    bindings.parent_tool_call_id = Some(call_id.to_owned());
     bindings.into_context()
 }
 

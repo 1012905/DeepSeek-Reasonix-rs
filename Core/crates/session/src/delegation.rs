@@ -19,6 +19,7 @@ use reasonix_agent::sink::Discard;
 use reasonix_agent::{Agent, AgentConfig, TurnError};
 use reasonix_contract::provider::{Message, Role};
 use reasonix_state::sessionstore::Session;
+use reasonix_state::sessionstore::branch::load_branch_meta;
 use reasonix_state::sessionstore::session::load_session;
 use reasonix_state::sessionstore::subagent_records::{
     ContextCapsule, SubagentMeta, SubagentStatus, subagents_dir, valid_subagent_ref,
@@ -26,7 +27,8 @@ use reasonix_state::sessionstore::subagent_records::{
 use reasonix_tools::Registry;
 use reasonix_tools::abi::CallContext;
 use reasonix_tools::builtin::delegate::{
-    DelegationError, DelegationRunner, RunOutput, RunSpec, SubagentResultStore, parent_session_from,
+    DelegationError, DelegationRunner, OwnershipRefusal, RunOutput, RunSpec, SubagentResultStore,
+    parent_call_id_from, parent_session_from,
 };
 
 /// The tools a child may hold (Go `subagentBaseTools`). Narrowing the child
@@ -135,13 +137,22 @@ impl HubDelegation {
         self.records_dir(runtime).join(format!("{reference}.jsonl"))
     }
 
-    /// The persisted parent session a record is owned by, off the call (Go
-    /// `prepare`'s `EphemeralSubagentRun` test treats a missing one as
-    /// "answer, archive nothing").
-    fn record_owner(ctx: &CallContext) -> Option<String> {
-        parent_session_from(ctx)
+    /// The identities one spawn writes its record from, settled before the
+    /// record exists so `begin` and `settle` cannot disagree about the owner
+    /// (Go `prepare`'s `SubagentSpec`, `runner.go:150-175`).
+    fn lineage(ctx: &CallContext, spec: &RunSpec) -> Lineage {
+        let parent_session = parent_session_from(ctx)
             .map(|parent| parent.trim().to_owned())
             .filter(|parent| !parent.is_empty())
+            .unwrap_or_default();
+        let parent_tool_call_id = parent_call_id_from(ctx)
+            .map(|call| call.trim().to_owned())
+            .unwrap_or_default();
+        Lineage {
+            execution_id: execution_for(&parent_tool_call_id, spec.index),
+            parent_session,
+            parent_tool_call_id,
+        }
     }
 
     /// Mints a reference, marks it running and writes the `running` record. A
@@ -150,7 +161,7 @@ impl HubDelegation {
     fn begin(
         &self,
         runtime: &ChildRuntime,
-        parent: &str,
+        lineage: &Lineage,
         spec: &RunSpec,
         scope: &[String],
     ) -> Result<InFlight<'_>, DelegationError> {
@@ -167,7 +178,7 @@ impl HubDelegation {
             }
             let body = gojson_meta(&self.fresh_meta(
                 &reference,
-                parent,
+                lineage,
                 spec,
                 scope,
                 SubagentStatus::Running,
@@ -196,7 +207,7 @@ impl HubDelegation {
     fn fresh_meta(
         &self,
         reference: &str,
-        parent: &str,
+        lineage: &Lineage,
         spec: &RunSpec,
         scope: &[String],
         status: SubagentStatus,
@@ -209,12 +220,12 @@ impl HubDelegation {
             terminal_reason: String::new(),
             kind: spec.kind.clone(),
             name: spec.name.clone(),
-            // Execution, parent tool-call and turn identities ride the child's
-            // event channel, which is the delegation-sink row's landing.
-            execution_id: String::new(),
+            execution_id: lineage.execution_id.clone(),
             workspace_root: self.workspace_root.clone(),
-            parent_session: parent.to_owned(),
-            parent_tool_call_id: String::new(),
+            parent_session: lineage.parent_session.clone(),
+            parent_tool_call_id: lineage.parent_tool_call_id.clone(),
+            // The running turn's identity has no carrier to a tool yet; see the
+            // row's residual in docs/parity/LEDGER.md.
             parent_turn: String::new(),
             forked_from: String::new(),
             system_prompt_hash: String::new(),
@@ -244,7 +255,7 @@ impl HubDelegation {
                 detail: format!("save subagent transcript {reference}: {err}"),
             }
         })?;
-        let meta = self.fresh_meta(reference, record.parent, record.spec, record.scope, status);
+        let meta = self.fresh_meta(reference, record.lineage, record.spec, record.scope, status);
         std::fs::write(
             self.meta_path(record.runtime, reference),
             gojson_meta(&meta)?,
@@ -331,7 +342,8 @@ impl HubDelegation {
         workspace_root: &str,
     ) -> Result<(String, String), DelegationError> {
         let meta = self.load_meta(runtime, reference)?;
-        self.check_owner(reference, &meta, parent, workspace_root)?;
+        let session_dir = self.session_dir(runtime);
+        self.check_owner(reference, &meta, parent, workspace_root, &session_dir)?;
         let status = meta.status.as_str().to_owned();
         if meta.status != SubagentStatus::Completed {
             return Err(DelegationError::NotSettled {
@@ -373,25 +385,80 @@ impl HubDelegation {
         })
     }
 
-    /// Ownership of a record (Go `checkOwner`): the session that owns it may read
-    /// it, and only inside the workspace the record names. The ancestor-lineage
-    /// walk is not ported, so another session's record never reads as this one's.
+    /// Ownership of a record (Go `checkOwner`, `subagent_view.go:90-110`): the
+    /// session that spawned it or one descending from it, in the workspace the
+    /// record names. Lineage is settled from the stored sidecars, so a reload of
+    /// the same directory answers the same way a live run does.
     fn check_owner(
         &self,
         reference: &str,
         meta: &SubagentMeta,
         parent: &str,
         workspace_root: &str,
+        session_dir: &Path,
     ) -> Result<(), DelegationError> {
-        let owned = meta.parent_session.trim() == parent;
-        let want = workspace_root.trim();
-        let same_workspace = want.is_empty() || meta.workspace_root.trim() == want;
-        if owned && same_workspace {
-            return Ok(());
+        let owner = meta.parent_session.trim();
+        if owner != parent {
+            match self.ancestor_of(session_dir, owner, parent) {
+                Ok(true) => {}
+                Ok(false) => return Err(not_owned(reference, OwnershipRefusal::OutsideLineage)),
+                Err(LineageDefect::Cycle) => {
+                    return Err(not_owned(reference, OwnershipRefusal::LineageCycle));
+                }
+                Err(LineageDefect::Unproven) => {
+                    return Err(not_owned(reference, OwnershipRefusal::LineageUnproven));
+                }
+                // A sidecar that would not read is not a lineage answer: Go
+                // returns that error unwrapped from `ErrSubagentNotOwned`.
+                Err(LineageDefect::Unreadable) => {
+                    return Err(DelegationError::RecordUnreadable {
+                        reference: reference.to_owned(),
+                    });
+                }
+            }
         }
-        Err(DelegationError::NotOwned {
-            reference: reference.to_owned(),
-        })
+        let want = workspace_root.trim();
+        if !want.is_empty() && meta.workspace_root.trim() != want {
+            return Err(not_owned(reference, OwnershipRefusal::OtherWorkspace));
+        }
+        Ok(())
+    }
+
+    /// Whether `ancestor` sits on the stored parent chain of `session` (Go
+    /// `isAncestorSession`, `subagent_store.go:449-482`). One hop is one
+    /// sidecar; the visited set is the bound, because a chain that returns to an
+    /// id it already read is no longer a lineage.
+    fn ancestor_of(
+        &self,
+        session_dir: &Path,
+        ancestor: &str,
+        session: &str,
+    ) -> Result<bool, LineageDefect> {
+        if ancestor.is_empty() || session.is_empty() {
+            return Ok(false);
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut cursor = session.to_owned();
+        while !cursor.is_empty() {
+            if !seen.insert(cursor.clone()) {
+                return Err(LineageDefect::Cycle);
+            }
+            let Some(id) = parent_session_path(session_dir, &cursor) else {
+                return Err(LineageDefect::Unproven);
+            };
+            let meta = load_branch_meta(&id).map_err(|_| LineageDefect::Unreadable)?;
+            let Some(meta) = meta else {
+                return Err(LineageDefect::Unproven);
+            };
+            if meta.id.trim() != cursor {
+                return Err(LineageDefect::Unproven);
+            }
+            if cursor == ancestor {
+                return Ok(true);
+            }
+            cursor = meta.parent_id.trim().to_owned();
+        }
+        Ok(false)
     }
 
     fn held(&self, reference: &str) -> bool {
@@ -414,9 +481,55 @@ struct InFlight<'a> {
 /// writes must not be free to disagree about owner, request or surface.
 struct Settlement<'a> {
     runtime: &'a ChildRuntime,
-    parent: &'a str,
+    lineage: &'a Lineage,
     spec: &'a RunSpec,
     scope: &'a [String],
+}
+
+/// The lineage a child record is written against (Go `SubagentSpec`'s identity
+/// fields, `runner.go:160-169`).
+struct Lineage {
+    execution_id: String,
+    parent_session: String,
+    parent_tool_call_id: String,
+}
+
+/// Why a stored parent chain could not answer the ownership question.
+enum LineageDefect {
+    /// The chain revisited a session id.
+    Cycle,
+    /// A hop has no readable sidecar, or one that does not identify itself.
+    Unproven,
+    /// A hop exists and could not be read.
+    Unreadable,
+}
+
+/// The ownership refusal, named by which rule refused it.
+fn not_owned(reference: &str, refusal: OwnershipRefusal) -> DelegationError {
+    DelegationError::NotOwned {
+        reference: reference.to_owned(),
+        refusal,
+    }
+}
+
+/// The transcript a session's own branch sidecar describes (Go
+/// `parentSessionPath`, `subagent_store.go:264-270`). An id has to be a bare
+/// file name: a shaped one would walk out of the session directory, and both
+/// the caller-supplied id and every id read back off disk pass through here.
+fn parent_session_path(session_dir: &Path, id: &str) -> Option<PathBuf> {
+    if id.is_empty() || id == "." || id == ".." || id.contains('/') || id.contains('\\') {
+        return None;
+    }
+    Some(session_dir.join(format!("{id}.jsonl")))
+}
+
+/// The execution a child belongs to (Go `executionFor`, `runner.go:192-197`):
+/// the parent call's id with the task's slot in it.
+fn execution_for(parent_tool_call_id: &str, index: usize) -> String {
+    if parent_tool_call_id.is_empty() {
+        return format!("exec-{index}");
+    }
+    format!("{parent_tool_call_id}/{index}")
 }
 
 impl InFlight<'_> {
@@ -571,14 +684,13 @@ impl DelegationRunner for HubDelegation {
     fn run(&self, ctx: &CallContext, spec: &RunSpec) -> Result<RunOutput, DelegationError> {
         let runtime = self.runtime()?;
         let (registry, scope) = child_registry(&runtime.registry, &spec.tools)?;
-        let owner = HubDelegation::record_owner(ctx);
-        let parent = owner.as_deref().unwrap_or_default();
+        let lineage = HubDelegation::lineage(ctx, spec);
         let session = Arc::new(Session::new(&self.system_prompt));
         // An unpersisted parent leaves no reference invented for a record that
         // can never exist (Go `EphemeralSubagentRun`).
-        let archived = self.persisting(&runtime, &owner);
+        let archived = self.persisting(&runtime, &lineage);
         let reference = if archived {
-            Some(self.begin(&runtime, parent, spec, &scope)?)
+            Some(self.begin(&runtime, &lineage, spec, &scope)?)
         } else {
             None
         };
@@ -591,7 +703,7 @@ impl DelegationRunner for HubDelegation {
         );
         let record = Settlement {
             runtime: &runtime,
-            parent,
+            lineage: &lineage,
             spec,
             scope: &scope,
         };
@@ -632,8 +744,8 @@ impl DelegationRunner for HubDelegation {
 }
 
 impl HubDelegation {
-    fn persisting(&self, runtime: &ChildRuntime, parent: &Option<String>) -> bool {
-        !self.session_dir(runtime).as_os_str().is_empty() && parent.is_some()
+    fn persisting(&self, runtime: &ChildRuntime, lineage: &Lineage) -> bool {
+        !self.session_dir(runtime).as_os_str().is_empty() && !lineage.parent_session.is_empty()
     }
 }
 
