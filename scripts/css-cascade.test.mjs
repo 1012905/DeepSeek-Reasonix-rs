@@ -30,17 +30,17 @@ const STUDIO = "src/styles/studio.css";
 test("the unit count reproduces the lint's css-important rule", () => {
   const app = countImportantUnits(read(path.join("GUI/desktop-tauri", APP)));
   const studio = countImportantUnits(read(path.join("GUI/desktop-tauri", STUDIO)));
-  assert.equal(app, 2);
-  assert.equal(studio, 19);
-  assert.equal(app + studio, 21);
+  assert.equal(app, 0);
+  assert.equal(studio, 0);
+  assert.equal(app + studio, 0);
   // `cargo xtask lint` reads the record as a ceiling and reports a stale-high one
   // as slack, so a burn may land before the host lowers the record; exceeding it
   // is the only direction that fails.
   const baseline = JSON.parse(read("xtask/lint-baseline.json"));
   assert.ok(app + studio <= baseline.limits["css-important"], `measured ${app + studio} over the recorded ceiling ${baseline.limits["css-important"]}`);
   const charged = baseline.files;
-  assert.ok(charged[`GUI/desktop-tauri/${APP}`]["css-important"] >= app, `${APP}: recorded ceiling below the measured count`);
-  assert.ok(charged[`GUI/desktop-tauri/${STUDIO}`]["css-important"] >= studio, `${STUDIO}: recorded ceiling below the measured count`);
+  assert.ok((charged[`GUI/desktop-tauri/${APP}`]?.["css-important"] ?? 0) >= app, `${APP}: recorded ceiling below the measured count`);
+  assert.ok((charged[`GUI/desktop-tauri/${STUDIO}`]?.["css-important"] ?? 0) >= studio, `${STUDIO}: recorded ceiling below the measured count`);
 });
 
 test("every counted occurrence maps to a declaration line or a named phantom", () => {
@@ -198,9 +198,9 @@ test("specificity and overlap tiers follow the documented shape", () => {
   assert.ok(!sameCascadedProperty("border-color", "border-style"));
 });
 
-test("the repo inventory decides all 21 units with a named competitor where it claims conflict", () => {
+test("the repo inventory is empty: every counted unit was retired by layer rank", () => {
   const { rows } = runRepo();
-  assert.equal(rows.length, 21);
+  assert.equal(rows.length, 0);
   const allowed = new Set(["SUPPRESSES_LATER", "SUPPRESSES_EARLIER", "CONFLICTS_WITHIN_SHEET", "UNRESOLVED"]);
   for (const r of rows) {
     assert.ok(allowed.has(r.outcome), `row ${r.file}:${r.line} outcome ${r.outcome}`);
