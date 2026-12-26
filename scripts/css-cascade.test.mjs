@@ -30,9 +30,9 @@ const STUDIO = "src/styles/studio.css";
 test("the unit count reproduces the lint's css-important rule", () => {
   const app = countImportantUnits(read(path.join("GUI/desktop-tauri", APP)));
   const studio = countImportantUnits(read(path.join("GUI/desktop-tauri", STUDIO)));
-  assert.equal(app, 19);
-  assert.equal(studio, 69);
-  assert.equal(app + studio, 88);
+  assert.equal(app, 17);
+  assert.equal(studio, 65);
+  assert.equal(app + studio, 82);
   // `cargo xtask lint` reads the record as a ceiling and reports a stale-high one
   // as slack, so a burn may land before the host lowers the record; exceeding it
   // is the only direction that fails.
@@ -198,9 +198,9 @@ test("specificity and overlap tiers follow the documented shape", () => {
   assert.ok(!sameCascadedProperty("border-color", "border-style"));
 });
 
-test("the repo inventory decides all 88 units with a named competitor where it claims conflict", () => {
+test("the repo inventory decides all 82 units with a named competitor where it claims conflict", () => {
   const { rows } = runRepo();
-  assert.equal(rows.length, 88);
+  assert.equal(rows.length, 82);
   const allowed = new Set(["SUPPRESSES_LATER", "SUPPRESSES_EARLIER", "CONFLICTS_WITHIN_SHEET", "UNRESOLVED"]);
   for (const r of rows) {
     assert.ok(allowed.has(r.outcome), `row ${r.file}:${r.line} outcome ${r.outcome}`);
@@ -217,7 +217,7 @@ test("the repo inventory decides all 88 units with a named competitor where it c
   // below has to be re-adjudicated rather than re-assumed.
   assert.deepEqual(
     earlier.map((r) => `${r.file}:${r.line}<${r.competitor}`),
-    ["GUI/desktop-tauri/src/styles/studio.css:863<GUI/desktop-tauri/src/styles/app.css:3927#2"],
+    ["GUI/desktop-tauri/src/styles/studio.css:863<GUI/desktop-tauri/src/styles/app.css:3926#2"],
     "units suppressing an earlier sheet",
   );
   const inert = rows.filter((r) => r.inert);
@@ -236,5 +236,5 @@ test("the repo inventory decides all 88 units with a named competitor where it c
   const laterFlips = rows.filter((r) => r.laterFlip).length;
   const conflicts = rows.filter((r) => r.outcome === "CONFLICTS_WITHIN_SHEET").length;
   const unresolved = rows.filter((r) => r.outcome === "UNRESOLVED").length;
-  console.log(`inventory: total 88 · inert(removable today) ${inert.length} · later-sheet flips ${laterFlips} · same-sheet conflicts ${conflicts} · unresolved ${unresolved} · earlier-sheet ${earlier.length}`);
+  console.log(`inventory: total 82 · inert(removable today) ${inert.length} · later-sheet flips ${laterFlips} · same-sheet conflicts ${conflicts} · unresolved ${unresolved} · earlier-sheet ${earlier.length}`);
 });
