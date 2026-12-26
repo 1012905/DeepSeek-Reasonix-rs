@@ -903,6 +903,7 @@ export const KERNEL: Messages = {
   "kernel.the_session_changed_after_the": { zh: "会话在回溯计划预览之后发生了变化", en: "The session changed after the rewind plan was previewed" },
   "kernel.the_rewind_plan_is_unknown": { zh: "回溯计划不存在或已过期", en: "The rewind plan is unknown or has expired" },
   "kernel.the_workspace_changed_after_the": { zh: "工作区在回溯计划预览之后发生了变化", en: "The workspace changed after the rewind plan was previewed" },
+  "kernel.an_unfinished_rewind_undo_is": { zh: "有一次回溯撤销没有走完，检查点恢复完成前无法再次回溯", en: "An unfinished rewind undo is awaiting recovery before another rewind can run" },
   "kernel.the_destination_already_holds_this": { zh: "目标位置已经保存了这个会话：{path}", en: "The destination already holds this session: {path}" },
   "kernel.the_legacy_data_folder_could": { zh: "无法读取旧版数据目录：{path}", en: "The legacy data folder could not be read: {path}" },
   "kernel.no_writable_user_config_resolved": { zh: "当前配置里没有可写的用户配置文件", en: "No writable user config resolved in this profile" },

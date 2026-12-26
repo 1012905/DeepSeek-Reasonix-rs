@@ -11,14 +11,15 @@
 //! The commit half hands the prepared plan to the checkpoint transaction,
 //! bridging the live session through the recovery applier. Persistence flush,
 //! projection revalidation and the post-commit surface events stay with the
-//! controller save seam; the public hub/command undo entry is the next slice.
+//! controller save seam. The undo half reverses a landed rewind through the
+//! inverse transaction the store retained.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use reasonix_state::checkpoint::{
     FileRevertError, RewindError, RewindPlan, RewindResult, RewindScope, RewindUndo, Store,
-    TransactionError,
+    StoreError, TransactionError,
 };
 use reasonix_state::sessionstore::Session;
 
@@ -82,6 +83,15 @@ pub enum RewindCommitRefusal {
     FileConflicts,
     /// The plan is disabled for its scope.
     PlanDisabled,
+    /// A turn owns the session, so no conversation boundary is stable to restore
+    /// to (Go: `errTurnRunningRotation`).
+    TurnRunning,
+    /// The transaction id names no live undo offer: it was consumed, invalidated by
+    /// a newer turn or transcript swap, or never recorded.
+    UndoNotAvailable { transaction_id: String },
+    /// An inverse transaction is recorded and awaiting recovery, which freezes the
+    /// rewind boundary until it settles.
+    UndoRecoveryPending,
     /// Any other transaction-engine refusal the controller does not classify.
     Other(String),
 }
@@ -111,6 +121,10 @@ impl From<TransactionError> for RewindCommitRefusal {
                 Self::FileConflicts
             }
             TransactionError::PlanDisabled => Self::PlanDisabled,
+            TransactionError::UndoNotAvailable { transaction_id } => Self::UndoNotAvailable {
+                transaction_id: transaction_id.clone(),
+            },
+            TransactionError::Store(StoreError::UndoRecoveryPending) => Self::UndoRecoveryPending,
             _ => Self::Other(err.to_string()),
         }
     }
@@ -203,6 +217,22 @@ impl RewindController {
                 Some(&applier),
                 None,
             )
+            .map_err(RewindCommitRefusal::from)
+    }
+
+    /// Reverses a landed rewind (Go `UndoRewind`'s execution half). The store
+    /// validates the retained inverse by transaction id, so a consumed or
+    /// invalidated offer is refused before a byte moves, and the same session
+    /// bridge the commit ran through restores the cut conversation and flushes it.
+    pub fn undo(
+        &self,
+        transaction_id: &str,
+        session: Arc<Session>,
+        save: Option<Arc<dyn RewindSaveSeam>>,
+    ) -> Result<RewindResult, RewindCommitRefusal> {
+        let applier = SessionRewindApplier::with_save(session, Some(self.store.clone()), save);
+        self.store
+            .undo_rewind(transaction_id, Some(&applier), None)
             .map_err(RewindCommitRefusal::from)
     }
 

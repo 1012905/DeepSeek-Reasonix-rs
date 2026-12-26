@@ -499,6 +499,11 @@ pub const REWIND_WORKSPACE_TOKEN_MISMATCH: &str = "rewind.workspace_token_mismat
 pub const REWIND_FILE_CONFLICTS: &str = "rewind.file_conflicts";
 pub const REWIND_PLAN_DISABLED: &str = "rewind.plan_disabled";
 
+/// An inverse transaction is recorded and recovery has not settled it, which
+/// freezes every rewind verb until it does. Distinct from `rewind.barrier_busy`,
+/// which says another request holds the barrier and a retry can win.
+pub const REWIND_UNDO_RECOVERY_PENDING: &str = "rewind.undo_recovery_pending";
+
 /// The runtime holds no checkpoint store, so no plan can be previewed at all
 /// (Go `PrepareRewind`'s `checkpoints unavailable`, which reaches the client as
 /// a plain-text 500). The busy arm needs no new code: `busy.session_running`.

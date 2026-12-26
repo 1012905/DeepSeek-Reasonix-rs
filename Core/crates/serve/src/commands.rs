@@ -442,10 +442,11 @@ pub(crate) async fn runtime_rewind_available_undo(
 
 /// Go `s.rewindUndo` (rewind.go:71-90). The body is read first, as Go does, so a
 /// client that sent no transaction id learns which field it owes regardless of
-/// what runs the verb. The seam that would reverse a landed rewind is not in
-/// this build, and a 204 would report work nobody did.
+/// what runs the verb. The run itself is the controller's (Go `UndoRewind`): the
+/// store validates the offer it was handed, and each refusal rides its own
+/// identity rather than Go's plain-text 500.
 pub(crate) async fn runtime_rewind_undo(
-    State(_ctrl): State<Option<Arc<TurnController>>>,
+    State(ctrl): State<Option<Arc<TurnController>>>,
     request: axum::extract::Request<Body>,
 ) -> Response {
     let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
@@ -459,7 +460,13 @@ pub(crate) async fn runtime_rewind_undo(
     if body.transaction_id.is_empty() {
         return crate::refuse::missing_field("transactionId");
     }
-    not_in_this_build("rewind undo is not part of this build")
+    let Some(ctrl) = ctrl else {
+        return not_in_this_build("rewind orchestration is not part of this build");
+    };
+    match ctrl.rewind_undo(&body.transaction_id) {
+        Ok(result) => crate::router::write_json(&result),
+        Err(refusal) => rewind_refusal(refusal),
+    }
 }
 
 /// Go `s.rewindPrepare` (rewind.go:28-46): the preview a rewind card shows
@@ -847,6 +854,21 @@ fn rewind_refusal(refusal: RewindCommitRefusal) -> Response {
             StatusCode::NOT_FOUND,
             crate::refuse::REWIND_UNKNOWN_PLAN,
             "the rewind plan is unknown or has expired",
+        ),
+        // A turn owns the session, so no boundary is stable to restore to — the
+        // condition the shell already phrases, per the reuse rule above.
+        RewindCommitRefusal::TurnRunning => return crate::refuse::session_busy(),
+        // The offer named by this id is gone (consumed, invalidated by a newer
+        // turn or transcript swap). Go's `AvailableUndo` gate means its HTTP layer
+        // never reaches this; here it is the stale-card case, and a request for a
+        // thing that could exist and does not is a 404.
+        RewindCommitRefusal::UndoNotAvailable { transaction_id } => {
+            return crate::refuse::not_found("rewind undo", &transaction_id);
+        }
+        RewindCommitRefusal::UndoRecoveryPending => (
+            StatusCode::CONFLICT,
+            crate::refuse::REWIND_UNDO_RECOVERY_PENDING,
+            "an unfinished rewind undo is awaiting recovery",
         ),
         RewindCommitRefusal::SessionRevisionMismatch => (
             StatusCode::CONFLICT,
@@ -1363,6 +1385,23 @@ mod tests {
                 StatusCode::CONFLICT,
                 crate::refuse::REWIND_PLAN_DISABLED,
             ),
+            (
+                RewindCommitRefusal::TurnRunning,
+                StatusCode::CONFLICT,
+                crate::refuse::SESSION_BUSY,
+            ),
+            (
+                RewindCommitRefusal::UndoRecoveryPending,
+                StatusCode::CONFLICT,
+                crate::refuse::REWIND_UNDO_RECOVERY_PENDING,
+            ),
+            (
+                RewindCommitRefusal::UndoNotAvailable {
+                    transaction_id: "tx-gone".to_owned(),
+                },
+                StatusCode::NOT_FOUND,
+                crate::refuse::NOT_FOUND,
+            ),
         ];
         for (refusal, want_status, want_code) in cases {
             let response = rewind_refusal(refusal);
@@ -1370,6 +1409,14 @@ mod tests {
             assert_eq!(status, want_status);
             assert_eq!(json["code"], want_code);
         }
+        // A stale card is the undo's own case: the sentence names the offer the
+        // store refused, so the shell can say which one it just lost.
+        let (_, json) = envelope_of(rewind_refusal(RewindCommitRefusal::UndoNotAvailable {
+            transaction_id: "tx-gone".to_owned(),
+        }))
+        .await;
+        assert_eq!(json["params"]["kind"], "rewind undo");
+        assert_eq!(json["params"]["name"], "tx-gone");
         // The opaque identity keeps the plain 500 text shape, no code.
         let response = rewind_refusal(RewindCommitRefusal::Other("boom".to_owned()));
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);

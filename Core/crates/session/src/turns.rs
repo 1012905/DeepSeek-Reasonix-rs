@@ -783,6 +783,41 @@ impl TurnController {
         self.rewind.as_ref().and_then(|r| r.available_undo())
     }
 
+    /// Reverses a landed rewind (Go `UndoRewind`): the store validates the retained
+    /// inverse by transaction id, so a consumed or invalidated offer is refused
+    /// before a file or a message moves, and the conversation is restored through
+    /// the same save seam the rewind committed against. On a landed undo the
+    /// controller bumps the revision the next plan is validated against and emits
+    /// the notice the shell renders; nothing persists twice.
+    pub fn rewind_undo(&self, transaction_id: &str) -> Result<RewindResult, RewindCommitRefusal> {
+        let Some(rewind) = &self.rewind else {
+            return Err(RewindCommitRefusal::Other(
+                "checkpoints unavailable".to_owned(),
+            ));
+        };
+        if self.running() {
+            return Err(RewindCommitRefusal::TurnRunning);
+        }
+        let seam = Arc::new(ControllerSaveSeam {
+            session: self.session.clone(),
+            session_path: self.session_path.clone(),
+            session_dir: self.session_dir.clone(),
+            projection: self.projection.clone(),
+        });
+        let result = rewind.undo(transaction_id, self.session.clone(), Some(seam))?;
+        if result.ok {
+            self.session_revision.fetch_add(1, Ordering::Relaxed);
+            self.sink.emit(Event {
+                kind: "notice".to_owned(),
+                level: "info".to_owned(),
+                text: "undid last rewind".to_owned(),
+                ..Event::default()
+            });
+            self.gc_checkpoints();
+        }
+        Ok(result)
+    }
+
     /// Previews a single-file restore to the session's first-touch preimage
     /// (Go `PrepareFileRevert`).
     pub fn prepare_file_revert(&self, path: &str) -> Option<RewindPlan> {
@@ -1661,8 +1696,10 @@ impl TurnController {
     /// conversation state (Go `Controller.Resume`'s load half): the existing
     /// loader replays the event log with the JSONL checkpoint fallback, the
     /// decoded messages seed the fresh session, and auto-save pins to the same
-    /// path. The call reads only; nothing on disk is rewritten at open. A path
-    /// with no transcript yet stays a fresh pin ([`Self::set_session_path`]).
+    /// path. The transcript is read only; the one write is retiring a landed
+    /// rewind's undo offer, which would else restore the conversation this swap
+    /// superseded. A path with no transcript yet stays a fresh pin
+    /// ([`Self::set_session_path`]).
     ///
     /// Sidecars a Go resume also restores — goal state, guardian session,
     /// interrupted-turn and deferred conversation recovery — ride other lanes
@@ -1682,6 +1719,13 @@ impl TurnController {
         let messages = loaded.snapshot();
         if !messages.is_empty() {
             self.session.replace(messages);
+            // The offer restores a conversation this session no longer has, so the
+            // swap retires it the way a turn opening and an admitted write do.
+            if let Some(store) = &self.checkpoint_store
+                && let Err(err) = store.invalidate_undo()
+            {
+                tracing::warn!("controller: resume retire rewind undo offer: {err}");
+            }
             // A carried-over window state must not answer for history this
             // transcript never had (Go `windowState.reset` on resume).
             if let Some(window) = self.agent.window() {

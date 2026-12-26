@@ -22,7 +22,9 @@ use reasonix_session::fanout::BroadcasterHandle;
 use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, ProviderPosture, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
 };
-use reasonix_session::model::OpenRuntimeRequest;
+use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
+use reasonix_session::turns::TurnController;
+use reasonix_state::checkpoint::RewindScope;
 use reasonix_state::historycatalog::{Catalog, Options, Root};
 use reasonix_state::sessionstore::session::Session;
 use serde_json::Value;
@@ -130,6 +132,42 @@ fn surface(name: &str) -> Surface {
     }
 }
 
+/// The router the shipped host runs: `build_router` is `AuthMode::None`, so only
+/// this mode proves a call crosses the gate and a missing token still stops it.
+fn token_surface(name: &str) -> Surface {
+    let scratch = scratch(name);
+    let hub = hub_with_runtime(&scratch.path().join("state"));
+    Surface {
+        app: build_router_with_token_mode(
+            hub.clone(),
+            RouterConfig {
+                token: TOKEN.to_owned(),
+                grants: HostGrants::default(),
+                ..RouterConfig::default()
+            },
+            true,
+        ),
+        hub,
+        _scratch: scratch,
+    }
+}
+
+async fn ask_anonymous(app: &Router, method: Method, path: &str, body: &str) -> u16 {
+    let response = app
+        .clone()
+        .oneshot(
+            axum::extract::Request::builder()
+                .method(method)
+                .uri(path)
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_owned()))
+                .expect("request"),
+        )
+        .await
+        .expect("router call");
+    response.status().as_u16()
+}
+
 async fn ask(app: &Router, method: Method, path: &str, body: &str) -> (u16, Value) {
     let response = app
         .clone()
@@ -161,6 +199,62 @@ fn runtime_path(hub: &Hub, rest: &str) -> String {
         .expect("the open runtime")
         .id;
     format!("/rt/{id}{rest}")
+}
+
+/// The controller the hub built for its one runtime — the same handle the route
+/// resolves to, so a rewind landed here and undone over HTTP is one machine.
+fn controller(hub: &Hub) -> Arc<TurnController> {
+    let id = hub
+        .runtimes()
+        .into_iter()
+        .next()
+        .expect("the open runtime")
+        .id;
+    hub.turn_controller(RuntimeId(id))
+        .expect("the opened runtime has its controller")
+}
+
+/// Lands a conversation rewind on the runtime's controller and returns the
+/// transaction id the undo route is handed, i.e. the card state `undoRewind`
+/// fires from.
+fn landed_rewind(hub: &Hub) -> (String, Vec<String>) {
+    let ctrl = controller(hub);
+    let conversation = [
+        ("user", "the first ask"),
+        ("assistant", "the first answer"),
+        ("user", "the second ask"),
+        ("assistant", "the second answer"),
+    ];
+    for (role, content) in conversation {
+        ctrl.session().add(reasonix_contract::provider::Message {
+            role: reasonix_contract::provider::Role::new(role),
+            content: content.to_owned(),
+            ..reasonix_contract::provider::Message::default()
+        });
+    }
+    ctrl.checkpoint_store()
+        .expect("the hub pins a state root, so the runtime has a store")
+        .begin(0, "the first ask", 2)
+        .expect("open the checkpoint turn");
+    let plan = ctrl
+        .rewind_prepare(0, RewindScope::Conversation)
+        .expect("preview");
+    let landed = ctrl.rewind_commit(&plan.plan_id).expect("commit");
+    assert!(landed.ok && landed.undo_available, "{landed:?}");
+    (
+        landed.transaction_id,
+        conversation.iter().map(|c| c.1.to_owned()).collect(),
+    )
+}
+
+/// The runtime's conversation, without the system message it always carries.
+fn conversation_of(ctrl: &TurnController) -> Vec<String> {
+    ctrl.session()
+        .snapshot()
+        .iter()
+        .filter(|message| message.role != reasonix_contract::provider::Role::SYSTEM)
+        .map(|message| message.content.clone())
+        .collect()
 }
 
 /// One transcript in one root, and the projection that indexed it (Go's
@@ -342,8 +436,11 @@ async fn a_rewind_undo_without_a_transaction_id_names_the_field() {
     assert_eq!(body["params"]["field"], "transactionId");
 }
 
+/// The execution arm runs the store's inverse: an id no landed rewind left
+/// behind is refused by identity, and the transcript the route would have
+/// rewritten is untouched.
 #[tokio::test]
-async fn a_rewind_undo_execution_is_answered_as_unavailable() {
+async fn a_rewind_undo_of_an_offer_that_is_not_there_refuses_by_identity() {
     let case = surface("undo-exec");
     let path = runtime_path(&case.hub, "/rewind/undo");
     let (status, body) = ask(
@@ -353,13 +450,59 @@ async fn a_rewind_undo_execution_is_answered_as_unavailable() {
         r#"{"transactionId":"tx-1"}"#,
     )
     .await;
-    // The route is mounted and validates; the controller seam that would run
-    // `Store::undo_rewind` is not in this build, so the answer states that
-    // rather than faking the 204 Go answers after a landed undo.
-    assert_eq!(status, 500, "body: {body}");
+    assert_eq!(status, 404, "a stale card is a refusal, not a 500: {body}");
+    assert_eq!(body["code"], "request.not_found");
+    assert_eq!(body["params"]["kind"], "rewind undo");
+    assert_eq!(body["params"]["name"], "tx-1");
+    let (status, offer) = ask(&case.app, Method::GET, &path, "").await;
+    assert_eq!(status, 200);
     assert!(
-        !body.get("code").is_some(),
-        "an unported machine answers the catch-all shape, as `/new` does: {body}"
+        offer.is_null(),
+        "the refused call invented no offer to undo: {offer}"
+    );
+}
+
+/// The route answers the machine rather than a stub: a rewind landed on the
+/// controller is reversed by the POST, the restored transcript is the one the
+/// cut conversation came from, and the offer the GET rendered is retired.
+#[tokio::test]
+async fn the_rewind_undo_route_reverses_a_landed_rewind_behind_the_token() {
+    let case = token_surface("undo-land");
+    let path = runtime_path(&case.hub, "/rewind/undo");
+    let (transaction_id, restored) = landed_rewind(&case.hub);
+
+    let (status, offer) = ask(&case.app, Method::GET, &path, "").await;
+    assert_eq!(status, 200, "the offer the card renders: {offer}");
+    assert_eq!(offer["transactionId"], transaction_id);
+
+    let (status, body) = ask(
+        &case.app,
+        Method::POST,
+        &path,
+        &format!(r#"{{"transactionId":"{transaction_id}"}}"#),
+    )
+    .await;
+    assert_eq!(status, 200, "the kernel's own success shape: {body}");
+    assert_eq!(body["ok"], serde_json::json!(true));
+    assert_eq!(
+        body["undoAvailable"],
+        serde_json::json!(false),
+        "an undone rewind has nothing further to undo: {body}"
+    );
+    assert_eq!(
+        conversation_of(&controller(&case.hub)),
+        restored,
+        "the undo did not bring the cut conversation back"
+    );
+
+    let (status, offer) = ask(&case.app, Method::GET, &path, "").await;
+    assert_eq!(status, 200);
+    assert!(offer.is_null(), "the retired offer still renders: {offer}");
+
+    assert_eq!(
+        ask_anonymous(&case.app, Method::POST, &path, r#"{"transactionId":"x"}"#).await,
+        401,
+        "the execution arm sits behind the same gate as the read"
     );
 }
 
