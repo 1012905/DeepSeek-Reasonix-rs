@@ -7,9 +7,10 @@
 //! the layers is that a misconfigured proxy otherwise surfaces as a timeout in
 //! the middle of a chat turn, which says nothing about where the path broke.
 //!
-//! The `auth` step Go's controller appends (`control/network.go:98`) is not here:
-//! it asks a question only a selected model entry and its key can answer, and
-//! this crate holds neither. That row is the mount's to emit.
+//! The `auth` row Go's controller appends, and the two refusals ahead of it,
+//! are not here (`control/network.go:114,:95,:100`): they ask questions only a
+//! selected model entry and its key can answer, and this crate holds neither.
+//! Those three rows belong to whoever mounts the route.
 //!
 //! Every OS fact sits behind [`ProbePath`] so a unit test drives the machine
 //! without opening a socket, and every duration sits behind [`ProbeClock`].
