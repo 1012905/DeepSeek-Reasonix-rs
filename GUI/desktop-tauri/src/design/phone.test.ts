@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import phone from "./phone.css?raw";
+import wide from "./turntools.css?raw";
 import index from "./design.css?raw";
 import narrow from "../styles/narrow.css?raw";
 import studio from "../styles/studio.css?raw";
@@ -133,8 +134,9 @@ describe("the composer's tool row on a phone", () => {
   });
 });
 
-// An older rule pins the add button's order with !important, so it is scoped
-// away from a phone and the phone's own order wins by source order.
+// The wide fold keeps its own order rules, scoped away from a phone and mounted
+// after the phone sheet, so the phone's order wins by layer position and this
+// row carries no !important at either width.
 describe("the order of the phone's tool row", () => {
   const row = '[data-fold~="phone"] .compose .turntools';
 
@@ -149,8 +151,10 @@ describe("the order of the phone's tool row", () => {
 
   it("is not fought by an !important order on a phone", () => {
     expect(phone).not.toMatch(/!important/);
-    const pinned = studio.split("\n").filter((l) => /\.turntools > [^{]*\{[^}]*order:[^;]*!important/.test(l));
-    expect(pinned.length).toBeGreaterThanOrEqual(6);
+    expect(studio).not.toMatch(/\.turntools[^{]*\{[^}]*order:[^;}]*!important/);
+    expect(index).toMatch(/@import "\.\/phone\.css" layer\(design\)[\s\S]*@import "\.\/turntools\.css" layer\(design\);/);
+    const pinned = wide.split("\n").filter((l) => /\.turntools > [^{]*\{[^}]*order:/.test(l));
+    expect(pinned).toHaveLength(6);
     for (const line of pinned) expect(line).toMatch(/^:root:not\(\[data-fold~="phone"\]\) /);
   });
 });

@@ -1,0 +1,6 @@
+:root:not([data-fold~="phone"]) .turntools > .attach { order: 1; }
+:root:not([data-fold~="phone"]) .turntools > .studio-mode-control { order: 2; }
+:root:not([data-fold~="phone"]) .turntools > .studio-branch-pop { order: 3; }
+:root:not([data-fold~="phone"]) .turntools > [data-plan-phase] { order: 4; }
+:root:not([data-fold~="phone"]) .turntools > .policy { order: 4; }
+:root:not([data-fold~="phone"]) .turntools > .studio-model-group { order: 6; }
