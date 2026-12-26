@@ -37,4 +37,46 @@ pub enum BrowserError {
     /// The browser refused this one command; `code` is CDP's own number.
     #[error("browser refused a command: cdp {code}: {message}")]
     Protocol { code: i64, message: String },
+    /// No browser was found to drive, or the configured one is not an executable.
+    #[error("browser engine missing: {detail}")]
+    EngineMissing { detail: String },
+    /// A browser never reached a working connection. `cause` is the leg that gave up
+    /// and the only part a caller branches on; `detail` carries what the child said.
+    #[error("browser engine failed to start [{cause}]: {detail}")]
+    EngineFailed { cause: LaunchCause, detail: String },
+    /// An endpoint dialer found no host browser attached, which is a reason to launch
+    /// one rather than a failure.
+    #[error("no host browser is attached")]
+    NoHost,
+}
+
+/// Which leg of a browser start gave up, as the layer that ran it says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchCause {
+    /// The profile directory could not be made.
+    Profile,
+    /// The child process never began running.
+    Spawn,
+    /// The child ran and stopped before it answered.
+    Exited,
+    /// Another browser holds the profile directory.
+    ProfileBusy,
+    /// The child stayed up and still never accepted a debugging connection.
+    NoConnection,
+    /// The host's browser refused the pipe or one of the start commands.
+    HostRefused,
+}
+
+impl std::fmt::Display for LaunchCause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let named = match self {
+            Self::Profile => "the profile directory was unusable",
+            Self::Spawn => "the process did not start",
+            Self::Exited => "the process exited",
+            Self::ProfileBusy => "the profile is busy",
+            Self::NoConnection => "no debugging connection",
+            Self::HostRefused => "the host browser refused",
+        };
+        f.write_str(named)
+    }
 }
