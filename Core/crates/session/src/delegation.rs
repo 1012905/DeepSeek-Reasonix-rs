@@ -30,6 +30,7 @@ use reasonix_tools::builtin::delegate::{
     DelegationError, DelegationRunner, OwnershipRefusal, RunOutput, RunSpec, SubagentResultStore,
     parent_call_id_from, parent_session_from,
 };
+use serde::Serialize;
 
 /// The tools a child may hold (Go `subagentBaseTools`). Narrowing the child
 /// registry to this set is what makes "sub-agents cannot start sub-agents"
@@ -163,7 +164,7 @@ impl HubDelegation {
         runtime: &ChildRuntime,
         lineage: &Lineage,
         spec: &RunSpec,
-        scope: &[String],
+        identity: &ToolIdentity,
     ) -> Result<InFlight<'_>, DelegationError> {
         let dir = self.records_dir(runtime);
         std::fs::create_dir_all(&dir).map_err(|err| DelegationError::RecordWriteFailed {
@@ -180,7 +181,7 @@ impl HubDelegation {
                 &reference,
                 lineage,
                 spec,
-                scope,
+                identity,
                 SubagentStatus::Running,
             ))?;
             match write_new(&path, &body) {
@@ -209,9 +210,26 @@ impl HubDelegation {
         reference: &str,
         lineage: &Lineage,
         spec: &RunSpec,
-        scope: &[String],
+        identity: &ToolIdentity,
         status: SubagentStatus,
     ) -> SubagentMeta {
+        // Go's `metaFromSpec` builds the capsule first and copies it into the
+        // record, so a record cannot claim an identity its capsule denies.
+        let capsule = ContextCapsule {
+            workspace_root: self.workspace_root.trim().to_owned(),
+            system_prompt_source: spec.kind.trim().to_owned(),
+            system_prompt_hash: bytes_hash(self.system_prompt.as_bytes()),
+            tool_scope: identity.scope.clone(),
+            tool_schema_hash: identity.schema_hash.clone(),
+            model: self.model_ref.trim().to_owned(),
+            // Go's effort is the boot-resolved child identity (`subagentConfig
+            // .identity`); the hub is handed a model ref only, so no resolved
+            // effort reaches a record. Left empty rather than invented.
+            effort: String::new(),
+            parent_session: lineage.parent_session.clone(),
+            parent_tool_call_id: lineage.parent_tool_call_id.clone(),
+            ..ContextCapsule::default()
+        };
         SubagentMeta {
             r#ref: reference.to_owned(),
             created_at: reasonix_state::sessionstore::eventlog::record::CreatedAt::now(),
@@ -221,20 +239,21 @@ impl HubDelegation {
             kind: spec.kind.clone(),
             name: spec.name.clone(),
             execution_id: lineage.execution_id.clone(),
-            workspace_root: self.workspace_root.clone(),
-            parent_session: lineage.parent_session.clone(),
-            parent_tool_call_id: lineage.parent_tool_call_id.clone(),
-            // The running turn's identity has no carrier to a tool yet; see the
-            // row's residual in docs/parity/LEDGER.md.
+            workspace_root: capsule.workspace_root.clone(),
+            parent_session: capsule.parent_session.clone(),
+            parent_tool_call_id: capsule.parent_tool_call_id.clone(),
+            // Go reads the running turn's id off its call context
+            // (`TurnIdentity`); the per-call carrier has no slot for one, so the
+            // row's residual names the thread that is missing.
             parent_turn: String::new(),
             forked_from: String::new(),
-            system_prompt_hash: String::new(),
-            tool_scope: scope.to_vec(),
-            tool_schema_hash: String::new(),
-            model: self.model_ref.clone(),
-            effort: String::new(),
-            capsule: ContextCapsule::default(),
-            capsule_hash: String::new(),
+            system_prompt_hash: capsule.system_prompt_hash.clone(),
+            tool_scope: capsule.tool_scope.clone(),
+            tool_schema_hash: capsule.tool_schema_hash.clone(),
+            model: capsule.model.clone(),
+            effort: capsule.effort.clone(),
+            capsule_hash: capsule.hash(),
+            capsule,
         }
     }
 
@@ -255,7 +274,13 @@ impl HubDelegation {
                 detail: format!("save subagent transcript {reference}: {err}"),
             }
         })?;
-        let meta = self.fresh_meta(reference, record.lineage, record.spec, record.scope, status);
+        let meta = self.fresh_meta(
+            reference,
+            record.lineage,
+            record.spec,
+            record.identity,
+            status,
+        );
         std::fs::write(
             self.meta_path(record.runtime, reference),
             gojson_meta(&meta)?,
@@ -483,7 +508,7 @@ struct Settlement<'a> {
     runtime: &'a ChildRuntime,
     lineage: &'a Lineage,
     spec: &'a RunSpec,
-    scope: &'a [String],
+    identity: &'a ToolIdentity,
 }
 
 /// The lineage a child record is written against (Go `SubagentSpec`'s identity
@@ -571,10 +596,7 @@ fn turn_code(err: &TurnError) -> String {
 /// base set and then to what the call asked for (Go `baseTools` and
 /// `SubagentToolRegistryForDepth`). An empty surface is an error, not a child
 /// answering from nothing.
-fn child_registry(
-    parent: &Registry,
-    allowed: &[String],
-) -> Result<(Arc<Registry>, Vec<String>), DelegationError> {
+fn child_registry(parent: &Registry, allowed: &[String]) -> Result<Arc<Registry>, DelegationError> {
     let wanted: Vec<&str> = if allowed.is_empty() {
         SUBAGENT_BASE_TOOLS.to_vec()
     } else {
@@ -590,11 +612,57 @@ fn child_registry(
             registry.add(tool);
         }
     }
-    let scope = registry.names();
-    if scope.is_empty() {
+    if registry.is_empty() {
         return Err(DelegationError::NoChildTools);
     }
-    Ok((registry, scope))
+    Ok(registry)
+}
+
+/// What one child's registry makes it (Go `toolIdentity`'s pair,
+/// `subagent_identity.go:12`): the provider-visible names, and the digest of the
+/// schema bytes behind them. Computed once per run so the opening write and the
+/// settling write state the same surface.
+struct ToolIdentity {
+    scope: Vec<String>,
+    schema_hash: String,
+}
+
+fn tool_identity(registry: &Registry) -> ToolIdentity {
+    let schemas = registry.schemas();
+    let wire: Vec<SchemaBytes<'_>> = schemas
+        .iter()
+        .map(|schema| SchemaBytes {
+            name: &schema.name,
+            description: &schema.description,
+            parameters: &schema.parameters,
+        })
+        .collect();
+    // Go hashes the marshalled slice and keeps its own ordering: `schemas()` is
+    // name-sorted, which is `NormalizeToolSchemas`' order, and a child registry
+    // holds no contextual tool, so no context filter narrows it further.
+    let bytes = reasonix_contract::gojson::marshal(&wire).unwrap_or_default();
+    ToolIdentity {
+        scope: schemas.iter().map(|schema| schema.name.clone()).collect(),
+        schema_hash: bytes_hash(bytes.as_bytes()),
+    }
+}
+
+/// Go `provider.ToolSchema` in its declaration order: the digest is of these
+/// bytes, and a map would sort the keys out of recognition.
+#[derive(Serialize)]
+struct SchemaBytes<'a> {
+    name: &'a str,
+    description: &'a str,
+    parameters: &'a serde_json::Value,
+}
+
+/// Go `bytesHash`: the lowercase hex sha256 of exactly these bytes.
+fn bytes_hash(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// The child's final answer: the last assistant message with visible text (Go
@@ -683,14 +751,15 @@ fn new_reference() -> String {
 impl DelegationRunner for HubDelegation {
     fn run(&self, ctx: &CallContext, spec: &RunSpec) -> Result<RunOutput, DelegationError> {
         let runtime = self.runtime()?;
-        let (registry, scope) = child_registry(&runtime.registry, &spec.tools)?;
+        let registry = child_registry(&runtime.registry, &spec.tools)?;
+        let identity = tool_identity(&registry);
         let lineage = HubDelegation::lineage(ctx, spec);
         let session = Arc::new(Session::new(&self.system_prompt));
         // An unpersisted parent leaves no reference invented for a record that
         // can never exist (Go `EphemeralSubagentRun`).
         let archived = self.persisting(&runtime, &lineage);
         let reference = if archived {
-            Some(self.begin(&runtime, &lineage, spec, &scope)?)
+            Some(self.begin(&runtime, &lineage, spec, &identity)?)
         } else {
             None
         };
@@ -705,7 +774,7 @@ impl DelegationRunner for HubDelegation {
             runtime: &runtime,
             lineage: &lineage,
             spec,
-            scope: &scope,
+            identity: &identity,
         };
         let answer = match outcome {
             Ok(answer) => answer,

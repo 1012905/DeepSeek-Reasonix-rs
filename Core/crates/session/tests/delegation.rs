@@ -853,24 +853,33 @@ async fn the_archived_record_digests_the_childs_own_tool_surface() {
         .turn_controller(RuntimeId("r1".into()))
         .expect("controller");
     let parent = ctrl.registry();
-    let mut surface: Vec<Value> = Vec::new();
+    let mut surface: Vec<(String, String, Value)> = Vec::new();
     for name in ["bash", "read_file", "write_file"] {
         let Some(tool) = parent.get(name) else {
             continue;
         };
-        surface.push(json!({
-            "name": tool.name(),
-            "description": tool.description(),
-            "parameters": canonicalize_schema(&tool.schema()),
-        }));
+        surface.push((
+            tool.name().to_owned(),
+            tool.description().to_owned(),
+            canonicalize_schema(&tool.schema()),
+        ));
     }
     assert_eq!(surface.len(), 3, "the child holds the whole base set");
-    let scope: Vec<String> = surface
+    let scope: Vec<String> = surface.iter().map(|row| row.0.clone()).collect();
+    // Go hashes `json.Marshal([]provider.ToolSchema)`, whose field order is the
+    // struct's declaration order, with `parameters` embedded as raw JSON.
+    let rows: Vec<String> = surface
         .iter()
-        .map(|row| row["name"].as_str().expect("a named tool").to_owned())
+        .map(|(name, description, parameters)| {
+            format!(
+                "{{\"name\":{name},\"description\":{description},\"parameters\":{parameters}}}",
+                name = reasonix_contract::gojson::marshal(name).expect("marshals"),
+                description = reasonix_contract::gojson::marshal(description).expect("marshals"),
+                parameters = reasonix_contract::gojson::marshal(parameters).expect("marshals"),
+            )
+        })
         .collect();
-    let encoded = reasonix_contract::gojson::marshal(&surface).expect("marshals");
-    let want_hash = hex_sha256(encoded.as_bytes());
+    let want_hash = hex_sha256(format!("[{}]", rows.join(",")).as_bytes());
 
     let record = meta(&run.dir, &reference);
     assert_eq!(record.tool_scope, scope, "sorted provider-visible names");
