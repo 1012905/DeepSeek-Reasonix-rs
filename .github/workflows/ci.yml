@@ -634,6 +634,12 @@ jobs:
       - name: repo standards
         run: cargo xtask lint
 
+      # The ledger's deferred-target arm is the one gate a LEDGER-only pull
+      # request can reach: the `test` job that also runs it is path-skipped for
+      # a docs head, and this context always runs.
+      - name: parity ledger
+        run: cargo xtask parity --check
+
       - name: controller-port parity
         run: cargo xtask ports
 
