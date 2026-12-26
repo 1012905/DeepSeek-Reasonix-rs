@@ -529,3 +529,148 @@ async fn tail_refuses_the_wrong_verb_with_the_envelope() {
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
     assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{json}");
 }
+
+// ---------------------------------------------------------------------------
+// /branch/at (Go routes.go:65, branch_at.go:18-49)
+// ---------------------------------------------------------------------------
+
+/// The codes are asserted as wire strings, not as `refuse::` names: the mount's
+/// contract is what `port/sse.ts` and `i18n/kernel.ts` meet, and a rename of the
+/// Rust constant must not retire the claim.
+const BRANCH_TURN_RUNNING: &str = "conversation_branch.turn_running";
+const BRANCH_UNAVAILABLE: &str = "conversation_branch.unavailable";
+
+/// A runtime the hub adopted carries its write side itself, so the runtime face
+/// has no controller to cut with — the same arm `command_routes` answers for its
+/// siblings, and the same shape this file can reach.
+struct HostRuntime;
+
+impl reasonix_session::controller::Controller for HostRuntime {
+    fn session_path(&self) -> String {
+        String::new()
+    }
+    fn session_dir(&self) -> String {
+        String::new()
+    }
+    fn workspace_root(&self) -> String {
+        String::new()
+    }
+}
+
+/// Go `branch_at.go:23-26`: a body that does not read, carries no turn, or names a
+/// negative one shares the one missing-field refusal. The route requires the turn,
+/// so it never reads an absent one as "cut at zero".
+#[tokio::test]
+async fn branch_at_refuses_a_body_that_names_no_turn() {
+    let fix = surface("n1-branch-no-turn");
+    for body in [
+        r#"{"name":"x"}"#,
+        r#"{"turn":null,"name":"x"}"#,
+        "{",
+        r#"{"turn":-1,"name":"x"}"#,
+    ] {
+        let (status, json) = send(&fix.app, Method::POST, "/rt/r1/branch/at", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
+        assert_eq!(json["code"], MISSING_FIELD, "{body}: {json}");
+        assert_eq!(json["params"]["field"], "turn", "{body}: {json}");
+    }
+}
+
+/// The verb gate is the route's: a GET is the method envelope before any body is
+/// read. Go registers `/branch/at` on the pane mux (routes.go:65) and the hub's
+/// un-prefixed face dispatches to the current runtime, so both faces carry one verb.
+#[tokio::test]
+async fn branch_at_answers_the_same_way_on_both_faces() {
+    let fix = surface("n1-branch-verb");
+    let (status, json) = send(&fix.app, Method::GET, "/rt/r1/branch/at", "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{json}");
+    let (pane_status, pane) = send(&fix.app, Method::POST, "/branch/at", r#"{"turn":0}"#).await;
+    let (rt_status, runtime) =
+        send(&fix.app, Method::POST, "/rt/r1/branch/at", r#"{"turn":0}"#).await;
+    assert_eq!(
+        pane_status, rt_status,
+        "the pane face and the runtime face are one verb: {pane} vs {runtime}"
+    );
+    assert_eq!(pane_status, StatusCode::CONFLICT, "{pane}");
+    assert_eq!(
+        pane["code"], runtime["code"],
+        "both faces carry the producer's own identity"
+    );
+    assert_eq!(pane["code"], BRANCH_UNAVAILABLE, "{pane}");
+}
+
+/// The unavailable arm reaches the wire through the mounted controller, and an
+/// unanswered cut writes nothing: this runtime has a session folder and no
+/// recorded boundary, so the refusal is the producer's, not a stub's.
+#[tokio::test]
+async fn branch_at_answers_the_producers_unavailable_refusal() {
+    let fix = surface("n1-branch-unavailable");
+    let dir = fix.open.parent().expect("the open has a dir");
+    let before = std::fs::read_dir(dir).expect("session folder").count();
+    let (status, json) = send(
+        &fix.app,
+        Method::POST,
+        "/rt/r1/branch/at",
+        r#"{"turn":0,"name":"side"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], BRANCH_UNAVAILABLE, "{json}");
+    assert!(
+        json["error"].as_str().is_some_and(|text| !text.is_empty()),
+        "the refusal carries the sentence the shell falls back to: {json}"
+    );
+    assert_eq!(
+        std::fs::read_dir(dir).expect("folder after").count(),
+        before,
+        "a refused cut left a transcript behind"
+    );
+}
+
+/// A host-adopted runtime has no write side for the cut to run on: the refusal is
+/// the family's, and it is not the producer's 409.
+#[tokio::test]
+async fn branch_at_refuses_a_runtime_the_hub_does_not_write() {
+    let fix = surface("n1-branch-adopted");
+    fix.hub
+        .adopt(RuntimeId("r9".to_owned()), Arc::new(HostRuntime), None);
+    let (status, json) = send(
+        &fix.app,
+        Method::POST,
+        "/rt/r9/branch/at",
+        r#"{"turn":0,"name":"x"}"#,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "the un-bound write side answers the family's refusal: {json}"
+    );
+    assert!(
+        json.get("code").is_none(),
+        "the arm is the machine-absent shape its siblings share: {json}"
+    );
+}
+
+/// The busy arm is the identity a frontend has to phrase most carefully, and it is
+/// the producer's own: a session whose turn is running cannot be cut, so the two
+/// 409s stay apart at the wire as they are in `BranchAtError`.
+#[tokio::test]
+async fn branch_at_keeps_the_running_turn_apart_from_the_unreachable_point() {
+    let fix = surface("n1-branch-busy");
+    let ctrl = controller(&fix);
+    assert!(
+        ctrl.try_admit(),
+        "admission stands in for the turn Go's rotation gate holds"
+    );
+    let (status, json) = send(
+        &fix.app,
+        Method::POST,
+        "/rt/r1/branch/at",
+        r#"{"turn":0,"name":"side"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], BRANCH_TURN_RUNNING, "{json}");
+}

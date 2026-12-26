@@ -890,7 +890,7 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/memory/proactive",
     },
-    // turn command verbs (routes.go:29, 46-47, 63, 71-72, 82)
+    // turn command verbs (routes.go:29, 46-47, 63, 65-66, 71-72, 82)
     CensusEntry {
         family: "commands",
         methods: &["POST"],
@@ -946,6 +946,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "commands",
         methods: &["POST"],
         path: "/resume",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/branch/at",
     },
     CensusEntry {
         family: "commands",
@@ -1540,7 +1545,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty families, two hundred fifty-nine
+        // The matrix this wave freezes: forty families, two hundred sixty-one
         // mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
@@ -1548,7 +1553,7 @@ mod tests {
             vec![
                 ("auto_archive", 1),
                 ("boundary", 11),
-                ("commands", 12),
+                ("commands", 13),
                 ("events", 2),
                 ("feedback", 7),
                 ("git", 12),

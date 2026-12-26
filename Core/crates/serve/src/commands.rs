@@ -76,23 +76,28 @@ pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router 
         .with_state(ctrl)
 }
 
-/// `POST /session/tail`'s target (Go routes.go:66, session_tail.go:13-40): the
-/// runtime's controller supplies the folder, label, model and role the fork
-/// inherits, and the pane's bind lock is what Go holds as `bindMu` across it.
+/// The target of the two verbs that copy this runtime's transcript into its own
+/// folder (Go routes.go:65-66): the controller supplies the folder, label, model
+/// and role the copy inherits, and the pane's bind lock is what Go holds as
+/// `bindMu` across either one.
 #[derive(Clone)]
-pub(crate) struct TailTarget {
+pub(crate) struct ForkTarget {
     pub(crate) ctrl: Option<Arc<TurnController>>,
     pub(crate) worktrees: Arc<crate::workspace_prepare::Worktrees>,
     pub(crate) runtime: String,
 }
 
-/// The tail-copy verb, mounted beside the other turn commands because its state
-/// is the pane's, not just the controller's.
-pub(crate) fn session_tail_routes(target: TailTarget) -> axum::Router {
+/// The two transcript-copying verbs, mounted beside the other turn commands
+/// because their state is the pane's, not just the controller's.
+pub(crate) fn fork_routes(target: ForkTarget) -> axum::Router {
     axum::Router::new()
         .route(
             "/session/tail",
             axum::routing::post(runtime_session_tail).fallback(wrong_method),
+        )
+        .route(
+            "/branch/at",
+            axum::routing::post(runtime_branch_at).fallback(wrong_method),
         )
         .with_state(target)
 }
@@ -582,7 +587,7 @@ struct TailView {
 /// blocking file work and rides the pane's bind lock exactly as Go's `bindMu`
 /// does, so a concurrent switch cannot repoint the folder mid-copy.
 pub(crate) async fn runtime_session_tail(
-    State(target): State<TailTarget>,
+    State(target): State<ForkTarget>,
     request: axum::extract::Request<Body>,
 ) -> Response {
     let Some(ctrl) = target.ctrl.clone() else {
@@ -643,6 +648,89 @@ fn session_tail_refusal(err: reasonix_session::session_tail::ForkSessionTailErro
         StatusCode::INTERNAL_SERVER_ERROR,
         &Reason::new(crate::refuse::SESSION_TAIL_FAILED, err.to_string()),
     )
+}
+
+/// `POST /branch/at`'s body (Go `branch_at.go:19-22`): the turn whose end is the
+/// cut and the title the branch carries. The turn is optional only so that an
+/// absent one reads as the typed refusal, never as "cut at zero".
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct BranchAtBody {
+    turn: Option<i64>,
+    name: String,
+}
+
+/// `POST /branch/at`'s answer (Go `branch_at.go:34-36`): the new transcript's
+/// path. This runtime keeps its own conversation; opening the branch is the
+/// shell's next call, not this one's.
+#[derive(Serialize)]
+struct BranchAtView {
+    path: String,
+}
+
+/// Go `s.branchAt` (routes.go:65, branch_at.go:18-37): the cut is blocking file
+/// work inside this runtime's own folder, so it holds the pane's bind lock exactly
+/// as the tail copy does and a concurrent switch cannot repoint the folder mid-copy.
+pub(crate) async fn runtime_branch_at(
+    State(target): State<ForkTarget>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let Some(ctrl) = target.ctrl.clone() else {
+        return not_in_this_build("branching at a turn is not part of this build");
+    };
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return crate::refuse::missing_field("turn"),
+    };
+    let body: BranchAtBody = match parse_body(&raw) {
+        Some(body) => body,
+        None => return crate::refuse::missing_field("turn"),
+    };
+    // Go branch_at.go:23 folds a torn body, an absent turn and a negative one
+    // into the one missing-field refusal.
+    let Some(turn) = body.turn.filter(|turn| *turn >= 0) else {
+        return crate::refuse::missing_field("turn");
+    };
+    let name = body.name;
+    let pane = Arc::clone(&target.worktrees.pane(&target.runtime));
+    let cut = tokio::task::spawn_blocking(move || {
+        let _bind = pane.bind.lock().unwrap_or_else(|err| err.into_inner());
+        ctrl.branch_at(turn, &name)
+    })
+    .await;
+    match cut {
+        Ok(Ok(path)) => crate::router::write_json(&BranchAtView { path }),
+        Ok(Err(err)) => branch_at_refusal(err),
+        Err(_) => refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new(
+                crate::refuse::CONVERSATION_BRANCH_FAILED,
+                "the branch request stopped before it answered",
+            ),
+        ),
+    }
+}
+
+/// Go `refuseBranchAt` (branch_at.go:39-48): the variant decides the answer, never
+/// the sentence. The two 409s stay apart because the frontend has to phrase a
+/// blocked turn differently from a point the conversation cannot stand behind.
+fn branch_at_refusal(err: reasonix_session::branch_at::BranchAtError) -> Response {
+    use reasonix_session::branch_at::BranchAtError;
+    let (status, code) = match err {
+        BranchAtError::TurnRunning => (
+            StatusCode::CONFLICT,
+            crate::refuse::CONVERSATION_BRANCH_TURN_RUNNING,
+        ),
+        BranchAtError::Unavailable { .. } => (
+            StatusCode::CONFLICT,
+            crate::refuse::CONVERSATION_BRANCH_UNAVAILABLE,
+        ),
+        BranchAtError::Save(_) | BranchAtError::Persist(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            crate::refuse::CONVERSATION_BRANCH_FAILED,
+        ),
+    };
+    refuse_response(status, &Reason::new(code, err.to_string()))
 }
 
 /// Go `sessionFileInDir` (resume.go:45-83): the transcript `path` names, resolved
@@ -1421,6 +1509,52 @@ mod tests {
         let response = rewind_refusal(RewindCommitRefusal::Other("boom".to_owned()));
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(text_of(response).await, "boom\n");
+    }
+
+    /// The cut's three identities (Go `refuseBranchAt`'s switch): projected by
+    /// variant, so a reworded producer sentence cannot move a frontend's branch.
+    #[tokio::test]
+    async fn branch_at_refusal_maps_each_identity_to_its_code() {
+        use reasonix_session::branch_at::BranchAtError;
+        use reasonix_session::session_tail::BranchUnavailable;
+        let cases: Vec<(BranchAtError, StatusCode, &str)> = vec![
+            (
+                BranchAtError::TurnRunning,
+                StatusCode::CONFLICT,
+                crate::refuse::CONVERSATION_BRANCH_TURN_RUNNING,
+            ),
+            (
+                BranchAtError::Unavailable {
+                    turn: 4,
+                    reason: BranchUnavailable::Stale,
+                },
+                StatusCode::CONFLICT,
+                crate::refuse::CONVERSATION_BRANCH_UNAVAILABLE,
+            ),
+            (
+                BranchAtError::Unavailable {
+                    turn: 4,
+                    reason: BranchUnavailable::NoLiveBoundary,
+                },
+                StatusCode::CONFLICT,
+                crate::refuse::CONVERSATION_BRANCH_UNAVAILABLE,
+            ),
+            (
+                BranchAtError::Save(Box::new(
+                    reasonix_state::sessionstore::branch_save::BranchSaveError::Exists,
+                )),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                crate::refuse::CONVERSATION_BRANCH_FAILED,
+            ),
+        ];
+        for (err, want_status, want_code) in cases {
+            let sentence = err.to_string();
+            let response = branch_at_refusal(err);
+            let (status, json) = envelope_of(response).await;
+            assert_eq!(status, want_status, "{want_code}");
+            assert_eq!(json["code"], want_code);
+            assert_eq!(json["error"], sentence, "the producer's own sentence");
+        }
     }
 
     /// Drives the production `command_routes` mount rather than the local

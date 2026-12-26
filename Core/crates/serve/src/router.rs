@@ -1072,9 +1072,9 @@ pub(crate) fn runtime_routes(
         workspaces: files_target.workspaces.clone(),
         worktrees: worktrees.clone(),
     };
-    // The tail copy forks a transcript into this runtime's own folder, so it
-    // serializes on the same pane lock the preparations take.
-    let tail_target = crate::commands::TailTarget {
+    // The tail copy and the turn cut both write into this runtime's own folder,
+    // so they serialize on the same pane lock the preparations take.
+    let fork_target = crate::commands::ForkTarget {
         ctrl: ctrl.clone(),
         worktrees,
         runtime: runtime.id.clone(),
@@ -1136,7 +1136,7 @@ pub(crate) fn runtime_routes(
             ctrl.clone(),
         ))
         .merge(crate::commands::command_routes(ctrl.clone()))
-        .merge(crate::commands::session_tail_routes(tail_target))
+        .merge(crate::commands::fork_routes(fork_target))
         .merge(crate::tool_calls::tool_call_routes(ctrl.clone()))
         .merge(crate::history::history_routes(ctrl.clone()))
         .merge(crate::readmodels::readmodel_routes(

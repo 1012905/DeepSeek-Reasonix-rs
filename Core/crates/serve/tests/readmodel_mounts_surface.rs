@@ -1,6 +1,7 @@
 //! The bundle-2 read-model mounts through the production router: `GET
-//! /history/search` on the hub mux (Go `hub_tree.go:31`, `history_search.go`) and
-//! both arms of `/rewind/undo` on a runtime (Go `routes.go:69-70`).
+//! /history/search` on the hub mux (Go `hub_tree.go:31`, `history_search.go`),
+//! both arms of `/rewind/undo` on a runtime (Go `routes.go:69-70`) and the
+//! `POST /branch/at` mount (Go `routes.go:65`, `branch_at.go:18`).
 //!
 //! The auth boundary is router-wide, so every call here carries the token; the
 //! field set asserted is the one `port/hub.ts` and `port/sse.ts` read.
@@ -562,22 +563,93 @@ async fn both_mounted_paths_sit_behind_the_router_wide_token() {
     );
 }
 
-/// The control this brief demands: a path the kernel never mounted stays 404,
-/// so a 200/400/405 above means the mount answered rather than the router's
-/// catch-all. `/branch/at` is bundle 2's known-absent third path.
+/// The mount and its control in one assertion pair, which is the whole value of
+/// this test: the census declares `POST /branch/at` because the router registers
+/// it, and the answer is the producer's own refusal rather than the dispatcher's
+/// 404. A hub-opened runtime records no turn boundary, so the cut it refuses is
+/// `conversation_branch.unavailable` — the code proves the handler ran.
 #[tokio::test]
-async fn an_unmounted_bundle_2_path_still_answers_no_route() {
-    let case = surface("branch-absent");
+async fn branch_at_is_mounted_and_agrees_with_the_census() {
+    let case = surface("branch-mounted");
+    assert!(
+        reasonix_serve::census_mounts("POST", "/branch/at"),
+        "the route census carries /branch/at while the router mounts it"
+    );
     let path = runtime_path(&case.hub, "/branch/at");
     let (status, body) = ask(&case.app, Method::POST, &path, r#"{"turn":0,"name":"x"}"#).await;
-    assert_ne!(
-        status, 200,
-        "branch/at must not answer: the kernel has no branch producer: {body}"
+    assert_eq!(
+        status, 409,
+        "the mounted producer answered, not a route: {body}"
     );
-    assert!(
-        !reasonix_serve::census_mounts("POST", "/branch/at"),
-        "the route census carries no /branch/at entry while it is unmounted"
+    assert_eq!(
+        body["code"], "conversation_branch.unavailable",
+        "the refusal carries its own identity: {body}"
     );
+    // The control the rewritten test still owes: a verb under the same prefix
+    // that nobody mounted stays a 404, so the 409 above is not a catch-all.
+    let (status, body) = ask(
+        &case.app,
+        Method::POST,
+        &runtime_path(&case.hub, "/branch/at/elsewhere"),
+        r#"{"turn":0,"name":"x"}"#,
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "an unmounted sibling still answers nothing: {body}"
+    );
+    assert!(!reasonix_serve::census_mounts(
+        "POST",
+        "/branch/at/elsewhere"
+    ));
+}
+
+/// The bound and un-bound arms of the router-wide token on the production
+/// dispatcher. `build_router` runs `AuthMode::None`, so only token mode can
+/// show that the new registration did not open a route around the gate: the
+/// same path is a 401 without the cookie and the handler's 409 with it.
+#[tokio::test]
+async fn branch_at_sits_behind_the_router_wide_token() {
+    let scratch = scratch("branch-auth");
+    let hub = hub_with_runtime(&scratch.path().join("state"));
+    let app = build_router_with_token_mode(
+        hub.clone(),
+        RouterConfig {
+            token: TOKEN.to_owned(),
+            grants: HostGrants::default(),
+            ..RouterConfig::default()
+        },
+        true,
+    );
+    let path = runtime_path(&hub, "/branch/at");
+    let call = |cookie: bool| {
+        let app = app.clone();
+        let path = path.clone();
+        async move {
+            let mut builder = axum::extract::Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header(CONTENT_TYPE, "application/json");
+            if cookie {
+                builder = builder.header(COOKIE, format!("{TOKEN_COOKIE}={TOKEN}"));
+            }
+            let response = app
+                .oneshot(
+                    builder
+                        .body(Body::from(r#"{"turn":0,"name":"x"}"#))
+                        .expect("request"),
+                )
+                .await
+                .expect("router call");
+            response.status().as_u16()
+        }
+    };
+    assert_eq!(
+        call(false).await,
+        401,
+        "the mount added no route around the auth gate"
+    );
+    assert_eq!(call(true).await, 409, "the bound arm reaches the cut");
 }
 
 /// A control that the harness reaches the runtime mux at all: `/todos` is

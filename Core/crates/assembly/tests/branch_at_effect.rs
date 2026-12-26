@@ -14,6 +14,8 @@ use std::sync::Arc;
 use reasonix_assembly::boot::{BootInput, BootProbe, plan};
 use reasonix_assembly::emit::turn_emit_pipeline;
 use reasonix_serve::broadcaster::Broadcaster;
+use reasonix_serve::host_grants::HostGrants;
+use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::controller::Controller;
 use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
@@ -21,6 +23,9 @@ use reasonix_session::hub::{
 use reasonix_session::model::{OpenRuntimeRequest, RuntimeId, SessionRow};
 use reasonix_session::paths::session_dir_for;
 use reasonix_session::turns::TurnController;
+use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 /// The tests arm the process-wide home root, so they take turns.
 static HOME_ROOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -349,4 +354,139 @@ async fn a_mounted_runtime_refuses_a_cut_it_cannot_stand_behind() {
         "a refused cut left no session behind"
     );
     assert_eq!(rows(&mount).len(), 1, "only the source is listed");
+}
+
+/// The launch's hub behind the production router on an ephemeral port: the route,
+/// not the method, is the boundary the frontend meets.
+async fn served(mount: &Mount) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    let app = build_router(
+        mount.hub.clone(),
+        RouterConfig {
+            token: "tkn".to_owned(),
+            grants: HostGrants::default(),
+            ..RouterConfig::default()
+        },
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    addr
+}
+
+/// One raw HTTP/1.1 POST over a real socket, answered as status plus JSON.
+async fn post(addr: std::net::SocketAddr, path: &str, body: &str) -> (u16, Value) {
+    let mut stream = TcpStream::connect(addr).await.expect("connect");
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nCookie: reasonix_token=tkn\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.expect("read");
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").expect("a response head");
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("a status code");
+    (status, serde_json::from_str(body).unwrap_or(Value::Null))
+}
+
+/// The route's answer is the cut the launch's own controller made: the path it
+/// names is a transcript in that runtime's folder, holding the turn it was given
+/// and none of the one after, and the runtime stays on its own conversation.
+#[tokio::test]
+async fn the_route_answers_with_the_launch_own_cut() {
+    let mount = two_turns("route").await;
+    let store = mount
+        .ctrl
+        .checkpoint_store()
+        .expect("the launch persists checkpoints");
+    let turns: Vec<i64> = store.bounds().keys().copied().collect();
+    let cut = *store
+        .bounds()
+        .get(&turns[1])
+        .expect("the second turn has a start");
+    let source = PathBuf::from(mount.ctrl.session_path());
+    let source_bytes = read(&source);
+    let runtime = mount
+        .hub
+        .runtimes()
+        .into_iter()
+        .next()
+        .expect("the open runtime")
+        .id;
+
+    let (status, json) = post(
+        served(&mount).await,
+        &format!("/rt/{runtime}/branch/at"),
+        &format!(r#"{{"turn":{},"name":"cut by the route"}}"#, turns[0]),
+    )
+    .await;
+    assert_eq!(status, 200, "the mounted route answers: {json}");
+    let branch = json
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .unwrap_or_else(|| panic!("the answer names the branch's path: {json}"));
+    let branch_path = PathBuf::from(branch);
+    assert_eq!(
+        branch_path.parent(),
+        Some(Path::new(&mount.ctrl.session_dir())),
+        "the route wrote into the runtime it addressed"
+    );
+    let carried = read(&branch_path);
+    assert_eq!(carried.lines().count() as i64, cut, "{carried}");
+    assert!(carried.contains("first prompt"), "{carried}");
+    assert!(
+        !carried.contains("second prompt"),
+        "the route's cut let the later turn travel: {carried}"
+    );
+    assert_eq!(
+        mount.ctrl.session_path(),
+        source.to_string_lossy(),
+        "the route left the runtime on its own conversation"
+    );
+    assert_eq!(
+        read(&source),
+        source_bytes,
+        "the cut left the source transcript byte-identical"
+    );
+}
+
+/// The refusals cross the same boundary with their own identities: a turn nobody
+/// recorded is `conversation_branch.unavailable`, and the socket answer is the
+/// key the shell already words, not the router's 404.
+#[tokio::test]
+async fn the_route_refuses_a_cut_the_conversation_cannot_stand_behind() {
+    let mount = two_turns("route-refused").await;
+    let runtime = mount
+        .hub
+        .runtimes()
+        .into_iter()
+        .next()
+        .expect("the open runtime")
+        .id;
+    let addr = served(&mount).await;
+    let files = std::fs::read_dir(mount.ctrl.session_dir())
+        .expect("session folder")
+        .count();
+    let (status, json) = post(
+        addr,
+        &format!("/rt/{runtime}/branch/at"),
+        r#"{"turn":99,"name":"never recorded"}"#,
+    )
+    .await;
+    assert_eq!(status, 409, "the producer refused on the wire: {json}");
+    assert_eq!(json["code"], "conversation_branch.unavailable", "{json}");
+    assert_eq!(
+        std::fs::read_dir(mount.ctrl.session_dir())
+            .expect("folder after")
+            .count(),
+        files,
+        "the refused route call wrote a transcript"
+    );
 }
