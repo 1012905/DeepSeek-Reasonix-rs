@@ -218,3 +218,253 @@ fn a_store_without_a_root_reads_nothing_and_creates_nothing() {
     ));
     assert!(!missing.exists());
 }
+
+fn settings_path(state: &Path) -> PathBuf {
+    state.join("agent-presets").join("settings.json")
+}
+
+fn plant_user_declaration(state: &Path, name: &str, id: &str) {
+    fs::create_dir_all(user_definitions(state)).expect("definitions");
+    write_json_file(
+        &user_definitions(state).join(format!("{name}.json")),
+        &definition(id),
+    )
+    .expect("planted");
+}
+
+fn plant_project_declaration(workspace: &Path, name: &str, id: &str) {
+    let definitions = workspace
+        .join(".reasonix")
+        .join("agent-presets")
+        .join("definitions");
+    fs::create_dir_all(&definitions).expect("project definitions");
+    write_json_file(&definitions.join(format!("{name}.json")), &definition(id)).expect("planted");
+}
+
+/// Go `SetDefault`'s global arm: the choice lands in the settings file the read
+/// side consults, in the shape Go's `writeJSON` gives it.
+#[test]
+fn setting_the_global_default_writes_the_choice_the_read_side_consults() {
+    let state = tempdir();
+    let store = Store::new(state.path(), None);
+    plant_user_declaration(state.path(), "alpha", "user:alpha");
+
+    store
+        .set_default("user:alpha", false)
+        .expect("global default written");
+
+    assert_eq!(
+        store.default_id().expect("read back"),
+        "user:alpha",
+        "the setter wrote a file the getter cannot use"
+    );
+    let body = fs::read_to_string(settings_path(state.path())).expect("settings");
+    assert!(body.contains("\n  \"default\": \"user:alpha\""), "{body}");
+    assert!(
+        body.contains("\"defaultChosen\": true"),
+        "Go marks an explicit choice: {body}"
+    );
+    assert!(
+        !body.contains("workspaces"),
+        "an empty map is omitted as Go omits it: {body}"
+    );
+    assert!(body.ends_with("}\n"), "{body}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(settings_path(state.path()))
+                .expect("mode")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+}
+
+/// Go keys the settings write beside the file it edits, through the same
+/// acquire as a declaration, so no second write path exists.
+#[test]
+fn the_default_setter_locks_the_sibling_of_the_settings_file() {
+    let state = tempdir();
+    let store = Store::new(state.path(), None);
+
+    store
+        .set_default("builtin:minimal", false)
+        .expect("global default written");
+
+    let directory = state.path().join("agent-presets");
+    assert!(
+        directory.join("settings.json.lock").is_file(),
+        "Go takes <settings>.lock, not a separate lock root"
+    );
+    let residue: Vec<String> = fs::read_dir(&directory)
+        .expect("user directory")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "settings.json" && name != "settings.json.lock")
+        .collect();
+    assert!(residue.is_empty(), "a temp file survived: {residue:?}");
+}
+
+/// Go stores one map keyed by the workspace root, so a choice made here cannot
+/// answer for another root — nor for the empty key an unbound store reads.
+#[test]
+fn a_workspace_choice_leaves_the_global_default_and_the_other_roots() {
+    let state = tempdir();
+    let workspace = tempdir();
+    let elsewhere = tempdir();
+    let store = Store::new(state.path(), Some(workspace.path().to_path_buf()));
+    plant_user_declaration(state.path(), "alpha", "user:alpha");
+
+    store
+        .set_default("user:alpha", false)
+        .expect("global default written");
+    store
+        .set_default("builtin:minimal", true)
+        .expect("workspace default written");
+
+    assert_eq!(
+        store.default_id().expect("workspace choice"),
+        "builtin:minimal"
+    );
+    let unbound = Store::new(state.path(), None);
+    assert_eq!(
+        unbound.default_id().expect("empty workspace key"),
+        "user:alpha",
+        "an unbound store read the workspace entry keyed by the empty string"
+    );
+    let other = Store::new(state.path(), Some(elsewhere.path().to_path_buf()));
+    assert_eq!(
+        other.default_id().expect("other workspace"),
+        "user:alpha",
+        "the choice crossed roots"
+    );
+    let body = fs::read_to_string(settings_path(state.path())).expect("settings");
+    assert!(
+        body.contains("\"default\": \"user:alpha\""),
+        "the workspace arm rewrote the global key: {body}"
+    );
+    assert!(
+        body.contains("\"defaultChosen\": true"),
+        "the workspace arm dropped Go's marker: {body}"
+    );
+}
+
+/// The refusal identity is what a caller tells apart, and nothing is written
+/// before it is decided.
+#[test]
+fn a_refused_default_leaves_the_settings_file_byte_identical() {
+    let state = tempdir();
+    let workspace = tempdir();
+    let store = Store::new(state.path(), Some(workspace.path().to_path_buf()));
+    plant_user_declaration(state.path(), "alpha", "user:alpha");
+    // Go asks `Get` first, so a project identity has to be readable for the
+    // scope guard to be the refusal the caller sees.
+    plant_project_declaration(workspace.path(), "beta", "project:beta");
+    store
+        .set_default("user:alpha", false)
+        .expect("baseline written");
+    let before = fs::read(settings_path(state.path())).expect("baseline bytes");
+
+    let unknown = store
+        .set_default("user:ghost", false)
+        .expect_err("no such identity");
+    assert!(matches!(unknown, PresetError::NotFound), "{unknown}");
+    let unknown_builtin = store
+        .set_default("builtin:none", false)
+        .expect_err("no such built-in");
+    assert!(
+        matches!(unknown_builtin, PresetError::NotFound),
+        "{unknown_builtin}"
+    );
+    let project_global = store
+        .set_default("project:beta", false)
+        .expect_err("a project preset has no global standing");
+    assert!(
+        matches!(
+            project_global,
+            PresetError::Composition(composition::CompositionError::Invalid { .. })
+        ),
+        "{project_global}"
+    );
+    let unbound_workspace = Store::new(state.path(), None)
+        .set_default("user:alpha", true)
+        .expect_err("no workspace to key the choice on");
+    assert!(
+        matches!(
+            unbound_workspace,
+            PresetError::Composition(composition::CompositionError::Invalid { .. })
+        ),
+        "{unbound_workspace}"
+    );
+
+    assert_eq!(
+        fs::read(settings_path(state.path())).expect("read back"),
+        before,
+        "a refusal edited the choice"
+    );
+}
+
+/// A shipped built-in answers `Get`, so it is a legal default; only an identity
+/// nothing answers is refused. A store that never wrote one creates nothing.
+#[test]
+fn a_shipped_builtin_is_a_legal_default_and_a_refusal_creates_no_file() {
+    let state = tempdir();
+    let store = Store::new(state.path(), None);
+
+    store
+        .set_default("builtin:general", false)
+        .expect("built-in default written");
+    assert_eq!(store.default_id().expect("read back"), "builtin:general");
+
+    let fresh = tempdir();
+    let untouched = Store::new(fresh.path(), None);
+    let error = untouched
+        .set_default("user:ghost", false)
+        .expect_err("nothing answers this identity");
+    assert!(matches!(error, PresetError::NotFound), "{error}");
+    assert!(
+        !settings_path(fresh.path()).exists(),
+        "the refusal wrote the settings file"
+    );
+    assert!(
+        !fresh.path().join("agent-presets").exists(),
+        "the refusal wrote or prepared the user scope"
+    );
+}
+
+/// A project identity is a legal default only for the workspace that holds it,
+/// keyed by that root's own spelling; the catalog must then answer it.
+#[test]
+fn a_project_preset_is_a_workspace_default_and_survives_the_round_trip() {
+    let state = tempdir();
+    let workspace = tempdir();
+    plant_project_declaration(workspace.path(), "beta", "project:beta");
+    let store = Store::new(state.path(), Some(workspace.path().to_path_buf()));
+
+    store
+        .set_default("project:beta", true)
+        .expect("workspace default written");
+
+    assert_eq!(store.default_id().expect("read back"), "project:beta");
+    let listed = store.list().expect("catalog");
+    assert_eq!(listed.default, "project:beta");
+    assert!(
+        listed
+            .presets
+            .iter()
+            .any(|version| version.definition.id == "project:beta"),
+        "the catalog does not list the default it records: {:?}",
+        listed.presets
+    );
+    assert!(
+        listed
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != composition::UNAVAILABLE_CODE),
+        "the chosen default reads unavailable: {:?}",
+        listed.diagnostics
+    );
+}
