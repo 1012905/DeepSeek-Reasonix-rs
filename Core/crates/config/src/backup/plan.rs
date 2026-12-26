@@ -392,3 +392,235 @@ pub fn same_platform(platform: &str) -> bool {
     let here = reasonix_platform::probe::os_name(std::env::consts::OS, std::env::consts::ARCH);
     goos == here.split('/').next().unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backup::snapshot::item;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    use std::time::UNIX_EPOCH;
+
+    /// The identity a test's hooks key on, without a real hook store: the mock
+    /// stands in for `reasonix-ext`'s normalization, deterministically.
+    struct MockHooks;
+
+    impl HookIdentity for MockHooks {
+        fn native_name(&self, event: &str, hook: &HookConfig) -> String {
+            format!("{event}#{}", hook.command)
+        }
+    }
+
+    const HOOK_DATA: &str =
+        r#"{"event":"pre_tool_use","hook":{"command":"cargo fmt --all","timeout":5000}}"#;
+    const MEM: &str = r#"{"root":"docs","path":"m.md","data":"aGk="}"#;
+    const MEM_OTHER: &str = r#"{"root":"docs","path":"m.md","data":"aGkgdGhlcmU="}"#;
+
+    fn clocked(now: &Arc<AtomicU64>) -> Planner {
+        let seconds = Arc::clone(now);
+        Planner::with_clock(move || UNIX_EPOCH + Duration::from_secs(seconds.load(SeqCst)))
+    }
+
+    fn held_memory(name: &str, data: &str) -> Item {
+        item(kind::MEMORY, name, data)
+    }
+
+    fn snapshot_with(items: Vec<Item>) -> Snapshot {
+        Snapshot {
+            // A GOOS no host build reports, so cross-platform rows decide identically
+            // on every machine; non-executing kinds stay false either way.
+            platform: "plan9/none".to_owned(),
+            categories: vec![
+                Category::SETTINGS,
+                Category::EXTENSIONS,
+                Category::MEMORY,
+                Category::AUTOMATION,
+            ],
+            items,
+            ..Snapshot::default()
+        }
+    }
+
+    #[test]
+    fn preview_rows_the_lifecycle_status() {
+        let now = Arc::new(AtomicU64::new(1_000));
+        let planner = clocked(&now);
+        let hook = item(kind::HOOK, "pre_tool_use#deadbeef", HOOK_DATA);
+        let snap = snapshot_with(vec![
+            held_memory("same.md", MEM),
+            held_memory("changed.md", MEM_OTHER),
+            held_memory("new.md", MEM),
+            item(
+                kind::PLUGIN,
+                "pack",
+                r#"{"source":"github.com/x/pack","version":"v1"}"#,
+            ),
+            hook.clone(),
+        ]);
+        let mut local = LocalState::default();
+        local.items.push(held_memory("same.md", MEM));
+        local.items.push(held_memory("changed.md", MEM));
+        let hook_identity = item_identity(&hook, &MockHooks);
+        local.items.push(Item {
+            id: hook_identity.clone(),
+            ..hook.clone()
+        });
+
+        let plan = planner.preview(&snap, &local, &MockHooks);
+        let row = |id: &str| plan.items.iter().find(|r| r.id == id).expect("row");
+
+        let same = row("memory:same.md");
+        assert_eq!(same.status, status::SAME);
+        assert!(!same.recommended, "nothing to take");
+        let changed = row("memory:changed.md");
+        assert_eq!(changed.status, status::CHANGED);
+        assert_eq!(changed.previous, "m.md", "the row shows what stands here");
+        assert!(changed.recommended);
+        let fresh = row("memory:new.md");
+        assert_eq!(fresh.status, status::NEW);
+        assert!(fresh.recommended, "a plain file the person never has to read twice");
+        let pack = row("plugin:pack");
+        assert_eq!(pack.status, status::INSTALL, "plugins return by install, not write");
+        let hook_row = row("hook:pre_tool_use#deadbeef");
+        assert_eq!(
+            hook_row.status,
+            status::SAME,
+            "Go plan.go:207: a hook matches by identity, not payload"
+        );
+        assert_ne!(
+            hook_identity, hook_row.id,
+            "the row carries the item id; the local match keyed on the restored identity"
+        );
+        assert_eq!(hook_row.consent, crate::backup::consent::CONSENT_EXECUTES);
+        assert!(!hook_row.recommended, "an executing item always asks");
+        assert!(!same.cross_platform);
+        assert!(hook_row.cross_platform, "plan9 is not this machine, and hooks run");
+    }
+
+    #[test]
+    fn one_preview_backs_one_apply() {
+        let now = Arc::new(AtomicU64::new(1_000));
+        let planner = clocked(&now);
+        let snap = snapshot_with(vec![
+            held_memory("a.md", MEM),
+            held_memory("b.md", MEM_OTHER),
+        ]);
+        let local = LocalState::default();
+        let plan = planner.preview(&snap, &local, &MockHooks);
+        assert_eq!(plan.id.len(), 32, "sixteen random bytes, hex (plan.go:149)");
+        assert_eq!(planner.held(), 1);
+
+        let request = ApplyRequest {
+            plan_id: plan.id.clone(),
+            items: vec!["memory:a.md".to_owned()],
+            consented: Vec::new(),
+        };
+        let (_snapshot, chosen) = planner.select(&request, &local).expect("apply");
+        assert_eq!(chosen.len(), 1, "the apply acts on the selected subset only");
+        assert_eq!(chosen[0].id, "memory:a.md");
+        assert!(
+            matches!(planner.peek(&plan.id), Err(BackupError::PlanExpired)),
+            "one preview backs one apply, so a replayed request writes nothing twice"
+        );
+    }
+
+    #[test]
+    fn unknown_item_refuses_the_request_and_keeps_the_preview() {
+        let now = Arc::new(AtomicU64::new(1_000));
+        let planner = clocked(&now);
+        let snap = snapshot_with(vec![held_memory("a.md", MEM)]);
+        let local = LocalState::default();
+        let plan = planner.preview(&snap, &local, &MockHooks);
+        let bogus = ApplyRequest {
+            plan_id: plan.id.clone(),
+            items: vec!["memory:absent.md".to_owned()],
+            consented: Vec::new(),
+        };
+        assert!(matches!(
+            planner.select(&bogus, &local),
+            Err(BackupError::UnknownItem(id)) if id == "memory:absent.md"
+        ));
+        assert!(planner.peek(&plan.id).is_ok(), "Go apply.go:63: peek, not take, gates the request");
+        let good = ApplyRequest {
+            plan_id: plan.id.clone(),
+            items: vec!["memory:a.md".to_owned()],
+            consented: Vec::new(),
+        };
+        assert!(planner.select(&good, &local).is_ok(), "the preview survived its refusal");
+    }
+
+    #[test]
+    fn consent_is_demanded_at_apply_and_recomputes_then() {
+        let now = Arc::new(AtomicU64::new(1_000));
+        let planner = clocked(&now);
+        let hook = item(kind::HOOK, "pre_tool_use#deadbeef", HOOK_DATA);
+        let snap = snapshot_with(vec![hook.clone()]);
+        let local = LocalState::default();
+        let plan = planner.preview(&snap, &local, &MockHooks);
+        assert_eq!(plan.items[0].consent, crate::backup::consent::CONSENT_EXECUTES);
+
+        let request = ApplyRequest {
+            plan_id: plan.id.clone(),
+            items: vec![hook.id.clone()],
+            consented: Vec::new(),
+        };
+        assert!(
+            matches!(
+                planner.select(&request, &local),
+                Err(BackupError::ConsentRequired(ids)) if ids == vec![hook.id.clone()]
+            ),
+            "the refusal names the selected items that were not consented to"
+        );
+        let consented = ApplyRequest {
+            plan_id: plan.id.clone(),
+            items: vec![hook.id.clone()],
+            consented: vec![hook.id.clone()],
+        };
+        let (_, chosen) = planner.select(&consented, &local).expect("consented apply");
+        assert_eq!(chosen.len(), 1);
+    }
+
+    #[test]
+    fn a_preview_expires_with_the_hold_window() {
+        let now = Arc::new(AtomicU64::new(1_000));
+        let planner = clocked(&now);
+        let snap = snapshot_with(vec![held_memory("a.md", MEM)]);
+        let local = LocalState::default();
+        let plan = planner.preview(&snap, &local, &MockHooks);
+
+        now.store(1_000 + PLAN_TTL.as_secs(), SeqCst);
+        assert!(
+            planner.peek(&plan.id).is_ok(),
+            "Go plan.go:143: expiry is `now.After(expires)`, so the last second is live"
+        );
+        now.store(1_000 + PLAN_TTL.as_secs() + 1, SeqCst);
+        assert!(matches!(planner.peek(&plan.id), Err(BackupError::PlanExpired)));
+        assert!(matches!(planner.take(&plan.id), Err(BackupError::PlanExpired)));
+        assert_eq!(planner.held(), 0, "an expired hold counts as none");
+    }
+
+    #[test]
+    fn the_store_holds_four_previews_and_evicts_the_oldest() {
+        let now = Arc::new(AtomicU64::new(1_000));
+        let planner = clocked(&now);
+        let snap = snapshot_with(vec![held_memory("a.md", MEM)]);
+        let local = LocalState::default();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_HELD_PLANS {
+            ids.push(planner.preview(&snap, &local, &MockHooks).id);
+            now.fetch_add(1, SeqCst); // distinct expiries, so eviction has an oldest
+        }
+        assert_eq!(planner.held(), MAX_HELD_PLANS);
+        let newest = planner.preview(&snap, &local, &MockHooks).id;
+        assert_eq!(planner.held(), MAX_HELD_PLANS, "the cap holds while previews arrive");
+        assert!(matches!(planner.peek(&ids[0]), Err(BackupError::PlanExpired)));
+        assert!(planner.peek(&ids[1]).is_ok());
+        assert!(planner.peek(&newest).is_ok());
+
+        // The same arrival also sweeps what already expired, as Go's hold loop does.
+        now.store(100_000, SeqCst);
+        let late = planner.preview(&snap, &local, &MockHooks).id;
+        assert_eq!(planner.held(), 1, "the sweep leaves only the live preview");
+        assert!(planner.peek(&late).is_ok());
+    }
+}
