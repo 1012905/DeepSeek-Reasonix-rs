@@ -11,6 +11,7 @@
 pub mod client;
 pub mod completion;
 pub mod config;
+pub mod diagnose;
 pub mod effort;
 pub mod error;
 pub mod port;
@@ -28,6 +29,10 @@ pub mod wire;
 pub use client::{ChunkStream, Client};
 pub use completion::{CompletionResponse, decode_completion};
 pub use config::{ClientConfig, DEFAULT_STREAM_IDLE_TIMEOUT, MAX_IDLE_TIMEOUT_SECONDS};
+pub use diagnose::{
+    LAYER_DEADLINE, Probe, ProbeAdviceCode, ProbeClock, ProbeCode, ProbeFailure, ProbeParam,
+    ProbePath, ProbeRequest, ProbeStep, ProxyDecision, SystemClock, SystemPath, Target, diagnose,
+};
 pub use error::{
     ProviderError, STREAM_INTERRUPT_CONNECTION_RESET, STREAM_INTERRUPT_IDLE_TIMEOUT,
     STREAM_INTERRUPT_PREMATURE_EOF, STREAM_INTERRUPT_UPSTREAM_ERROR,
