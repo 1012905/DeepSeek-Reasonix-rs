@@ -96,6 +96,17 @@ bcrypt = "0.17"
 hmac = "0.12"
 # HMAC-SHA1 over |1|salt|hash hashed known_hosts entries (OpenSSH format).
 sha1 = "0.10"
+# The config-backup envelope (config::backup): Argon2id and XChaCha20-Poly1305
+# are the KDF and AEAD Go's `argon2.IDKey` + `chacha20poly1305.NewX` seal with,
+# so a backup a person already holds still opens. argon2 is already vendored
+# (russh's key-encryption pulls it through ssh-key); chacha20poly1305 is the one
+# new artifact, and its own deps (aead, chacha20, poly1305) are in the graph.
+# A cheaper KDF or a different AEAD would silently orphan real archives.
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+# The envelope's plaintext is gzipped JSON (snapshot.go encode/decode). flate2's
+# default pure-Rust backend is already vendored through russh's `flate2` feature.
+flate2 = "1"
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
 serde_json = { version = "1", features = ["raw_value"] }
