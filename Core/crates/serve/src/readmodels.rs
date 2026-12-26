@@ -439,7 +439,10 @@ struct CompactionView {
 
 /// `GET /compaction`. A controller with no window machine answers Go's
 /// nil-executor zeros (`controller.go:993-998`): the declared config ratio is not
-/// substituted, because nothing running bounded itself by it.
+/// substituted, because nothing running bounded itself by it. `path` is Go's
+/// `config.UserConfigPath()` (`paths.go:230`) — the bound home's primary
+/// `config.toml`, not the load path and not the file the launch was handed,
+/// which is a write target rather than the file the ratio was declared in.
 async fn runtime_compaction(State(state): State<ReadModelState>) -> Response {
     let Some(ctrl) = state.ctrl else {
         return no_controller();
@@ -456,6 +459,10 @@ async fn runtime_compaction(State(state): State<ReadModelState>) -> Response {
         ratio,
         context_window,
         trigger,
-        path: state.config_path.to_string_lossy().into_owned(),
+        path: state
+            .binding
+            .user_config_path()
+            .to_string_lossy()
+            .into_owned(),
     })
 }

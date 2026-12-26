@@ -1094,6 +1094,76 @@ async fn compaction_answers_the_ratio_the_launch_installed() {
     assert_eq!(json["trigger"], 64_000, "{json}");
 }
 
+/// Go's `path` is `config.UserConfigPath()` (`paths.go:230`): the bound home's
+/// `config.toml`, resolved through the owner of the path roots. The file the
+/// launch happened to be handed is a write target, not the answer the pane
+/// names, and the two differ whenever a host states its own scratch config.
+#[tokio::test]
+async fn compaction_names_the_bound_user_config_and_not_the_handed_file() {
+    let tmp = crate::test_support::tempdir();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).expect("bound home");
+    let handed = tmp.path().join("handed.toml");
+    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
+    installed_window(&ctrl, 0.5, 128_000);
+    let router = readmodel_routes(
+        Some(ctrl),
+        None,
+        handed.clone(),
+        RootEnv::for_home(&home.to_string_lossy()),
+    );
+
+    let (status, json, _) =
+        json_body(send(router.clone(), Method::GET, "/compaction", &[], "").await).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let expected = reasonix_config::paths::clean_path(&home)
+        .join("config.toml")
+        .to_string_lossy()
+        .into_owned();
+    let handed_text = handed.to_string_lossy().into_owned();
+    assert_eq!(
+        json["path"].as_str(),
+        Some(expected.as_str()),
+        "Go resolves the user config: {json}"
+    );
+    assert_ne!(
+        json["path"].as_str().unwrap_or_default(),
+        handed_text.as_str(),
+        "the handed file is not Go's answer: {json}"
+    );
+}
+
+/// `ratio` is the live share (`Window::compact_ratio`), never the share
+/// `capacity_compact_trigger` substitutes for an undeclared one: the two fields
+/// answer different accessors, so a route that derived one from the other reads
+/// the wrong pair. An undeclared ratio is constructed here — the config load
+/// refills a non-positive one (`root_load.rs:211`), so a launched runtime never
+/// reaches it; the pin is that the route forwards rather than re-derives.
+#[tokio::test]
+async fn compaction_answers_the_live_share_and_not_the_substituted_fallback() {
+    let tmp = crate::test_support::tempdir();
+    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
+    installed_window(&ctrl, 0.0, 200_000);
+    let router = readmodel_routes(
+        Some(ctrl),
+        None,
+        tmp.path().join("config.toml"),
+        binding(tmp.path()),
+    );
+
+    let (status, json, _) =
+        json_body(send(router.clone(), Method::GET, "/compaction", &[], "").await).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(
+        json["ratio"], 0.0,
+        "the substituted 0.90 was reported as the live share: {json}"
+    );
+    assert_eq!(
+        json["trigger"], 180_000,
+        "the fallback still bounds the fold: {json}"
+    );
+}
+
 /// `/compaction` is GET-only in Go (`compaction_settings.go:9`); a write has no
 /// handler to reach and answers the family's typed 405.
 #[tokio::test]

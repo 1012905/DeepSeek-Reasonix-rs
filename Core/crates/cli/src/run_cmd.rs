@@ -518,10 +518,10 @@ pub fn boot_spec(
 
 /// The construction spec one runtime opens from (the same projection
 /// `assembly::host::runtime_spec_for` makes, composed here because the CLI may
-/// not link the composition root): the config's policy, memory, limits and
-/// prompt, plus the provider the model reference resolves to. A config with no
-/// source opens the unconfigured placeholder; the first turn is refused with
-/// `provider.none_configured` rather than answered by a fake.
+/// not link the composition root): the config's policy, memory, limits, prompt
+/// and fold bounds, plus the provider the model reference resolves to. A config
+/// with no source opens the unconfigured placeholder; the first turn is refused
+/// with `provider.none_configured` rather than answered by a fake.
 fn build_spec(
     config: &Config,
     root: &str,
@@ -575,6 +575,12 @@ fn build_spec(
                 spec.model = entry.model.clone();
             }
             spec.provider_ref = format!("{}/{}", entry.name, entry.model);
+            // The fold bounds ride the same boundary the endpoint does, so a
+            // `reasonix run` compacts at the declared share instead of never
+            // (Go `build.go:530-531`; the composition is `Config::window_numbers`).
+            let window = config.window_numbers(&entry);
+            spec.context_window = window.context_window;
+            spec.compact_ratio = window.compact_ratio;
             spec.answers = reasonix_serve::provider_meta::answers_for_kind(&entry.kind);
             spec.pricing = reasonix_serve::provider_meta::rate_card_for(
                 &reasonix_serve::provider_meta::descriptor_for(&entry, &entry.model),

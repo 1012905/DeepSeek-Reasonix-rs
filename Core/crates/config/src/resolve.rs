@@ -24,7 +24,33 @@ impl ResolvedModel {
     }
 }
 
+/// The two numbers one launch folds by (Go `build.go:530-531`): the resolved
+/// entry's declared capacity and the agent's configured share. Kept apart from
+/// `Window::compact_trigger` because a raw zero means nobody declared one,
+/// which is not the share the trigger substitutes for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowNumbers {
+    /// The entry's declared capacity; 0 means undeclared, which leaves the
+    /// window to a rejection probe rather than turning the fold off.
+    pub context_window: i64,
+    /// `[agent] compact_ratio`, unnormalized.
+    pub compact_ratio: f64,
+}
+
 impl Config {
+    /// The window machine's inputs for one resolved entry — the single
+    /// composition every launcher publishes onto its spec, so a `reasonix run`
+    /// process and a host runtime report the numbers they actually fold by
+    /// rather than the spec default's zeros.
+    pub fn window_numbers(&self, entry: &ProviderEntry) -> WindowNumbers {
+        WindowNumbers {
+            // A negative declared capacity is the same silence as none, not a
+            // fold before byte zero.
+            context_window: entry.context_window.max(0),
+            compact_ratio: self.agent.compact_ratio,
+        }
+    }
+
     /// The named provider entry, exact-name lookup.
     pub fn provider(&self, name: &str) -> Option<&ProviderEntry> {
         self.providers.iter().find(|entry| entry.name == name)
@@ -195,7 +221,7 @@ pub enum ModelError {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, ModelError, unconfigured_entry, unconfigured_ref};
+    use super::{Config, ModelError, WindowNumbers, unconfigured_entry, unconfigured_ref};
     use crate::provider::{ProviderEntry, ProviderModelOverride};
 
     fn providers() -> Vec<ProviderEntry> {
@@ -507,5 +533,39 @@ mod tests {
         assert_eq!(entry.name, "unconfigured");
         assert_eq!(entry.kind, "unconfigured");
         assert_eq!(entry.model, "none");
+    }
+
+    /// HOST-104: the window a launch runs under is composed once, here, so every
+    /// launcher publishes the same two numbers. A negative declared capacity is
+    /// silence, and the ratio stays unnormalized — the substituted share belongs
+    /// to the trigger, not to the number `/compaction` reports.
+    #[test]
+    fn the_window_numbers_are_the_declared_capacity_and_the_configured_share() {
+        let mut config = Config {
+            providers: providers(),
+            ..Config::default()
+        };
+        config.agent.compact_ratio = 0.5;
+        config.providers[0].context_window = 128_000;
+        assert_eq!(
+            config.window_numbers(&config.providers[0]),
+            WindowNumbers {
+                context_window: 128_000,
+                compact_ratio: 0.5,
+            }
+        );
+
+        let mut silent = config.clone();
+        silent.providers[0].context_window = -1;
+        assert_eq!(
+            silent.window_numbers(&silent.providers[0]).context_window,
+            0,
+            "a negative capacity reads as undeclared, never as a fold before zero"
+        );
+        assert_eq!(
+            silent.window_numbers(&silent.providers[0]).compact_ratio,
+            0.5,
+            "the share survives an undeclared window"
+        );
     }
 }
