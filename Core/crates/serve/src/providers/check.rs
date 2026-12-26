@@ -139,7 +139,7 @@ fn same_origin(left: &str, right: &str) -> bool {
     }
 }
 
-fn resolve_key(credentials_path: &Path, slot: &str) -> String {
+pub(super) fn resolve_key(credentials_path: &Path, slot: &str) -> String {
     let slot = slot.trim();
     if slot.is_empty() {
         return String::new();

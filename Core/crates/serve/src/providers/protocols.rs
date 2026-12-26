@@ -108,6 +108,13 @@ pub(crate) fn supports_server_web_search(kind: &str) -> bool {
     catalog(kind).is_some_and(|entry| entry.server_web_search)
 }
 
+/// Whether an endpoint of this wire has a model listing to read (Go
+/// `config.CanListModels`). A kind this catalog does not name keeps the control
+/// it always had, so an unknown wire is still listed against.
+pub(crate) fn can_list_models(kind: &str) -> bool {
+    catalog(kind).is_none_or(|entry| !entry.discovery.is_empty())
+}
+
 /// Whether this wire can carry context between turns by reference.
 pub(crate) fn supports_stateful_continuation(kind: &str) -> bool {
     catalog(kind).is_some_and(|entry| entry.kind == "responses")

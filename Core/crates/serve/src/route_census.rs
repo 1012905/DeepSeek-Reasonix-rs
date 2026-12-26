@@ -442,6 +442,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     },
     CensusEntry {
         family: "providers",
+        methods: &["POST"],
+        path: "/providers/health",
+    },
+    CensusEntry {
+        family: "providers",
         methods: &["GET", "POST"],
         path: "/providers/health/settings",
     },
@@ -1569,7 +1574,7 @@ mod tests {
                 ("permissions", 3),
                 ("plugins", 7),
                 ("presets", 3),
-                ("providers", 10),
+                ("providers", 11),
                 ("readmodels", 9),
                 ("remote", 13),
                 ("roles", 3),

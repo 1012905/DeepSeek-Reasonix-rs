@@ -152,6 +152,7 @@ mod tests {
         "/providers/remove",
         "/providers/display-name",
         "/providers/check",
+        "/providers/health",
         "/providers/health/settings",
         // The shell's log folder and its crash files (studio_logs.go).
         "/studio/logs",
