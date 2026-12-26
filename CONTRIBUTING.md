@@ -138,7 +138,8 @@ cargo xtask lint
   of truth for what the Rust kernel actually does. It rejects malformed rows,
   duplicate IDs, unknown statuses, any `done`, `blocked`, or
   `intentional-break` row that carries no evidence, reason, or ADR link, and a
-  `deferred` row whose Evidence has no `target ` substring.
+  `deferred` row whose Evidence names no `target <version>` strictly later than
+  the workspace version in `Cargo.toml`.
 - `deps --check` enforces the crate direction graph above.
 - `lint` is a ratchet over `xtask/lint-baseline.json`: recorded debt is
   tolerated, new debt fails. `--changed` or `--only <paths>` narrows the
