@@ -1,4 +1,4 @@
-//! The conveyor batch's seven routes against the production router (Go
+//! The conveyor batch's eight routes against the production router (Go
 //! `serve/boundary.go:16-19`, `serve/roles.go:47-52`, `serve/jobs.go:8-11`).
 //!
 //! Two things are pinned per path beyond "it answers": the field names the Studio
@@ -17,15 +17,17 @@ use axum::http::Method;
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
 use reasonix_agent::sink::Sink;
-use reasonix_config::RootEnv;
 use reasonix_config::paths::DirEnv;
+use reasonix_config::project_grants::ProjectGrantStore;
+use reasonix_config::{RootEnv, RootId};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_serve::census_mounts;
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::refuse::{
-    METHOD_NOT_ALLOWED, PERMISSIONS_EDITING_DISABLED, ROLES_EDITING_DISABLED,
+    METHOD_NOT_ALLOWED, PERMISSIONS_EDITING_DISABLED, PERMISSIONS_RULE_REQUIRED,
+    ROLES_EDITING_DISABLED,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::fanout::{BroadcasterHandle, Subscription, SubscriptionMode};
@@ -87,6 +89,10 @@ fn binding(home: &Path) -> RootEnv {
 struct Surface {
     app: Router,
     config: PathBuf,
+    /// The home the router resolved, which is where the grant record lives.
+    home: PathBuf,
+    /// The workspace root the fixture's runtime opened.
+    root: PathBuf,
     _scratch: TempDir,
 }
 
@@ -167,6 +173,7 @@ fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
         ..OpenRuntimeRequest::default()
     })
     .expect("open the fixture runtime");
+    let resolved_home = binding.dir(RootId::Home);
     let app = build_router(
         hub,
         RouterConfig {
@@ -180,6 +187,8 @@ fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
     Surface {
         app,
         config,
+        home: resolved_home,
+        root,
         _scratch: scratch,
     }
 }
@@ -203,7 +212,7 @@ async fn call(app: &Router, method: Method, path: &str, body: &str) -> (StatusCo
     )
 }
 
-/// The seven registrations are in the census the `ports` gate reads, and each
+/// The eight registrations are in the census the `ports` gate reads, and each
 /// carries exactly the verbs Go registers — no verb this build answers alone.
 #[test]
 fn the_census_carries_every_path_with_gos_method_arms() {
@@ -211,6 +220,8 @@ fn the_census_carries_every_path_with_gos_method_arms() {
     assert!(census_mounts("POST", "/permissions"));
     assert!(census_mounts("POST", "/permissions/revoke"));
     assert!(!census_mounts("GET", "/permissions/revoke"));
+    assert!(census_mounts("POST", "/permissions/remembered/revoke"));
+    assert!(!census_mounts("GET", "/permissions/remembered/revoke"));
     assert!(census_mounts("GET", "/roles"));
     assert!(census_mounts("POST", "/roles"));
     assert!(census_mounts("GET", "/roles/overrides"));
@@ -220,12 +231,84 @@ fn the_census_carries_every_path_with_gos_method_arms() {
     assert!(!census_mounts("GET", "/jobs/{job}/cancel"));
     assert!(census_mounts("GET", "/jobs/{job}/output"));
     assert!(!census_mounts("POST", "/jobs/{job}/output"));
-    // The arm this batch does not land: no assembly-side bind exists.
-    assert!(!census_mounts("POST", "/permissions/remembered/revoke"));
 }
 
-/// Go `permissions` (boundary.go:38-56) answers `control.PermissionRules`, which
-/// `port/boundary.ts:26-38` reads as the lists plus `path`. `shadowedBy` and
+/// The remembered revoke (Go `boundary.go:97-130`) on the mounted verb: the
+/// workspace record loses exactly the named rule, and the answer is the read
+/// arm's own shape, so a pane cannot disagree with the file it just wrote.
+#[tokio::test]
+async fn remembered_revoke_drops_the_rule_and_answers_the_read_shape() {
+    let host = surface(
+        "perm-rem-revoke",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let store = ProjectGrantStore::new(&host.home);
+    let root = host.root.to_string_lossy().into_owned();
+    store
+        .update(&root, |mut grant| {
+            grant.allow = vec!["Edit".to_owned(), "Bash(go test:*)".to_owned()];
+            grant
+        })
+        .expect("the record seeds");
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/permissions/remembered/revoke",
+        r#"{"rule":"Edit"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(
+        json["remembered"],
+        Value::Array(vec!["Bash(go test:*)".into()]),
+        "{json}"
+    );
+    assert_eq!(json["rememberedPath"], store.path().display().to_string());
+    assert_eq!(
+        store.grant(&root).expect("record").allow,
+        vec!["Bash(go test:*)".to_owned()],
+        "the other remembered rule survives"
+    );
+}
+
+/// The two arms this build states: a blank rule is the caller's fix (400, typed),
+/// and a wrong method is the family's 405. A refusal writes nothing.
+#[tokio::test]
+async fn remembered_revoke_refuses_an_unnamed_rule_by_identity() {
+    let host = surface(
+        "perm-rem-refuse",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let store = ProjectGrantStore::new(&host.home);
+    let root = host.root.to_string_lossy().into_owned();
+    store
+        .update(&root, |mut grant| {
+            grant.allow = vec!["Edit".to_owned()];
+            grant
+        })
+        .expect("the record seeds");
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/permissions/remembered/revoke",
+        r#"{"rule":"   "}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], PERMISSIONS_RULE_REQUIRED, "{json}");
+    assert_eq!(
+        store.grant(&root).expect("record").allow,
+        vec!["Edit".to_owned()],
+        "the refused revoke left the record alone"
+    );
+    let (status, json) = call(&host.app, Method::GET, "/permissions/remembered/revoke", "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{json}");
+}
+
+/// Go `permissions` (boundary.go:38-56) answers `control.PermissionRules`, which/// `port/boundary.ts:26-38` reads as the lists plus `path`. `shadowedBy` and
 /// `effective` are the two this build states it cannot compute, so they are
 /// absent rather than empty: an editor that renders a blank layer outranking the
 /// file would read it as a real one.
@@ -340,6 +423,18 @@ async fn permissions_revoke_is_not_behind_the_edit_grant() {
     let (status, json) = call(&host.app, Method::GET, "/permissions/revoke", "").await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
     assert_eq!(json["code"], METHOD_NOT_ALLOWED);
+
+    // The grant table matches a row's path exactly, so the remembered revoke is
+    // ungated the same way — whatever the handler then says about its runtime.
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/permissions/remembered/revoke",
+        r#"{"rule":"Edit"}"#,
+    )
+    .await;
+    assert_ne!(json["code"], PERMISSIONS_EDITING_DISABLED, "{json}");
+    assert_ne!(status, StatusCode::FORBIDDEN, "{json}");
 }
 
 /// Go `roles` (roles.go:20-27) is `rolesResponse`, and `port/model.ts:107-114`

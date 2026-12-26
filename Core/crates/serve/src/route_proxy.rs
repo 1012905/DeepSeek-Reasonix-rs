@@ -340,6 +340,7 @@ mod tests {
         // (boundary.go:17-19, roles.go:48-51, jobs.go:9-10).
         "/permissions",
         "/permissions/revoke",
+        "/permissions/remembered/revoke",
         "/roles",
         "/roles/overrides",
         "/roles/overrides/clear",

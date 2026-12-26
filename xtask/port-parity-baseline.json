@@ -42,7 +42,6 @@
     "/peers",
     "/peers/held/:param",
     "/peers/send",
-    "/permissions/remembered/revoke",
     "/plan",
     "/plan-decision",
     "/processes",

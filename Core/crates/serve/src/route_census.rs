@@ -573,9 +573,9 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/workspace/roots/remove",
     },
-    // the approval boundary (boundary.go:16-18 on the runtime mux): the read and
-    // the grant-gated save share one registration, and the session-grant revoke
-    // is its own path.
+    // the approval boundary (boundary.go:16-19 on the runtime mux): the read and
+    // the grant-gated save share one registration, and each revoke is its own
+    // path — the session grant's and the remembered record's.
     CensusEntry {
         family: "permissions",
         methods: &["GET", "POST"],
@@ -585,6 +585,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "permissions",
         methods: &["POST"],
         path: "/permissions/revoke",
+    },
+    CensusEntry {
+        family: "permissions",
+        methods: &["POST"],
+        path: "/permissions/remembered/revoke",
     },
     // the role table (roles.go:47-52): the read and the assignment are one
     // registration, the override list and its clear are each their own.
@@ -1529,7 +1534,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty families, two hundred fifty-seven
+        // The matrix this wave freezes: forty families, two hundred fifty-eight
         // mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
@@ -1550,7 +1555,7 @@ mod tests {
                 ("mcp", 11),
                 ("memory", 10),
                 ("network", 1),
-                ("permissions", 2),
+                ("permissions", 3),
                 ("plugins", 6),
                 ("presets", 3),
                 ("providers", 10),
