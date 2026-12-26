@@ -336,6 +336,15 @@ mod tests {
         "/share/port",
         "/share/offer",
         "/share/revoke",
+        // The approval boundary, the role table and the job panel
+        // (boundary.go:17-19, roles.go:48-51, jobs.go:9-10).
+        "/permissions",
+        "/permissions/revoke",
+        "/roles",
+        "/roles/overrides",
+        "/roles/overrides/clear",
+        "/jobs/{job}/cancel",
+        "/jobs/{job}/output",
     ];
 
     /// Proxy prefixes frozen stale by contract §6 / §8.1: no kernel route in
