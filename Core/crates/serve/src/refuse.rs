@@ -92,6 +92,9 @@ pub const SESSION_TITLE_THOUGHT_ONLY: &str = "session.title_thought_only";
 pub const SESSION_TITLE_REFUSED: &str = "session.title_refused";
 /// The call failed some other way (Go `refuseTitle`'s default, 502).
 pub const SESSION_TITLE_FAILED: &str = "session.title_failed";
+/// `POST /session/tail` read the newest part and could not write the new
+/// transcript (Go session_tail.go:33), or the source could not be cut at all.
+pub const SESSION_TAIL_FAILED: &str = "session.tail_failed";
 /// The remembered project list reached `desktop.max_workspaces`.
 pub const WORKSPACE_LIMIT_REACHED: &str = "workspace.limit_reached";
 /// A workspace folder the client named is missing or not a directory.
@@ -105,6 +108,18 @@ pub const WORKSPACE_UNKNOWN: &str = "workspace.unknown";
 /// SetTrust's I/O failure). The store's own account names a path under the
 /// user's home and is logged, never carried on the wire.
 pub const WORKSPACE_TRUST_UNAVAILABLE: &str = "workspace.trust_unavailable";
+/// The pane's two machine-facing opens (serve/editor.go, serve/open_document.go):
+/// a window asking this kernel to start a program on its own folder. The
+/// `*_no_window` pair is the grant refusal, not a failure of the opener.
+pub const EDITOR_NO_WINDOW: &str = "editor.no_window";
+pub const EDITOR_NOT_INSTALLED: &str = "editor.not_installed";
+pub const EDITOR_LAUNCH_FAILED: &str = "editor.launch_failed";
+pub const DOCUMENT_NO_WINDOW: &str = "document.no_window";
+pub const DOCUMENT_OUTSIDE_ROOTS: &str = "document.outside_roots";
+pub const DOCUMENT_NOT_FOUND: &str = "document.not_found";
+pub const DOCUMENT_NOT_FILE: &str = "document.not_file";
+pub const DOCUMENT_NOT_ALLOWED_TYPE: &str = "document.not_allowed_type";
+pub const DOCUMENT_LAUNCH_FAILED: &str = "document.launch_failed";
 /// The workspace-roots family (serve/workspace_roots.go over control/
 /// workspace_roots.go): the widening POST carries the grant gate's fourth code,
 /// `workspace_roots.editing_disabled` (host_grants.rs).

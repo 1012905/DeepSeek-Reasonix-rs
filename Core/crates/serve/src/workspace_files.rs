@@ -517,7 +517,7 @@ pub(crate) async fn read_root(target: &FilesTarget, named: &str) -> Result<PathB
 
 /// The grant read, off the async workers: it opens the grant record and the
 /// project config under it.
-async fn spawn_extras(target: &FilesTarget) -> Result<Vec<String>, String> {
+pub(crate) async fn spawn_extras(target: &FilesTarget) -> Result<Vec<String>, String> {
     let home = target.home.clone();
     let binding = target.binding.clone();
     let root = target.root.clone();

@@ -59,7 +59,6 @@
     "/roles/overrides",
     "/roles/overrides/clear",
     "/sandbox",
-    "/session/tail",
     "/side",
     "/side/:param",
     "/side/:param/ask",
@@ -67,9 +66,7 @@
     "/subagents/:param/transcript",
     "/surfaces/:param/action",
     "/surfaces/action",
-    "/web-access-settings/probe",
-    "/workspace/editor",
-    "/workspace/open-document"
+    "/web-access-settings/probe"
   ],
   "non_kernel": [
     "/remote/relay",

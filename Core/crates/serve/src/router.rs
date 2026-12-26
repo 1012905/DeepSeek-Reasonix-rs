@@ -1001,6 +1001,12 @@ pub(crate) fn runtime_routes(
         grants,
         workspaces,
     };
+    // The machine-facing pair rides the same folder, the same grant record and
+    // the user config that names this machine's editor.
+    let desktop_target = crate::workspace_desktop::DesktopTarget {
+        files: files_target.clone(),
+        config_path: config_path.clone(),
+    };
     // The worktree surface rides the same pane state: this runtime's folder, its
     // turn group, and the lock its switch and preparations serialize on.
     let sources_target = crate::workspace_source::SourcesTarget {
@@ -1024,7 +1030,14 @@ pub(crate) fn runtime_routes(
         grants,
         binding: binding.clone(),
         workspaces: files_target.workspaces.clone(),
+        worktrees: worktrees.clone(),
+    };
+    // The tail copy forks a transcript into this runtime's own folder, so it
+    // serializes on the same pane lock the preparations take.
+    let tail_target = crate::commands::TailTarget {
+        ctrl: ctrl.clone(),
         worktrees,
+        runtime: runtime.id.clone(),
     };
     // The git surface rides the same controller as the file surface, so a `repo=`
     // name resolves against the one discovery this runtime's session made, and the
@@ -1082,6 +1095,7 @@ pub(crate) fn runtime_routes(
             ctrl.clone(),
         ))
         .merge(crate::commands::command_routes(ctrl.clone()))
+        .merge(crate::commands::session_tail_routes(tail_target))
         .merge(crate::tool_calls::tool_call_routes(ctrl.clone()))
         .merge(crate::history::history_routes(ctrl.clone()))
         .merge(crate::readmodels::readmodel_routes(
@@ -1139,6 +1153,9 @@ pub(crate) fn runtime_routes(
         // two commit-detail reads, and the six write and listing routes bundle 1
         // mounts.
         .merge(crate::workspace_git::git_routes(git_target))
+        // The editor and document opens (routes.go:122-123), both gated on the
+        // window's own desktop surface by `GRANT_ROUTES`.
+        .merge(crate::workspace_desktop::desktop_routes(desktop_target))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
