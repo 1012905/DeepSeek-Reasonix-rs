@@ -45,12 +45,23 @@ pub struct ForkOrigin<'a> {
 pub enum BranchUnavailable {
     /// New sessions land in no folder, so there is nothing to fork one into.
     NotPersisted,
+    /// No turn boundary was recorded for the turn, so where it ends is unknown.
+    NoLiveBoundary,
+    /// The recorded boundary is past the message log: a compaction took the
+    /// turn the cut was asked for.
+    CompactedPast,
+    /// Go `ErrBranchStale`, which is one of these: the boundary survives and no
+    /// longer names the turn it was recorded against.
+    Stale,
 }
 
 impl std::fmt::Display for BranchUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotPersisted => f.write_str("sessions are not persisted here"),
+            Self::NoLiveBoundary => f.write_str("no live boundary names that turn"),
+            Self::CompactedPast => f.write_str("the conversation was compacted past it"),
+            Self::Stale => f.write_str("the recorded boundary no longer names that turn"),
         }
     }
 }
@@ -173,7 +184,9 @@ pub fn fork_session_tail_with_limits(
             meta.mode = source.mode;
         }
     }
-    save_conversation_branch(&path, &child, meta)
+    // The tail fork carries no checkpoints (Go passes a no-op): the history it
+    // dropped was never recorded as a turn boundary here.
+    save_conversation_branch(&path, &child, meta, || Ok(()))
         .map_err(|err| ForkSessionTailError::Branch(Box::new(err)))?;
     Ok((path.to_string_lossy().into_owned(), dropped))
 }

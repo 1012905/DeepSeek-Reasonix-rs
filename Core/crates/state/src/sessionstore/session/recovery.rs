@@ -471,10 +471,10 @@ fn write_recovery_event_log(
     }
 }
 
-/// Copies the compaction sidecar from the original session into the
-/// recovery fork when the fork still covers the projection (Go
-/// InheritCompactionState).
-fn inherit_compaction_state(source_path: &str, target_path: &Path, msgs: &[Message]) -> bool {
+/// Copies the compaction sidecar into a new session — a recovery fork or a
+/// conversation branch — while its messages still cover the recorded
+/// projection (Go `InheritCompactionState`).
+pub fn inherit_compaction_state(source_path: &str, target_path: &Path, msgs: &[Message]) -> bool {
     if matches!(load_compaction_state(target_path), Ok(Some(_))) {
         return true;
     }

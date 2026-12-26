@@ -5,9 +5,10 @@
 //! is published under a fork cleanup marker, and any step that fails takes
 //! the half-written branch back with it.
 //!
-//! Go threads a `copyCheckpoints` hook through the same routine for
-//! `branchAt`; the tail fork passes a no-op, so that hook joins when the
-//! checkpoint-carrying branch is ported.
+//! The `copy_checkpoints` hook runs between the sidecar write and the marker
+//! withdrawal (Go's fourth argument), so a branch whose checkpoints did not
+//! travel is withdrawn rather than left as a session that cannot be rewound.
+//! The tail fork passes a no-op; a prefix branch passes the copy.
 
 use std::fs;
 use std::io;
@@ -23,6 +24,7 @@ use super::session_lease::{
     try_acquire_session_lease,
 };
 use super::session_order::mark_cleanup_pending;
+use crate::checkpoint::ConversationForkError;
 use crate::store::naming;
 use crate::store::remove_session_artifacts;
 
@@ -56,6 +58,10 @@ pub enum BranchSaveError {
     /// The branch sidecar could not be written.
     #[error(transparent)]
     Meta(#[from] BranchMetaError),
+    /// The caller's step between the sidecar and the marker withdrawal failed
+    /// (Go's `copyCheckpoints`), so the branch was taken back unwritten.
+    #[error("the branch's conversation checkpoints were not copied: {0}")]
+    ConversationFork(#[from] ConversationForkError),
 }
 
 /// Every path whose presence makes the branch target a collision (Go's
@@ -76,14 +82,19 @@ fn branch_artifacts(path: &Path) -> Vec<PathBuf> {
 /// half-written branch behind when any step fails (Go
 /// `saveConversationBranch`). The caller's session is the only transcript
 /// written; nothing here reads or moves an existing one.
+///
+/// `copy_checkpoints` runs while the branch is still under its own lease and
+/// marker, after the sidecar: a branch whose recorded turns did not travel is
+/// withdrawn rather than published as a session that cannot be rewound.
 pub fn save_conversation_branch(
     path: &Path,
     child: &Session,
     meta: BranchMeta,
+    copy_checkpoints: impl FnOnce() -> Result<(), Box<BranchSaveError>>,
 ) -> Result<(), BranchSaveError> {
     let text = path.to_string_lossy();
     let lease = try_acquire_session_lease(&text)?;
-    let written = publish_branch(&lease, path, &text, child, meta);
+    let written = publish_branch(&lease, path, &text, child, meta, copy_checkpoints);
     lease.release();
     written
 }
@@ -97,6 +108,7 @@ fn publish_branch(
     text: &str,
     child: &Session,
     meta: BranchMeta,
+    copy_checkpoints: impl FnOnce() -> Result<(), Box<BranchSaveError>>,
 ) -> Result<(), BranchSaveError> {
     for artifact in branch_artifacts(path) {
         match fs::symlink_metadata(&artifact) {
@@ -116,6 +128,10 @@ fn publish_branch(
         rollback(path);
         return Err(err.into());
     }
+    if let Err(err) = copy_checkpoints() {
+        rollback(path);
+        return Err(*err);
+    }
     match clear_cleanup_pending(text) {
         Ok(()) => Ok(()),
         Err(err) => {
@@ -126,12 +142,14 @@ fn publish_branch(
 }
 
 /// Withdraws the branch a failed write left behind (Go's deferred
-/// `removeSessionArtifacts`). Go joins the removal failure with the primary
-/// one; here the primary error is what a caller acts on, and a leftover marker
-/// is what the cleanup sweep reclaims. The lease is released by the caller, as
-/// in Go, so a removal never runs beside an open lease.
+/// `removeSessionArtifacts`, which takes the checkpoint directory and the marker
+/// with the transcript). Go joins the removal failure with the primary one; the
+/// primary error is what a caller acts on, and the caller releases the lease, as
+/// in Go, so a removal never runs beside another session's open lease.
 fn rollback(path: &Path) {
     let _ = remove_session_artifacts(path, &[] as &[&Path]);
+    let _ = fs::remove_dir_all(naming::session_checkpoint_dir(path));
+    let _ = clear_cleanup_pending(&path.to_string_lossy());
 }
 
 #[cfg(test)]
@@ -164,8 +182,10 @@ mod tests {
     fn the_branch_is_written_with_its_sidecar_and_no_pending_marker() {
         let dir = tempdir();
         let path = dir.path().join("child.jsonl");
-        save_conversation_branch(&path, &child_session("one"), branch_meta("source"))
-            .expect("branch written");
+        save_conversation_branch(&path, &child_session("one"), branch_meta("source"), || {
+            Ok(())
+        })
+        .expect("branch written");
 
         let back = load_branch_meta(&path)
             .expect("sidecar reads")
@@ -184,7 +204,10 @@ mod tests {
         let path = dir.path().join("child.jsonl");
         fs::write(naming::session_meta(&path), "{}").expect("pre-existing sidecar");
 
-        let err = save_conversation_branch(&path, &child_session("one"), branch_meta("source"))
+        let err =
+            save_conversation_branch(&path, &child_session("one"), branch_meta("source"), || {
+                Ok(())
+            })
             .expect_err("a collision is refused");
         assert!(matches!(err, BranchSaveError::Exists), "{err:?}");
         assert!(!path.exists(), "the collision leaves no transcript behind");
@@ -194,13 +217,60 @@ mod tests {
     fn the_second_writer_at_one_path_keeps_the_first_branch() {
         let dir = tempdir();
         let path = dir.path().join("child.jsonl");
-        save_conversation_branch(&path, &child_session("first"), branch_meta("source"))
-            .expect("first branch");
+        save_conversation_branch(
+            &path,
+            &child_session("first"),
+            branch_meta("source"),
+            || Ok(()),
+        )
+        .expect("first branch");
         let transcript = fs::read(&path).expect("first transcript");
 
-        let err = save_conversation_branch(&path, &child_session("second"), branch_meta("other"))
-            .expect_err("the destination is taken");
+        let err = save_conversation_branch(
+            &path,
+            &child_session("second"),
+            branch_meta("other"),
+            || Ok(()),
+        )
+        .expect_err("the destination is taken");
         assert!(matches!(err, BranchSaveError::Exists), "{err:?}");
         assert_eq!(fs::read(&path).expect("transcript"), transcript);
+    }
+
+    /// A branch whose own history did not travel is not a branch: the transcript,
+    /// the sidecar, the checkpoints already copied and the marker all go back, so
+    /// no session that cannot be rewound is left listed (Go's deferred
+    /// `removeSessionArtifacts` covering the `copyCheckpoints` failure).
+    #[test]
+    fn a_branch_whose_checkpoints_did_not_copy_is_withdrawn() {
+        let dir = tempdir();
+        let path = dir.path().join("child.jsonl");
+        let err =
+            save_conversation_branch(&path, &child_session("one"), branch_meta("source"), || {
+                let carried = naming::session_checkpoint_dir(&path);
+                fs::create_dir_all(&carried).expect("checkpoint dir");
+                fs::write(carried.join("1.ckpt"), "half a history").expect("partial copy");
+                Err(Box::new(BranchSaveError::ConversationFork(
+                    ConversationForkError::Unavailable,
+                )))
+            })
+            .expect_err("the copy failure takes the branch back");
+        assert!(
+            matches!(err, BranchSaveError::ConversationFork(_)),
+            "the copy identity survives: {err:?}"
+        );
+        assert!(!path.exists(), "no transcript is left behind");
+        assert!(
+            !naming::session_meta(&path).exists(),
+            "no sidecar is left behind"
+        );
+        assert!(
+            !is_cleanup_pending(&path.to_string_lossy()),
+            "no cleanup marker is left behind"
+        );
+        assert!(
+            !naming::session_checkpoint_dir(&path).exists(),
+            "no copied checkpoints are left behind"
+        );
     }
 }
