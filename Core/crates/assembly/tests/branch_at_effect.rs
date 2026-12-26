@@ -100,8 +100,8 @@ async fn mounted(name: &str, answers: Vec<&str>) -> Mount {
     let home = tmp.join("home");
     let workspace = tmp.join("ws");
     let state_root = tmp.join("state");
-    let relay = reasonix_testkit::relay::scripted(answers.iter().map(|a| sse_body(a)).collect())
-        .await;
+    let relay =
+        reasonix_testkit::relay::scripted(answers.iter().map(|a| sse_body(a)).collect()).await;
     let _home = HomeGuard {
         previous: std::env::var_os("REASONIX_RS_HOME"),
         _lock: HOME_ROOT.lock().await,
