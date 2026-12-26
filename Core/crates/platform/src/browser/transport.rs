@@ -34,6 +34,10 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Buffer sizes per direction of one connection.
 const SOCKET_BUFFER_BYTES: usize = 64 * 1024;
 
+/// What `write` says once the stream's end has been observed: the message did not
+/// take effect, a fact the transport knows rather than infers from the socket.
+const ENDED_DETAIL: &str = "the transport stream has ended";
+
 /// One connection, whole messages each way.
 ///
 /// A message is exactly one CDP frame's payload: control frames belong to the
@@ -71,6 +75,9 @@ pub struct WsTransport {
 /// cannot stall a command.
 struct Sink {
     socket: Mutex<TcpStream>,
+    /// Observed end of the stream, shared so `write` refuses on every OS once a
+    /// read has seen the peer go, not only once the kernel stops accepting bytes.
+    ended: AtomicBool,
 }
 
 /// tungstenite's view of one direction pair of a single connection.
@@ -111,6 +118,7 @@ impl WsTransport {
         let socket = connect(url)?;
         let sink = Arc::new(Sink {
             socket: Mutex::new(socket.try_clone().map_err(clone_failed)?),
+            ended: AtomicBool::new(false),
         });
         let config = ws_config(cap);
         let reader = Socket {
@@ -219,15 +227,27 @@ impl Transport for WsTransport {
                     // sees an EOF where a handshake should be.
                     let _ = ws.flush();
                     drop(ws);
+                    self.mark_ended();
                     let _ = self.shutdown_socket();
                     return Err(BrowserError::Closed);
                 }
-                Err(err) => return Err(project_read(&err)),
+                Err(err) => {
+                    let projected = project_read(&err);
+                    if matches!(projected, BrowserError::Closed) {
+                        self.mark_ended();
+                    }
+                    return Err(projected);
+                }
             }
         }
     }
 
     fn write(&self, msg: &[u8]) -> Result<(), BrowserError> {
+        if self.sink.ended.load(Ordering::Acquire) {
+            return Err(BrowserError::WriteFailed {
+                detail: ENDED_DETAIL.to_string(),
+            });
+        }
         let frame = match std::str::from_utf8(msg) {
             Ok(text) => Message::text(text.to_owned()),
             Err(_) => Message::binary(msg.to_vec()),
@@ -242,6 +262,7 @@ impl Transport for WsTransport {
     fn close(&self) -> Result<(), BrowserError> {
         // Best effort, and never through `reader`: that lock is held by a read
         // that this call exists to wake.
+        self.mark_ended();
         if let Ok(mut ws) = self.writer.lock() {
             let _ = ws.close(None);
         }
@@ -250,6 +271,9 @@ impl Transport for WsTransport {
 }
 
 impl WsTransport {
+    fn mark_ended(&self) {
+        self.sink.ended.store(true, Ordering::Release);
+    }
     fn shutdown_socket(&self) -> Result<(), BrowserError> {
         match lock(&self.sink.socket).shutdown(std::net::Shutdown::Both) {
             // A socket the peer already tore down holds nothing left to close, so
@@ -336,8 +360,9 @@ pub struct StreamTransport<R: Read, W: Write> {
     sink: Mutex<W>,
     /// Bytes of message body accepted before the delimiter.
     cap: usize,
-    /// Set by `close`, so a fresh read does not wait on a dead peer.
-    closed: AtomicBool,
+    /// Set once the stream's end is observed — a read reaching EOF or `close` — so
+    /// `write` refuses from this state, never from the sink's willingness to buffer.
+    ended: AtomicBool,
 }
 
 impl<R: Read, W: Write> StreamTransport<R, W> {
@@ -352,21 +377,28 @@ impl<R: Read, W: Write> StreamTransport<R, W> {
             source: Mutex::new(BufReader::with_capacity(STREAM_READ_CHUNK_BYTES, read)),
             sink: Mutex::new(write),
             cap,
-            closed: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
         }
     }
 }
 
 impl<R: Read + Send, W: Write + Send> Transport for StreamTransport<R, W> {
     fn read(&self) -> Result<Vec<u8>, BrowserError> {
-        if self.closed.load(Ordering::Acquire) {
+        if self.ended.load(Ordering::Acquire) {
             return Err(BrowserError::Closed);
         }
         let mut source = lock(&self.source);
         let mut msg: Vec<u8> = Vec::new();
         loop {
-            let filled = source.fill_buf().map_err(|_| BrowserError::Closed)?;
+            let filled = match source.fill_buf() {
+                Ok(filled) => filled,
+                Err(_) => {
+                    self.ended.store(true, Ordering::Release);
+                    return Err(BrowserError::Closed);
+                }
+            };
             if filled.is_empty() {
+                self.ended.store(true, Ordering::Release);
                 return Err(BrowserError::Closed);
             }
             let through = filled
@@ -386,6 +418,11 @@ impl<R: Read + Send, W: Write + Send> Transport for StreamTransport<R, W> {
     }
 
     fn write(&self, msg: &[u8]) -> Result<(), BrowserError> {
+        if self.ended.load(Ordering::Acquire) {
+            return Err(BrowserError::WriteFailed {
+                detail: ENDED_DETAIL.to_string(),
+            });
+        }
         let mut sink = lock(&self.sink);
         sink.write_all(msg)
             .and_then(|()| sink.write_all(&[0]))
@@ -395,13 +432,13 @@ impl<R: Read + Send, W: Write + Send> Transport for StreamTransport<R, W> {
             })
     }
 
-    /// Mark the seam closed and flush what is queued.
+    /// Mark the seam ended and flush what is queued.
     ///
     /// `Read + Write` cannot duplicate a descriptor, so a reader parked in `read`
     /// stays there until the peer hangs up; a pipe transport wakes it the way
     /// [`WsTransport`] does, with a second handle it shuts down.
     fn close(&self) -> Result<(), BrowserError> {
-        self.closed.store(true, Ordering::Release);
+        self.ended.store(true, Ordering::Release);
         lock(&self.sink)
             .flush()
             .map_err(|err| BrowserError::WriteFailed {
