@@ -3,8 +3,8 @@
     "codeowners": 0,
     "commented-code": 0,
     "complexity": 0,
-    "css-important": 82,
-    "css-size": 8680,
+    "css-important": 65,
+    "css-size": 8663,
     "dead-line-ref": 0,
     "doc-language": 0,
     "doc-owner": 0,
@@ -19,12 +19,12 @@
   },
   "files": {
     "GUI/desktop-tauri/src/styles/app.css": {
-      "css-important": 17,
-      "css-size": 5129
+      "css-important": 16,
+      "css-size": 5128
     },
     "GUI/desktop-tauri/src/styles/studio.css": {
-      "css-important": 65,
-      "css-size": 3551
+      "css-important": 49,
+      "css-size": 3535
     }
   }
 }
