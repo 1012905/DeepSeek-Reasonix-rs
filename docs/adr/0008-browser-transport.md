@@ -26,9 +26,11 @@ The Rust kernel has the caller and none of the transport.
 `Core/crates/tools/src/builtin/browser.rs:214-235` declares `BrowserHost` and
 answers `browser.engine_missing` (`:34,233`) when no host is installed, and
 `Core/crates/session/src/seams.rs:409-425` holds a `BrowserHostPort` that is
-empty by construction. So this record admits a dependency whose first consumer
-arrives in a later lane, which is exactly the state ADR 0007 describes for its
-own arm (`docs/adr/0007-sftp-client-dependency.md:232-236`).
+empty by construction.
+
+So this record admits a dependency whose first consumer arrives in a later lane,
+which is exactly the state ADR 0007 describes for its own arm
+(`docs/adr/0007-sftp-client-dependency.md:232-236`).
 
 An RFC 6455 frame parser cannot be written from the standard library and be
 worth shipping, so the choice is the same one ADR 0006 made for SSH: name an
@@ -53,10 +55,13 @@ The lock cost is one `[[package]]` entry: 388 packages at the base of this
 change, 389 at its head. All eight of its requirements — `bytes`,
 `data-encoding`, `http`, `httparse`, `log`, `rand`, `sha1` 0.11.0, `thiserror`
 2.0.21 — are already resolved in `Cargo.lock` at the version it takes, so
-nothing arrives beside them. `[bans] multiple-versions` is `warn`
-(`deny.toml:43`) and gains no entry: the only duplicate major its report names
-among those dependencies is `sha1` 0.10.7 beside 0.11.0, and that pair is in the
-lock at the base commit too (`Cargo.lock` carries both before this line does).
+nothing arrives beside them.
+
+`[bans] multiple-versions` is `warn` (`deny.toml:43`) and gains no entry: the
+only duplicate major its report names among those dependencies is `sha1` 0.10.7
+beside 0.11.0, and that pair is in the lock at the base commit too
+(`Cargo.lock` carries both before this line does).
+
 The crate's own size is 5 519 source lines, and it contains five `unsafe` sites —
 the masking word-alignment cast in `protocol/frame/mask.rs` and four unchecked
 UTF-8 conversions. That is a dependency fact, not a licence here: this crate's
@@ -67,6 +72,7 @@ the admitted module contains no `unsafe` and no `#[allow]`.
 `sha1` — the key and accept-token math of the upgrade. TLS is a separate family
 of features (`native-tls`, `native-tls-vendored`, `rustls-tls-native-roots`,
 `rustls-tls-webpki-roots`) and `default = ["handshake"]` names none of them.
+
 Writing the set out rather than taking the default is not decoration:
 `[graph] all-features = true` (`deny.toml:13`) means the scanned graph is what
 the member asks for, so a future upstream change to `default` cannot slide a
@@ -91,8 +97,10 @@ crypto backend into every crate that reaches `reasonix-platform`.
 tungstenite's synchronous `WebSocket` is a single state machine that both reads
 and writes, so one instance cannot serve a CDP client: the read loop blocks in
 `read` waiting for an event while a command has to go out, and a mutex around one
-state machine makes that block hold the write path. `WsTransport` therefore holds
-two states — the reader left by `client_with_config`, the writer built with
+state machine makes that block hold the write path.
+
+`WsTransport` therefore holds two states — the reader left by
+`client_with_config`, the writer built with
 `WebSocket::from_raw_socket` — over `try_clone` handles of the same `TcpStream`,
 with every byte funneled through one `Mutex<TcpStream>` whose `write` consumes
 the whole buffer per call. What that buys, each of them checkable rather than
@@ -118,14 +126,17 @@ registration, so a handler that goes away cannot strand an unbounded queue.
 `max_message_size` and `max_frame_size` and as `StreamTransport::with_cap`'s own
 count. The reference sets no bound at all: no `SetReadLimit` call exists in the
 package, and the pipe's `ReadBytes(0)` (`transport.go:26-32`) accumulates until
-the delimiter. So the number is a ceiling, not a measurement — nothing in this
-tree has counted CDP payloads, and no reading here should be quoted as if it had.
-It is chosen to sit above any single response a tool renders into a transcript
-and far below the point where a confused renderer's stream exhausts the process
-holding the user's credentials, and the const is the one place a later lane
-narrows it. An oversize message is `BrowserError::FrameTooLarge { limit }`:
-rejected by identity at the frame layer, with the socket then shut down, rather
-than a buffer that has to be re-synchronised afterwards.
+the delimiter.
+
+So the number is a ceiling, not a measurement — nothing in this tree has counted
+CDP payloads, and no reading here should be quoted as if it had. It is chosen to
+sit above any single response a tool renders into a transcript and far below the
+point where a confused renderer's stream exhausts the process holding the user's
+credentials, and the const is the one place a later lane narrows it.
+
+An oversize message is `BrowserError::FrameTooLarge { limit }`: rejected by
+identity at the frame layer, with the socket then shut down, rather than a buffer
+that has to be re-synchronised afterwards.
 
 ### Why TLS stays off
 
@@ -133,8 +144,9 @@ The endpoint is `ws://127.0.0.1:<port><path>`, composed from the port and the
 websocket path the browser writes into its own profile directory
 (`engine.go:86,152-157`). Encrypting that
 hop would guard bytes that never leave the machine, and it would put a second TLS
-stack beside `reasonix-provider`'s rustls into every release binary. So
-`WsTransport::dial` refuses `wss` with `BrowserError::Unreachable` instead of
+stack beside `reasonix-provider`'s rustls into every release binary.
+
+So `WsTransport::dial` refuses `wss` with `BrowserError::Unreachable` instead of
 either dialing in the clear or growing a feature; the caller can tell a scheme it
 should not have asked for from a socket that would not open. A CDP endpoint on
 another machine is a different decision with its own record, not a feature flag
@@ -174,14 +186,17 @@ record and the code agree about what is claimed:
 
 ### Option B — hand-rolled RFC 6455 framing in `reasonix-platform`
 
-Zero new crates, and the crate already writes bytes to a socket. Rejected on
-where the surface sits: the frame parser is the attack surface — mask keys, the
-three length forms, continuation state, control frames arriving mid-message, a
-close that must be echoed once — and it would live inside a declared sensitive
-area, where a parsing bug is a resource-exhaustion bug in the process holding the
-user's credentials. Upstream has run this parser against the Autobahn suite for a
-decade; a port of it here would be verified only by oracles this lane authors,
-which is the failure class ADR 0007 names for hand-rolling the SFTP codec
+Zero new crates, and the crate already writes bytes to a socket.
+
+Rejected on where the surface sits: the frame parser is the attack surface — mask
+keys, the three length forms, continuation state, control frames arriving
+mid-message, a close that must be echoed once — and it would live inside a
+declared sensitive area, where a parsing bug is a resource-exhaustion bug in the
+process holding the user's credentials.
+
+Upstream has run this parser against the Autobahn suite for a decade; a port of
+it here would be verified only by oracles this lane authors, which is the failure
+class ADR 0007 names for hand-rolling the SFTP codec
 (`docs/adr/0007-sftp-client-dependency.md:189-193`). Measured against the
 alternative, the cost avoided is one lock entry, so the trade is not close.
 
@@ -207,11 +222,13 @@ change to `Conn`.
 
 `tokio-tungstenite` is not admitted. `reasonix-platform` carries no runtime today
 (`Core/crates/platform/Cargo.toml:10-31`), which names neither tokio, hyper nor
-rustls, and every frontend, plus `reasonix-safety`, reaches this crate; putting an executor behind it to house one
-client would make a runtime a precondition of OS primitives. Blocking reads on a
-owned thread are the crate's existing shape, and the `Transport` trait is
-blocking so a runtime-backed implementation can satisfy it later without moving
-the seam.
+rustls, and every frontend, plus `reasonix-safety`, reaches this crate; putting
+an executor behind it to house one client would make a runtime a precondition of
+OS primitives.
+
+Blocking reads on an owned thread are the crate's existing shape, and the
+`Transport` trait is blocking so a runtime-backed implementation can satisfy it
+later without moving the seam.
 
 ## What this ADR does not admit
 
@@ -235,21 +252,21 @@ the seam.
 
 - `reasonix-platform` now has a network-protocol dependency, so its declared
   surface — "OS-facing primitives; the only crate that may know the OS" — is
-  read as covering a loopback transport while CDP itself stays unOS-facing. What
-  keeps that reading honest is the excluded half: the module cannot read config,
-  spawn a browser, or decide policy, because the graph arm at
+  read as covering a loopback transport while CDP itself stays unOS-facing.
+- What keeps that reading honest is the excluded half: the module cannot read
+  config, spawn a browser, or decide policy, because the graph arm at
   `xtask/src/deps.rs:67` does not let it. If the engine later needs those, the
   module moves to a crate that may reach them, which is an ADR 0001 amendment
   rather than an import added here.
 - The crate is one of the three held to an enforced line-coverage floor,
   92.7 % (`xtask/coverage-baseline.json:8-11`), and it starts charging for every
-  line admitted. `Core/crates/platform/tests/browser_transport.rs` therefore
-  pins each branch a peer can produce — split TCP reads, both extended length
-  forms, continuation reassembly, ping and close control frames, the oversize
-  cap, transport death, response correlation, per-session isolation — plus each
-  arm of the tungstenite-to-`BrowserError` projection. A branch a test cannot
-  reach deterministically is named in that file instead of left silently
-  uncovered.
+  line admitted.
+- `Core/crates/platform/tests/browser_transport.rs` therefore pins each branch a
+  peer can produce — split TCP reads, both extended length forms, continuation
+  reassembly, ping and close control frames, the oversize cap, transport death,
+  response correlation, per-session isolation — plus each arm of the
+  tungstenite-to-`BrowserError` projection. A branch a test cannot reach
+  deterministically is named in that file instead of left silently uncovered.
 - `rand` arrives as a dependency of the handshake, for the upgrade nonce. Nothing
   here generates a secret that matters: the port's only secret is the path the
   browser chose, and the pipe has no handshake at all, so no reader should take
