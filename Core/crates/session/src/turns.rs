@@ -51,7 +51,7 @@ use crate::memory_prompt::MemoryComposer;
 use crate::rewind::{RewindCommitRefusal, RewindController, RewindPrepareRefusal};
 use crate::seams::{
     ExtensionSurfaceProvider, InboxTurnRunner, LegacyListingsMount, LegacyMigrationRunner,
-    ProjectionRevalidator, RewindSaveSeam,
+    ProjectionRevalidator, RescueSummary, RewindSaveSeam,
 };
 use crate::unconfigured::NO_PROVIDER_CODE;
 
@@ -925,6 +925,17 @@ impl TurnController {
             Some(runner) => runner.migrate_legacy_sessions(),
             None => Ok(0),
         }
+    }
+
+    /// Invokes the installed bare-rescue producer (Go `RunLegacyRescue`). `None`
+    /// is the unbound posture: with no producer there are no halves to report,
+    /// so the caller refuses instead of answering a zero that never ran.
+    pub fn run_legacy_rescue(&self) -> Option<RescueSummary> {
+        self.legacy_migration
+            .lock()
+            .expect("migration lock")
+            .as_ref()
+            .map(|runner| runner.run_legacy_rescue())
     }
 
     /// Invokes the installed legacy-listings mount (Go: the hub acquisition +

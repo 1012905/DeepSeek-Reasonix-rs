@@ -1,5 +1,6 @@
-//! The production legacy migration runner (Go `migrateLegacySources`,
-//! `internal/assembly/boot/assembly_reuse.go:67-75`).
+//! The launch's legacy rescue runners (Go `migrateLegacySources`,
+//! `internal/assembly/boot/assembly_reuse.go:67-75`, and the bare `/migrate`
+//! `RunLegacyRescue`, `internal/state/migration/migration.go:97-129`).
 //!
 //! The seam is declared in `reasonix_session::seams` and the hub installs it on
 //! every controller it opens; the boot lane calls it once before a runtime
@@ -13,12 +14,34 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use reasonix_serve::boot::reasonix_config::RootEnv;
+use reasonix_serve::boot::reasonix_config::legacy_keyring::{FnProbe, ProbeOutcome, ProbeStatus};
 use reasonix_serve::boot::reasonix_config::rescue::{
     LegacySessionPass, LegacySessionSource, LegacySessionStore, RescueReport,
-    migrate_legacy_sources_for_root,
+    migrate_legacy_sources_for_root, run_legacy_rescue_for_root,
 };
 use reasonix_serve::boot::reasonix_config::roots::RootId;
-use reasonix_session::seams::LegacyMigrationRunner;
+use reasonix_session::seams::{LegacyMigrationRunner, RescueSummary};
+
+/// The launch's keyring read. The platform owns the per-OS FFI and configuration
+/// speaks only the four-state outcome, so the entry that runs a rescue adapts
+/// the two (`PATHS-012`: a backend this build does not port answers
+/// `Unavailable`, which leaves a key unmarked for the next launch).
+fn launch_keyring_probe() -> FnProbe<impl Fn(&str) -> ProbeOutcome + Send + Sync> {
+    FnProbe(|key: &str| match reasonix_platform::keyring::probe(key) {
+        reasonix_platform::keyring::KeyringState::Found(value) => ProbeOutcome {
+            status: ProbeStatus::Found,
+            value,
+        },
+        reasonix_platform::keyring::KeyringState::Absent => ProbeOutcome {
+            status: ProbeStatus::Absent,
+            value: String::new(),
+        },
+        reasonix_platform::keyring::KeyringState::Unavailable => ProbeOutcome {
+            status: ProbeStatus::Error,
+            value: String::new(),
+        },
+    })
+}
 
 /// The launch's bound runner: the roots it reads and the last report it answered.
 pub struct LegacyRescue {
@@ -44,6 +67,17 @@ impl LegacyRescue {
     /// difference between a rescue that has not run and one that moved nothing.
     pub fn report(&self) -> Option<RescueReport> {
         *self.last.lock().expect("legacy rescue report")
+    }
+
+    /// Records one run and projects the counts the frontend's summary renders.
+    fn record(&self, report: RescueReport) -> RescueSummary {
+        *self.last.lock().expect("legacy rescue report") = Some(report);
+        RescueSummary {
+            config_migrated: report.config_migrated,
+            memory_imported: report.memory_imported,
+            sessions_imported: report.sessions_imported,
+            warnings: report.warnings(),
+        }
     }
 
     /// One legacy session root through the store pass that understands it.
@@ -81,8 +115,16 @@ impl LegacyMigrationRunner for LegacyRescue {
     fn migrate_legacy_sessions(&self) -> Result<usize, String> {
         let report =
             migrate_legacy_sources_for_root(&self.binding, &mut |source| self.import(source));
-        let sessions = report.sessions_imported;
-        *self.last.lock().expect("legacy rescue report") = Some(report);
-        Ok(sessions)
+        Ok(self.record(report).sessions_imported)
+    }
+
+    /// All three halves, in the order the reference runs them, through the roots
+    /// this launch resolved.
+    fn run_legacy_rescue(&self) -> RescueSummary {
+        let report =
+            run_legacy_rescue_for_root(&self.binding, &launch_keyring_probe(), &mut |source| {
+                self.import(source)
+            });
+        self.record(report)
     }
 }

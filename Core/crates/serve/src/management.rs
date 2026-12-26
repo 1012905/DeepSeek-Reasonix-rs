@@ -58,25 +58,32 @@ fn migrate(ctrl: &TurnController, command: &ManagementCommand<'_>) -> Outcome {
         }
         Err(_) => return Outcome::Refused(crate::refuse::bad_value("option", &["--from"])),
     };
-    let RescueTarget::FromDir(picked) = target else {
-        return Outcome::Refused(unavailable(command.name));
-    };
-    let dir = ctrl
-        .session_dir_cell()
-        .lock()
-        .expect("session directory lock")
-        .clone();
-    if dir.is_empty() {
-        return Outcome::Refused(refuse_response(
-            StatusCode::BAD_REQUEST,
-            &Reason::new(
-                crate::refuse::SESSION_BAD_PATH,
-                "this runtime has no session directory",
-            ),
-        ));
-    }
-    match crate::session_import::rescue_into(&picked, std::path::Path::new(&dir)) {
-        Ok(summary) => Outcome::Notice(summary),
-        Err(response) => Outcome::Refused(response),
+    match target {
+        // The bound producer owns all three halves; only an unbound runtime has
+        // no counts to report, and it refuses instead of answering a zero.
+        RescueTarget::Default => match ctrl.run_legacy_rescue() {
+            Some(summary) => Outcome::Notice(summary.summary()),
+            None => Outcome::Refused(unavailable(command.name)),
+        },
+        RescueTarget::FromDir(picked) => {
+            let dir = ctrl
+                .session_dir_cell()
+                .lock()
+                .expect("session directory lock")
+                .clone();
+            if dir.is_empty() {
+                return Outcome::Refused(refuse_response(
+                    StatusCode::BAD_REQUEST,
+                    &Reason::new(
+                        crate::refuse::SESSION_BAD_PATH,
+                        "this runtime has no session directory",
+                    ),
+                ));
+            }
+            match crate::session_import::rescue_into(&picked, std::path::Path::new(&dir)) {
+                Ok(summary) => Outcome::Notice(summary),
+                Err(response) => Outcome::Refused(response),
+            }
+        }
     }
 }

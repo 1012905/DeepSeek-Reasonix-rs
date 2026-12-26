@@ -218,3 +218,90 @@ async fn the_bound_runner_reports_the_counts_the_summary_renders_from() {
         "the read is the last run, not the first one"
     );
 }
+
+/// A v1-era config in the install directory: the half the boot entry leaves to
+/// the CLI, and the one only the bare rescue's producer runs.
+fn seed_legacy_config(home: &Path) {
+    std::fs::write(
+        home.join("reasonix.toml"),
+        "default_model = \"gw/gpt-5\"\nlanguage = \"zh\"\n",
+    )
+    .expect("legacy config");
+}
+
+/// With a v1-era config present, the config import's support-data half lands the
+/// legacy `sessions` tree before the store pass reads it, so the session count
+/// stays zero while the summary still names the config import.
+#[tokio::test]
+async fn the_bare_rescue_reports_the_config_import_the_boot_entry_never_runs() {
+    let _chain = ROOT_CHAIN.lock().await;
+    let scratch = Scratch::new();
+    seed_legacy_session(&scratch.legacy());
+    seed_legacy_config(&scratch.legacy());
+    let boot = launch(&scratch.cwd()).await;
+
+    let summary = boot.legacy_rescue.run_legacy_rescue();
+    assert_eq!(
+        (
+            summary.config_migrated,
+            summary.memory_imported,
+            summary.sessions_imported,
+            summary.warnings,
+        ),
+        (true, 2, 0, 0),
+        "config, memory, then sessions: {summary:?}"
+    );
+    assert_eq!(
+        summary.summary(),
+        "migration rescue complete: imported config/credentials and 2 memory file(s)"
+    );
+
+    let state = scratch.state();
+    assert!(
+        state.join("sessions/legacy-chat.jsonl").exists(),
+        "the transcript reached the store"
+    );
+    assert_eq!(
+        std::fs::read(state.join("REASONIX.md")).expect("landed note"),
+        b"legacy notes"
+    );
+    let report = boot
+        .legacy_rescue
+        .report()
+        .expect("the bare rescue records its counts for the read");
+    assert_eq!(report.declined, None);
+    assert_eq!(report.warnings(), 0, "{report:?}");
+    assert!(
+        boot.legacy_rescue
+            .run_legacy_rescue()
+            .summary()
+            .starts_with("migration rescue complete: no legacy data"),
+        "the second bare rescue moves nothing it already moved"
+    );
+}
+
+/// A v0.x-only install has no config to bring, so the bare rescue reports the
+/// memory and session halves alone.
+#[tokio::test]
+async fn the_bare_rescue_imports_a_v0_x_session_without_a_config_half() {
+    let _chain = ROOT_CHAIN.lock().await;
+    let scratch = Scratch::new();
+    seed_legacy_session(&scratch.legacy());
+    let boot = launch(&scratch.cwd()).await;
+
+    let summary = boot.legacy_rescue.run_legacy_rescue();
+    assert_eq!(
+        (
+            summary.config_migrated,
+            summary.memory_imported,
+            summary.sessions_imported,
+            summary.warnings,
+        ),
+        (false, 2, 1, 0),
+        "no legacy config to import: {summary:?}"
+    );
+    assert_eq!(
+        summary.summary(),
+        "migration rescue complete: imported 2 memory file(s) and 1 past session(s)"
+    );
+}
