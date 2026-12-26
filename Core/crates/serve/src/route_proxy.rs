@@ -127,6 +127,7 @@ mod tests {
         "/persona",
         "/ask-timeout",
         "/session-ref-settings",
+        "/session/tail",
         "/progress-watch",
         "/feedback-level-notices",
         "/settings-changed",
@@ -193,6 +194,8 @@ mod tests {
         "/workspace/preview/info",
         "/workspace/preview/content",
         "/workspace/image",
+        "/workspace/editor",
+        "/workspace/open-document",
         // The switch and the worktree machine (routes.go:112-115, commit.go:25).
         "/workspace",
         "/workspace/worktree-sources",

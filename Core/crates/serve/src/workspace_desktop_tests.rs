@@ -106,7 +106,7 @@ async fn the_two_document_arms_that_carry_a_param() {
         (status, json["code"].as_str()),
         (500, Some(refuse::DOCUMENT_LAUNCH_FAILED))
     );
-    assert_eq!(json["params"]["error"], "NotFound");
+    assert_eq!(json["params"]["error"], "entity not found");
 }
 
 /// Nothing usable was named, which is the body's fault rather than the file's:
