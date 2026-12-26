@@ -42,7 +42,10 @@ use crate::turns::TurnController;
 pub enum BranchAtError {
     /// The conversation cannot be cut at this point. `turn` is the one asked
     /// for, carried so the refusal names it without the caller re-deriving it.
-    Unavailable { turn: i64, reason: BranchUnavailable },
+    Unavailable {
+        turn: i64,
+        reason: BranchUnavailable,
+    },
     /// Go `ErrTurnRunning`: a turn owns the session and this cut would land
     /// inside it, or a background job of this session has not finished.
     TurnRunning,
@@ -122,9 +125,8 @@ impl TurnController {
         let bounds = store.as_ref().map_or_else(BTreeMap::new, |s| s.bounds());
         let src = self.session().snapshot();
         let tip = i64::try_from(src.len()).unwrap_or(i64::MAX);
-        let (_, end) = cut_of_turn(&bounds, turn, tip).map_err(|reason| {
-            BranchAtError::unavailable(turn, reason)
-        })?;
+        let (_, end) = cut_of_turn(&bounds, turn, tip)
+            .map_err(|reason| BranchAtError::unavailable(turn, reason))?;
         // The cut is durable before it is copied, so the branch cannot name a
         // transcript the source has not committed (Go orders it the same way).
         self.snapshot().map_err(BranchAtError::Persist)?;
@@ -166,10 +168,7 @@ impl TurnController {
         let index = usize::try_from(end).unwrap_or(src.len());
         let checkpoints = store.as_ref().map_or_else(Vec::new, |s| s.list());
         if !names_user_message(&bounds, &checkpoints, end, &src[index]) {
-            return Err(BranchAtError::unavailable(
-                turn,
-                BranchUnavailable::Stale,
-            ));
+            return Err(BranchAtError::unavailable(turn, BranchUnavailable::Stale));
         }
         create_branch_prefix(
             origin,

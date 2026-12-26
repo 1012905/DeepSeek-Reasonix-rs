@@ -44,9 +44,9 @@ pub(crate) use load::{
     load_session_messages_from_jsonl, load_session_messages_from_jsonl_keeping_decoded_tail,
 };
 pub use observer::{SessionPersistEvent, SessionPersistObserver};
+pub use recovery::inherit_compaction_state;
 pub(crate) use recovery::recovery_parent_stem;
 pub use recovery::{RecoveryBranchError, RecoveryBranchInfo, RecoveryBranchOptions};
-pub use recovery::inherit_compaction_state;
 pub(crate) use save::SessionSaveMode;
 pub use save::{LoadError, SaveError, WriteMessagesError};
 
