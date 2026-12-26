@@ -1,0 +1,21 @@
+.app { background: var(--page); }
+.main { background: var(--surface); }
+.panes { background: var(--surface); }
+:root[data-bg] .chrome { background: var(--bg-chrome-background, color-mix(in srgb, var(--page) 80%, transparent)); }
+.prefs-hd { background: var(--float); }
+.prefs-body { background: var(--float); }
+.prefs-nav { background: color-mix(in srgb, var(--page) 70%, var(--surface)); }
+.prefs-main { background: color-mix(in srgb, var(--page) 82%, var(--float)); }
+.grp:not(.ext-md-list .grp, [data-setting="market"]),
+.advset,
+.setting { background: color-mix(in srgb, var(--float) 90%, var(--surface)); border-color: var(--hair); }
+.sr-only,
+.studio-sr-label { padding: 0; }
+.pip[data-settled] { background: var(--ok); }
+.flow .opt { border: 1px solid var(--border); }
+.flow .opt-other { border-style: dashed; }
+.flow .call[data-prompt] > .c,
+.flow .call[data-prompt] > .c:has(.apv:not([data-sealed])) { padding: 0; border-radius: var(--r-md); }
+.activity-call-input,
+.activity-call-result,
+.flow .tool-disclosure .dif { border-color: var(--hair); }

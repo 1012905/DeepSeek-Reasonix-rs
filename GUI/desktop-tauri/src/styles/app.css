@@ -1072,7 +1072,6 @@
   .nest-ret { margin: 0 11px 10px; padding: 6px 0 6px 11px; border-left: 1px solid var(--border); font-size: var(--fs-ui); line-height: 1.6; color: var(--muted) }
   .enterbox[data-enter] .nest-ret { animation: m-card var(--t-card) var(--ease-out) both }
 
-  .pip[data-settled] { background: var(--ok) !important }
   .pip[data-failed] { background: var(--err) !important }
   .nest-ret b { color: var(--text); font-weight: var(--w-med) }
   .nest-ret code { font: var(--w-reg) var(--fs-ui) var(--mono); color: var(--text) }
