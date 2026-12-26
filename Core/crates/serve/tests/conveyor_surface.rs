@@ -132,7 +132,7 @@ fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
     let scratch = scratch(name);
     let home = scratch.path().join("home");
     std::fs::create_dir_all(&home).expect("create home");
-    let root = std::path::absolute(&scratch.path().join("ws")).expect("absolute workspace");
+    let root = std::path::absolute(scratch.path().join("ws")).expect("absolute workspace");
     std::fs::create_dir_all(&root).expect("create workspace");
     let binding = binding(&home);
     let config = binding.user_config_load_path();
@@ -277,7 +277,10 @@ async fn permissions_save_writes_and_answers_the_same_lists() {
     let (status, json) = call(&host.app, Method::POST, "/permissions", body).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["mode"], "allow");
-    assert_eq!(json["allow"], Value::Array(vec!["Bash(cargo check:*)".into()]));
+    assert_eq!(
+        json["allow"],
+        Value::Array(vec!["Bash(cargo check:*)".into()])
+    );
     assert_eq!(json["deny"], Value::Array(vec!["Bash(git push:*)".into()]));
 
     let written = std::fs::read_to_string(&host.config).expect("config reads");
@@ -286,7 +289,10 @@ async fn permissions_save_writes_and_answers_the_same_lists() {
 
     let (reread, again) = call(&host.app, Method::GET, "/permissions", "").await;
     assert_eq!(reread, StatusCode::OK, "{again}");
-    assert_eq!(again["allow"], json["allow"], "the answer and the file differ");
+    assert_eq!(
+        again["allow"], json["allow"],
+        "the answer and the file differ"
+    );
     assert_eq!(again["deny"], json["deny"]);
     assert_eq!(again["mode"], json["mode"]);
 }
@@ -356,7 +362,9 @@ async fn roles_read_answers_gos_field_set_with_one_row_per_role() {
     names.sort_unstable();
     assert_eq!(
         names,
-        vec!["decision", "guardian", "planner", "subagent", "title", "vision"],
+        vec![
+            "decision", "guardian", "planner", "subagent", "title", "vision"
+        ],
         "the role table is not the one config::roles owns: {json}"
     );
     assert_eq!(json["roles"]["planner"], "");
@@ -450,7 +458,11 @@ async fn role_assignment_writes_the_one_field_it_decides() {
 /// because the pane counts rows to decide whether to draw a clear button.
 #[tokio::test]
 async fn role_overrides_answer_a_list_even_when_empty() {
-    let host = surface("roles-overrides", "", HostGrants::NONE.allow_provider_edit());
+    let host = surface(
+        "roles-overrides",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
     let (status, json) = call(&host.app, Method::GET, "/roles/overrides", "").await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(

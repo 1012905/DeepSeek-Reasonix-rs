@@ -52,7 +52,10 @@ struct OutputQuery {
 /// answering a wrong method with the typed 405 envelope.
 pub(crate) fn jobs_routes(ctrl: Option<Arc<TurnController>>) -> Router {
     Router::new()
-        .route("/jobs/{job}/cancel", post(cancel_job).fallback(wrong_method))
+        .route(
+            "/jobs/{job}/cancel",
+            post(cancel_job).fallback(wrong_method),
+        )
         .route(
             "/jobs/{job}/output",
             get(read_output).fallback(wrong_method),

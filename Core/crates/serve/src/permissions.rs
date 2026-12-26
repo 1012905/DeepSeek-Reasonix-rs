@@ -142,10 +142,7 @@ fn rules_view(target: &PermissionsTarget) -> RulesView {
 fn rules_from(target: &PermissionsTarget, lists: PermissionLists, path: &Path) -> RulesView {
     let saved = SavedRules::from_lists(&lists.allow, &lists.ask, &lists.deny);
     let (granted, dormant) = match target.ctrl.as_ref() {
-        Some(ctrl) => (
-            ctrl.session_grants(),
-            ctrl.dormant_permission_rules(&saved),
-        ),
+        Some(ctrl) => (ctrl.session_grants(), ctrl.dormant_permission_rules(&saved)),
         None => (Vec::new(), Vec::new()),
     };
     let (remembered, remembered_path, remembered_error_code) = remembered(target);
@@ -190,7 +187,7 @@ async fn save_rules(State(target): State<PermissionsTarget>, request: Request) -
     };
     let outcome = tokio::task::spawn_blocking(move || apply_rules(&target, &body)).await;
     match outcome {
-        Ok(Ok(response)) | Ok(Err(response)) => response,
+        Ok(response) => response,
         Err(err) => {
             tracing::warn!("serve: permission rules save task ended: {err}");
             read_failed()
@@ -202,15 +199,21 @@ async fn save_rules(State(target): State<PermissionsTarget>, request: Request) -
 /// validated against this runtime's registry before it is written, then the
 /// atomic save. A client without the grant is turned away by the gate middleware
 /// before it reaches here.
-fn apply_rules(target: &PermissionsTarget, body: &ListsBody) -> Result<Response, Response> {
-    let vocabulary = runtime_vocabulary(target).ok_or_else(no_runtime)?;
+fn apply_rules(target: &PermissionsTarget, body: &ListsBody) -> Response {
+    write_rules(target, body).unwrap_or_else(|refused| *refused)
+}
+
+/// A refusal is a finished response, so it travels boxed: `Response` is wide
+/// enough that an unboxed `Result` trips `result_large_err`.
+fn write_rules(target: &PermissionsTarget, body: &ListsBody) -> Result<Response, Box<Response>> {
+    let vocabulary = runtime_vocabulary(target).ok_or_else(|| Box::new(no_runtime()))?;
     let (path, binding) = target.appearance.config_target();
     let _guard = target.appearance.write_lock();
     let mut config = Config::load_for_edit(path);
     let saved = PermissionLists::from_config(&config);
     config
         .set_permission_mode(&body.mode)
-        .map_err(|error| rejected(&error))?;
+        .map_err(|error| Box::new(rejected(&error)))?;
     config.permissions.allow = Vec::new();
     config.permissions.ask = Vec::new();
     config.permissions.deny = Vec::new();
@@ -226,11 +229,11 @@ fn apply_rules(target: &PermissionsTarget, body: &ListsBody) -> Result<Response,
             if !saved_holds(&saved, list, rule) {
                 vocabulary
                     .check(list, rule)
-                    .map_err(|unknown| rule_unknown(&unknown))?;
+                    .map_err(|unknown| Box::new(rule_unknown(&unknown)))?;
             }
             config
                 .add_permission_rule(list, rule)
-                .map_err(|error| rejected(&error))?;
+                .map_err(|error| Box::new(rejected(&error)))?;
         }
     }
     if let Some(ask_external) = body.ask_on_external_origin {
@@ -238,7 +241,7 @@ fn apply_rules(target: &PermissionsTarget, body: &ListsBody) -> Result<Response,
     }
     config
         .save_to_in(binding, path)
-        .map_err(|error| refuse::save_refusal(refuse::PERMISSIONS_REJECTED, &error))?;
+        .map_err(|error| Box::new(refuse::save_refusal(refuse::PERMISSIONS_REJECTED, &error)))?;
     Ok(write_json(&rules_from(
         target,
         PermissionLists::from_config(&config),
@@ -249,7 +252,10 @@ fn apply_rules(target: &PermissionsTarget, body: &ListsBody) -> Result<Response,
 /// A rule naming an unregistered tool is refused from the file, so the walk
 /// needs the live registry; a runtime with no turn group cannot judge one.
 fn runtime_vocabulary(target: &PermissionsTarget) -> Option<Vocabulary> {
-    target.ctrl.as_ref().map(|ctrl| ctrl.permission_vocabulary())
+    target
+        .ctrl
+        .as_ref()
+        .map(|ctrl| ctrl.permission_vocabulary())
 }
 
 /// Go's `slices.Contains(saved.of(list), rule)`: a rule the file already holds is
@@ -310,5 +316,8 @@ fn no_runtime() -> Response {
 }
 
 fn read_failed() -> Response {
-    refuse::http_error(StatusCode::INTERNAL_SERVER_ERROR, "permissions could not be read")
+    refuse::http_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "permissions could not be read",
+    )
 }

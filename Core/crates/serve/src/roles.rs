@@ -64,7 +64,10 @@ pub(crate) fn roles_routes(
             "/roles",
             get(read_roles).post(assign_role).fallback(wrong_method),
         )
-        .route("/roles/overrides", get(read_overrides).fallback(wrong_method))
+        .route(
+            "/roles/overrides",
+            get(read_overrides).fallback(wrong_method),
+        )
         .route(
             "/roles/overrides/clear",
             post(clear_override).fallback(wrong_method),
