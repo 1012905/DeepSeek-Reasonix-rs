@@ -121,10 +121,19 @@ fn transcript() -> Vec<Message> {
 /// `undoRewind` against.
 fn landed_rewind(
     tag: &str,
-) -> (tempfile::TempDir, Arc<TurnController>, Arc<RecordingSink>, String) {
+) -> (
+    tempfile::TempDir,
+    Arc<TurnController>,
+    Arc<RecordingSink>,
+    String,
+) {
     let dir = tempdir(tag);
     let sink = RecordingSink::new();
-    let ctrl = controller("http://127.0.0.1:1", &dir.path().to_string_lossy(), sink.clone());
+    let ctrl = controller(
+        "http://127.0.0.1:1",
+        &dir.path().to_string_lossy(),
+        sink.clone(),
+    );
     for message in transcript() {
         ctrl.session().add(message);
     }
@@ -137,7 +146,11 @@ fn landed_rewind(
         .expect("preview");
     let result = ctrl.rewind_commit(&plan.plan_id).expect("commit");
     assert!(result.ok && result.undo_available, "{result:?}");
-    assert_eq!(texts(&ctrl), vec!["the first ask"], "the rewind cut the tail");
+    assert_eq!(
+        texts(&ctrl),
+        vec!["the first ask"],
+        "the rewind cut the tail"
+    );
     (dir, ctrl, sink, result.transaction_id)
 }
 
@@ -203,7 +216,12 @@ fn replaying_the_same_undo_is_refused_and_changes_nothing() {
     let refusal = ctrl
         .rewind_undo(&transaction_id)
         .expect_err("an offer that was consumed is not live");
-    assert_eq!(refusal, RewindCommitRefusal::UndoNotAvailable { transaction_id: transaction_id.clone() });
+    assert_eq!(
+        refusal,
+        RewindCommitRefusal::UndoNotAvailable {
+            transaction_id: transaction_id.clone()
+        }
+    );
     assert_eq!(
         texts(&ctrl),
         after_undo,
@@ -225,7 +243,9 @@ fn replaying_the_same_undo_is_refused_and_changes_nothing() {
 fn a_newer_checkpoint_turn_invalidates_the_offer_by_identity() {
     let (_dir, ctrl, _sink, transaction_id) = landed_rewind("turn");
     let store = ctrl.checkpoint_store().expect("store");
-    store.begin(1, "the turn after the rewind", 2).expect("begin");
+    store
+        .begin(1, "the turn after the rewind", 2)
+        .expect("begin");
     ctrl.session().add(user("what the newer turn added"));
 
     let refusal = ctrl

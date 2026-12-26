@@ -241,7 +241,10 @@ fn landed_rewind(hub: &Hub) -> (String, Vec<String>) {
         .expect("preview");
     let landed = ctrl.rewind_commit(&plan.plan_id).expect("commit");
     assert!(landed.ok && landed.undo_available, "{landed:?}");
-    (landed.transaction_id, conversation.iter().map(|c| c.1.to_owned()).collect())
+    (
+        landed.transaction_id,
+        conversation.iter().map(|c| c.1.to_owned()).collect(),
+    )
 }
 
 /// The runtime's conversation, without the system message it always carries.
