@@ -181,6 +181,11 @@ pub(crate) fn apply_selected_model(
     spec.reasoning_protocol = entry.reasoning_protocol.clone();
     spec.supported_efforts = entry.supported_efforts.clone();
     let descriptor = reasonix_serve::provider_meta::descriptor_for(&entry, &selected);
+    // The window machine reads the entry's declared capacity and the agent's
+    // share through the same boundary the endpoint crosses (Go
+    // `build.go:530-531`); an undeclared entry stays 0, not a disabled fold.
+    spec.context_window = entry.context_window.max(0);
+    spec.compact_ratio = config.agent.compact_ratio;
     spec.answers = reasonix_serve::provider_meta::answers_for_kind(&entry.kind);
     spec.pricing = reasonix_serve::provider_meta::rate_card_for(&descriptor);
     if !entry.base_url.trim().is_empty() {

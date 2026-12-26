@@ -12,6 +12,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use reasonix_safety::sandbox::{Shell, ShellKind};
+
 use crate::abi::{CallContext, Capability, CapabilitySet, Tool, ToolResult};
 use crate::assembly;
 use crate::builtin;
@@ -143,6 +145,181 @@ pub struct MemoryToolPolicy {
     pub proactive: MemoryProactiveMode,
 }
 
+/// The launch's `[tools.shell]` pin and the host facts its resolution needs,
+/// handed to the bash tool constructor (Go boot's `ShellDiscovery` at
+/// `build.go:284-304`, resolved by `session/control/shell.go:59`). Plain data
+/// throughout: the composition root fills it without naming the sandbox types.
+#[derive(Clone)]
+pub struct ShellPin {
+    /// "auto", "bash", "powershell" or "pwsh"; the stored word, lowercased.
+    pub prefer: String,
+    /// The pinned executable; empty leaves the candidates to speak.
+    pub path: String,
+    /// Launcher arguments for `path` (wsl.exe -d <distro> -- /bin/bash).
+    pub args: Vec<String>,
+    /// One entry per interpreter the machine has, best first (Go
+    /// `DetectShells`).
+    pub candidates: Vec<ShellCandidate>,
+    /// Whether a bash at a path starts inside the session's OS sandbox
+    /// (Go `BashConfine`); `None` asks nothing of a candidate.
+    pub confine: Option<ShellConfine>,
+}
+
+/// One detected interpreter: the kind tag the machine's listing carries
+/// ("bash", "pwsh", "powershell"), its executable, and launcher arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellCandidate {
+    pub kind: String,
+    pub path: String,
+    pub args: Vec<String>,
+}
+
+/// The sandbox's question about one bash path (Go `sandbox.BashConfine`).
+pub type ShellConfine = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+impl std::fmt::Debug for ShellPin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ShellPin")
+            .field("prefer", &self.prefer)
+            .field("path", &self.path)
+            .field("args", &self.args)
+            .field("candidates", &self.candidates)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ShellPin {
+    /// Go `ShellDiscovery.Resolve` (`shell_discovery.go:40`): launcher args
+    /// bind ahead of `prefer`, then `prefer` names the family; a pin nothing
+    /// here satisfies leaves the tool's lazy host detection answering (the
+    /// `None` arms, where Go falls through to `h.auto`).
+    pub fn resolve(&self) -> Option<Shell> {
+        let prefer = self.prefer.trim().to_ascii_lowercase();
+        if !self.args.is_empty() {
+            return self.launcher(&prefer);
+        }
+        match prefer.as_str() {
+            "bash" => self.bash(),
+            "powershell" => self.powershell(true),
+            "pwsh" => self.powershell(false),
+            // "", "auto" and unknown words auto-detect in Go's switch, and
+            // the auto arm reads no path (`sandbox/shell.go:288`), so `None`
+            // is that.
+            _ => None,
+        }
+    }
+
+    /// The no-launch subset of Go `checkLauncherSettings`
+    /// (`sandbox/shell_launcher.go:117`): the launcher argv is a Windows fact,
+    /// needs `prefer = bash`, an absolute local path and single-line args; the
+    /// launch proof and WSL drive scan stay on Go's probe-budget side.
+    fn launcher(&self, prefer: &str) -> Option<Shell> {
+        if !cfg!(windows) || prefer != "bash" {
+            return None;
+        }
+        if !is_local_absolute(&self.path) {
+            return None;
+        }
+        if self
+            .args
+            .iter()
+            .any(|arg| arg.is_empty() || arg.contains(['\0', '\r', '\n']))
+        {
+            return None;
+        }
+        Some(Shell {
+            kind: ShellKind::Bash,
+            path: self.path.clone(),
+            launcher_args: self.args.join("\0"),
+            ..Shell::default()
+        })
+    }
+
+    /// Go `resolveOn`'s bash arm (`sandbox/shell.go:290`): the pinned path when it
+    /// launches from here and the sandbox admits it, else an admitted
+    /// detected bash; Go's run probe has no counterpart, so the pin is
+    /// held to the file facts.
+    fn bash(&self) -> Option<Shell> {
+        let path = self.path.trim();
+        if !path.is_empty() && is_launchable(path) && self.confined(path) {
+            return Some(Shell {
+                kind: ShellKind::Bash,
+                path: path.to_owned(),
+                ..Shell::default()
+            });
+        }
+        self.candidates
+            .iter()
+            .find(|c| c.kind == "bash" && self.confined(&c.path))
+            .map(candidate_shell)
+    }
+
+    /// Go `resolveOn`'s PowerShell arm (`sandbox/shell.go:301`): confine is a bash
+    /// question, and the candidate order is pwsh first unless `prefer`
+    /// named the legacy shell; Go also launch-proves the pinned path.
+    fn powershell(&self, legacy_first: bool) -> Option<Shell> {
+        let path = self.path.trim();
+        if !path.is_empty() && is_launchable(path) {
+            return Some(Shell {
+                kind: ShellKind::PowerShell,
+                path: path.to_owned(),
+                ..Shell::default()
+            });
+        }
+        let want = if legacy_first { "powershell" } else { "pwsh" };
+        let other = if legacy_first { "pwsh" } else { "powershell" };
+        self.candidates
+            .iter()
+            .find(|c| c.kind == want)
+            .or_else(|| self.candidates.iter().find(|c| c.kind == other))
+            .map(candidate_shell)
+    }
+
+    /// Go `confinedAt` (`shell_discovery.go:254`): no filter asks nothing of
+    /// a candidate.
+    fn confined(&self, path: &str) -> bool {
+        self.confine.as_ref().is_none_or(|admits| admits(path))
+    }
+}
+
+/// A pinned interpreter is a file that sits at an absolute local place (Go
+/// `fileExists` + `shellLaunchPlace`); a bare name is not a pin, and network
+/// shares and device namespaces answer to the spelling alone.
+fn is_launchable(path: &str) -> bool {
+    if !std::path::Path::new(path).is_file() {
+        return false;
+    }
+    if cfg!(windows) {
+        return is_local_absolute(path);
+    }
+    true
+}
+
+fn is_local_absolute(path: &str) -> bool {
+    let b = path.as_bytes();
+    let device = b.len() >= 4 && b[0] == b'\\' && b[1] == b'?' && b[2] == b'?' && b[3] == b'\\';
+    let unc = b.len() >= 2 && b[0] == b'\\' && b[1] == b'\\';
+    let drive = b.len() >= 6 && b[4].is_ascii_alphabetic() && b[5] == b':';
+    if (device || unc) && !drive {
+        return false;
+    }
+    std::path::Path::new(path).is_absolute()
+}
+
+fn candidate_shell(candidate: &ShellCandidate) -> Shell {
+    let kind = match candidate.kind.as_str() {
+        "powershell" | "pwsh" => ShellKind::PowerShell,
+        _ => ShellKind::Bash,
+    };
+    Shell {
+        kind,
+        path: candidate.path.clone(),
+        launcher_args: candidate.args.join("\0"),
+        ..Shell::default()
+    }
+}
+
 /// The construction inputs the assembly needs beyond the frozen table.
 #[derive(Clone)]
 pub struct WireEnv {
@@ -178,6 +355,10 @@ pub struct WireEnv {
     /// falls back to the built-in host cap rather than running without a
     /// deadline.
     pub bash_timeout: Duration,
+    /// The stored `[tools.shell]` pin bound onto the bash tool (Go boot's
+    /// `resolveShellWithNotice` outcome). `None` keeps the tool's lazy host
+    /// detection answering.
+    pub shell_pin: Option<ShellPin>,
     /// Execution authority the host applies to every MCP adapter (permission,
     /// sandbox and safety gates, Go `bindMCPRuntime`). Applied at assembly,
     /// so adapters registered through [`register_external_tools`],
@@ -214,6 +395,7 @@ impl Default for WireEnv {
             managed_config: None,
             session_temp: None,
             bash_timeout: Duration::ZERO,
+            shell_pin: None,
             mcp_execution_authority: None,
             delegation_runner: None,
             subagent_store: None,
@@ -238,6 +420,7 @@ impl std::fmt::Debug for WireEnv {
             .field("managed_config", &self.managed_config.is_some())
             .field("session_temp", &self.session_temp.is_some())
             .field("bash_timeout", &self.bash_timeout)
+            .field("shell_pin", &self.shell_pin)
             .field(
                 "mcp_execution_authority",
                 &self.mcp_execution_authority.is_some(),
@@ -264,6 +447,13 @@ impl WireEnv {
     /// on; `Some(false)` opts out of the shared changed-file record.
     pub fn with_changed_files_protected(mut self, protect: Option<bool>) -> Self {
         self.protect_views = protect.unwrap_or(true);
+        self
+    }
+
+    /// Binds the stored `[tools.shell]` pin (Go `boot` resolving
+    /// `ShellDiscovery` before the shell tool is constructed).
+    pub fn with_shell_pin(mut self, pin: ShellPin) -> Self {
+        self.shell_pin = Some(pin);
         self
     }
 
@@ -356,6 +546,7 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
                 guard: env.session_guard.clone(),
                 work_dir: env.workspace_root.clone(),
                 timeout: env.resolved_bash_timeout(),
+                shell: env.shell_pin.as_ref().and_then(ShellPin::resolve),
                 ..builtin::BashTool::default()
             }));
             tools.push(Arc::new(builtin::ctxfold::CompressTool));
@@ -1055,5 +1246,183 @@ mod extension_wiring_tests {
                     .iter()
                     .any(|n| n.starts_with("ext__acme__"))
         );
+    }
+}
+
+#[cfg(test)]
+mod shell_pin_tests {
+    use super::*;
+
+    fn candidate(kind: &str, path: &str) -> ShellCandidate {
+        ShellCandidate {
+            kind: kind.to_owned(),
+            path: path.to_owned(),
+            args: Vec::new(),
+        }
+    }
+
+    fn pin(prefer: &str) -> ShellPin {
+        ShellPin {
+            prefer: prefer.to_owned(),
+            path: String::new(),
+            args: Vec::new(),
+            candidates: Vec::new(),
+            confine: None,
+        }
+    }
+
+    fn this_executable() -> String {
+        std::env::current_exe()
+            .expect("the test binary is a real absolute local file")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn a_pinned_bash_path_survives_into_the_assembled_tool() {
+        let exe = this_executable();
+        let env = WireEnv::default().with_shell_pin(ShellPin {
+            path: exe.clone(),
+            ..pin("bash")
+        });
+        let registry = assemble_registry_with_env(&env);
+        let bash = registry.get("bash").expect("bash registered");
+        let tool = bash
+            .as_any()
+            .downcast_ref::<builtin::BashTool>()
+            .expect("the bash card is the concrete tool");
+        let bound = tool.shell.as_ref().expect("the pin lands on the tool");
+        assert_eq!(bound.kind, ShellKind::Bash);
+        assert_eq!(bound.path, exe);
+    }
+
+    #[test]
+    fn an_unusable_bash_pin_falls_to_a_detected_bash() {
+        let exe = this_executable();
+        let resolved = ShellPin {
+            path: "not-a-shell".to_owned(),
+            candidates: vec![candidate("bash", &exe)],
+            ..pin("bash")
+        }
+        .resolve()
+        .expect("a detected bash answers the pin");
+        assert_eq!(resolved.path, exe);
+        assert_eq!(resolved.kind, ShellKind::Bash);
+    }
+
+    #[test]
+    fn the_confine_filter_passes_over_bashes_it_refuses() {
+        let exe = this_executable();
+        let keep = "/opt/detected/bin/bash".to_owned();
+        let admit_only = keep.clone();
+        let resolved = ShellPin {
+            path: exe.clone(),
+            candidates: vec![candidate("bash", &keep)],
+            confine: Some(Arc::new(move |path: &str| path == admit_only)),
+            ..pin("bash")
+        }
+        .resolve()
+        .expect("the admitted candidate answers, not the refused pin");
+        assert_eq!(resolved.path, keep);
+        let none_admitted = ShellPin {
+            confine: Some(Arc::new(|_| false)),
+            ..resolved_none_shape(&exe)
+        }
+        .resolve();
+        assert!(none_admitted.is_none(), "a refused pin falls to lazy auto");
+    }
+
+    fn resolved_none_shape(exe: &str) -> ShellPin {
+        ShellPin {
+            path: exe.to_owned(),
+            candidates: vec![candidate("bash", "/opt/detected/bin/bash")],
+            ..pin("bash")
+        }
+    }
+
+    #[test]
+    fn powershell_candidates_order_by_the_named_word() {
+        let legacy = candidate("powershell", "C:\\win\\powershell.exe");
+        let modern = candidate("pwsh", "/opt/pwsh");
+        let candidates = vec![legacy.clone(), modern.clone()];
+        assert_eq!(
+            ShellPin {
+                candidates: candidates.clone(),
+                ..pin("pwsh")
+            }
+            .resolve()
+            .expect("a PowerShell candidate answers")
+            .path,
+            modern.path
+        );
+        assert_eq!(
+            ShellPin {
+                candidates: candidates.clone(),
+                ..pin("powershell")
+            }
+            .resolve()
+            .expect("a PowerShell candidate answers")
+            .path,
+            legacy.path
+        );
+        // Go's h.powerShell tries the list in order, so a machine with only
+        // one of them answers even when `prefer` named the other.
+        assert_eq!(
+            ShellPin {
+                candidates: vec![modern],
+                ..pin("powershell")
+            }
+            .resolve()
+            .expect("the only PowerShell row answers")
+            .kind,
+            ShellKind::PowerShell
+        );
+    }
+
+    #[test]
+    fn auto_and_unknown_pins_leave_detection_to_the_tool() {
+        let exe = this_executable();
+        for prefer in ["", "auto", "zsh"] {
+            let resolved = ShellPin {
+                path: exe.clone(),
+                candidates: vec![candidate("bash", &exe)],
+                ..pin(prefer)
+            }
+            .resolve();
+            assert!(
+                resolved.is_none(),
+                "prefer={prefer:?} reads no path (Go's auto arm)"
+            );
+        }
+    }
+
+    #[test]
+    fn launcher_arguments_only_bind_a_bash_launcher() {
+        let exe = this_executable();
+        let multiline = ShellPin {
+            args: vec![String::from("-d\nx")],
+            path: exe.clone(),
+            ..pin("bash")
+        }
+        .resolve();
+        assert!(multiline.is_none(), "a line break is not launcher argv");
+        let wrong_prefer = ShellPin {
+            args: vec![String::from("-d")],
+            path: exe.clone(),
+            ..pin("pwsh")
+        }
+        .resolve();
+        assert!(wrong_prefer.is_none(), "launchers are a bash fact");
+        if cfg!(windows) {
+            let bound = ShellPin {
+                args: vec![String::from("-d"), String::from("Ubuntu")],
+                path: exe,
+                ..pin("bash")
+            }
+            .resolve()
+            .expect("an absolute local launcher binds");
+            assert_eq!(bound.launcher_args, "-d\0Ubuntu");
+            assert_eq!(bound.kind, ShellKind::Bash);
+        }
     }
 }

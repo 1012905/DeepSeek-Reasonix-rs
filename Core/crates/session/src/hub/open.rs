@@ -115,6 +115,14 @@ pub struct RuntimeSpec {
     /// assembled bash tool falls back to the built-in host cap instead of
     /// running without a deadline.
     pub bash_timeout: Duration,
+    /// The model's declared context window (Go `build.go:530`), carried so
+    /// the launch installs a window the read models answer for. 0 = undeclared.
+    pub context_window: i64,
+    /// The config-normalized `[agent] compact_ratio` (Go `build.go:531`).
+    pub compact_ratio: f64,
+    /// The stored `[tools.shell]` pin (Go boot's `ShellDiscovery` facts).
+    /// `None` keeps the bash tool on lazy host detection.
+    pub shell_pin: Option<reasonix_tools::wiring::ShellPin>,
     /// `[sandbox] allow_write` roots the session-data guard honors as the
     /// sanctioned escape hatch (Go `cfg.AllowWriteRoots()`).
     pub allow_write_roots: Vec<String>,
@@ -181,6 +189,9 @@ impl Default for RuntimeSpec {
             memory_options: MemoryRuntimeOptions::default(),
             changed_files_protected: true,
             bash_timeout: Duration::ZERO,
+            context_window: 0,
+            compact_ratio: 0.0,
+            shell_pin: None,
             allow_write_roots: Vec::new(),
             external_tools: Vec::new(),
             mcp_bindings: Vec::new(),
@@ -441,6 +452,7 @@ impl Hub {
             &spec.allow_write_roots,
             spec.changed_files_protected,
             spec.bash_timeout,
+            spec.shell_pin.clone(),
             &spec.mcp_bindings,
             &spec.mcp_dispatch,
             &spec.external_tools,
@@ -455,6 +467,8 @@ impl Hub {
                 model_ref: model.clone(),
                 system_prompt: spec.system_prompt.clone(),
                 pricing: spec.pricing,
+                context_window: spec.context_window,
+                compact_ratio: spec.compact_ratio,
                 ..AgentConfig::default()
             },
             provider: provider.clone(),
@@ -765,6 +779,7 @@ fn open_registry(
     allow_write_roots: &[String],
     protect_views: bool,
     bash_timeout: Duration,
+    shell_pin: Option<reasonix_tools::wiring::ShellPin>,
     mcp_bindings: &[reasonix_tools::wiring::McpServerBinding],
     mcp_dispatch: &crate::seams::McpDispatchPort,
     external_tools: &[ExternalToolDescriptor],
@@ -789,6 +804,7 @@ fn open_registry(
         read_roots: Vec::new(),
         session_guard: Some(guard),
         bash_timeout,
+        shell_pin,
         delegation_runner: Some(delegation.clone()),
         subagent_store: Some(delegation),
         web_host: web.host.clone(),

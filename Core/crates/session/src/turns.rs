@@ -21,6 +21,7 @@ use reasonix_agent::commitmsg::CommitDrafter;
 use reasonix_agent::config::AgentConfig;
 use reasonix_agent::seams::{HostContext, MutationObserverSeam, SteerInbox, TranscriptSaver};
 use reasonix_agent::sink::Sink;
+use reasonix_agent::window::{Window, WindowConfig};
 use reasonix_agent::{Agent, TurnError};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
@@ -303,6 +304,34 @@ pub struct TurnController {
     jobs: Mutex<crate::seams::JobTablePort>,
 }
 
+/// The context-window machine one launch carries (Go: the `window()` the
+/// loop always reaches; `build.go:530-531` feeds it the declared window and
+/// ratio). Its base bytes mirror the agent config so both request arms of
+/// `Agent::prepare_request` compose the same request shape.
+fn launch_window(
+    config: &AgentConfig,
+    workspace_root: &str,
+    session: Arc<Session>,
+    registry: Arc<Registry>,
+    sink: Arc<dyn Sink>,
+) -> Arc<Window> {
+    Arc::new(Window::new(
+        WindowConfig {
+            context_window: config.context_window,
+            compact_ratio: config.compact_ratio,
+            max_output_tokens: config.max_tokens,
+            temperature: config.temperature,
+            system_prompt: config.system_prompt.clone(),
+            workspace_id: workspace_root.to_owned(),
+            model_ref: config.model_ref.clone(),
+            ..WindowConfig::default()
+        },
+        session,
+        registry,
+        sink,
+    ))
+}
+
 impl TurnController {
     /// Builds the controller and its agent, binding the seams the turn
     /// group owns (Go `NewController`: `SetAdmissionSaver`, the steer
@@ -334,6 +363,13 @@ impl TurnController {
         // at the one sink every tool event passes through.
         let todos = Arc::new(crate::todo_state::TodoTracker::new());
         let sink: Arc<dyn Sink> = Arc::new(crate::todo_state::TodoSink::new(sink, todos.clone()));
+        let window = launch_window(
+            &config,
+            &workspace_root,
+            session.clone(),
+            registry.clone(),
+            sink.clone(),
+        );
         let agent = Arc::new(Agent::new(
             config,
             provider,
@@ -341,6 +377,7 @@ impl TurnController {
             session.clone(),
             sink.clone(),
         ));
+        agent.set_window(window);
         let steer = Arc::new(MemorySteerInbox::default());
         agent.set_steer_inbox(steer.clone());
         let approval_policy = policy;
@@ -1602,6 +1639,11 @@ impl TurnController {
     /// `SetSessionPath`, the fresh-pin half of `Resume`).
     pub fn set_session_path(&self, path: &str) {
         *self.session_path.lock().expect("path lock") = path.to_owned();
+        // The window binds projection persistence to the same transcript
+        // (Go `sess.path`), so a fold the later wave commits lands beside it.
+        if let Some(window) = self.agent.window() {
+            window.set_session_path(path);
+        }
     }
 
     /// Resumes an existing on-disk transcript into this controller's
@@ -1629,6 +1671,11 @@ impl TurnController {
         let messages = loaded.snapshot();
         if !messages.is_empty() {
             self.session.replace(messages);
+            // A carried-over window state must not answer for history this
+            // transcript never had (Go `windowState.reset` on resume).
+            if let Some(window) = self.agent.window() {
+                window.reset();
+            }
         }
         // Go `rebuildTodoState` rebuilds the canonical list from the loaded
         // tool calls and their successful results, so `/todos` after a resume

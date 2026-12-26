@@ -51,6 +51,7 @@ pub use reasonix_tools::registry::{
 };
 pub use reasonix_tools::wiring::{
     McpServerBinding, McpServerTool, MemoryMode, MemoryProactiveMode, MemoryToolPolicy,
+    ShellCandidate, ShellConfine, ShellPin,
 };
 
 /// Paths the hub reads. Go resolves them through `config.Roots()`; explicit
