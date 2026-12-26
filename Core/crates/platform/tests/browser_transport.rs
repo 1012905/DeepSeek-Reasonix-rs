@@ -723,6 +723,55 @@ fn a_peer_that_vanishes_ends_the_read_and_the_write() {
     server.join().expect("browser side");
 }
 
+/// A sink that accepts every byte, so a `write`'s outcome is a pure function of the
+/// transport's own state and never of an OS socket buffer — the macOS/Linux case.
+struct Accepts;
+
+impl Write for Accepts {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A source that reports EOF at once — a peer that has already hung up.
+struct HungUp;
+
+impl Read for HungUp {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        Ok(0)
+    }
+}
+
+/// The same guarantee as [`a_peer_that_vanishes_ends_the_read_and_the_write`], but
+/// pinned without RST timing: once a read observes the end, the next `write` fails
+/// from the transport's state. A sink that buffers the bytes is exactly the trunk-red
+/// OS condition, reproduced deterministically on any host.
+#[test]
+fn a_write_after_an_observed_end_fails_without_trusting_the_socket() {
+    let transport = StreamTransport::new(HungUp, Accepts);
+    assert_eq!(
+        transport.read().expect_err("the peer hung up"),
+        BrowserError::Closed
+    );
+    let written = transport
+        .write(b"{\"id\":2,\"method\":\"Browser.close\"}")
+        .expect_err("a sink that buffers nothing is not a delivery");
+    assert!(
+        matches!(written, BrowserError::WriteFailed { .. }),
+        "a write after the end reads as {written:?}"
+    );
+    // `read` after the end stays `Closed`, and `close` after it stays success.
+    assert_eq!(
+        transport.read().expect_err("still ended"),
+        BrowserError::Closed
+    );
+    transport.close().expect("close after the end");
+}
+
 /// `close` is the call that wakes a blocked reader, which is what a shutdown
 /// sequence needs.
 #[test]
