@@ -15,10 +15,12 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use reasonix_session::controller::Controller;
 use reasonix_session::turns::TurnController;
+use reasonix_tools::builtin::jobs::View;
 
 use crate::router::write_json;
 
@@ -197,9 +199,11 @@ async fn runtime_status(State(ctrl): State<Option<Arc<TurnController>>>) -> Resp
     write_json(&snapshot_of(&ctrl).body())
 }
 
-/// The kernel-owned half of the snapshot. The settings, usage, jobs and tariff
-/// families are their owners' rows; they stay absent here.
+/// The kernel-owned half of the snapshot. Settings, usage and tariff are their
+/// owners' rows and stay absent here; the job arrays are the bound table's reads,
+/// each written only where that surface has a row.
 fn snapshot_of(ctrl: &Arc<TurnController>) -> StatusSnapshot {
+    let (jobs, ended_jobs) = job_arrays(ctrl);
     StatusSnapshot {
         label: ctrl.label().to_owned(),
         turn_in_flight: ctrl.turn_in_flight(),
@@ -207,8 +211,70 @@ fn snapshot_of(ctrl: &Arc<TurnController>) -> StatusSnapshot {
         cwd: ctrl.session_dir(),
         workspace_root: ctrl.workspace_root(),
         session_path: ctrl.session_path(),
+        jobs,
+        ended_jobs,
         ..StatusSnapshot::default()
     }
+}
+
+/// Go `jobs.View` in the names `port/session.ts`'s `JobEntry` reads: the four
+/// `omitempty` names are absent rather than empty, and the five that always
+/// travel are always written.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JobRow {
+    id: String,
+    kind: String,
+    label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    description: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    detail: String,
+    status: &'static str,
+    started_at: i64,
+    /// Go's stamp is a plain int64 with `omitempty`, so an unset one is absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ended_at: Option<i64>,
+    /// Go's pointer keeps a recorded zero distinct from no answer at all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    tail: String,
+}
+
+impl JobRow {
+    fn new(view: &View) -> Self {
+        Self {
+            id: view.id.clone(),
+            kind: view.kind.clone(),
+            label: view.label.clone(),
+            description: view.description.clone(),
+            detail: view.detail.clone(),
+            status: view.status.as_str(),
+            started_at: view.started_at,
+            ended_at: view.ended_at.filter(|stamp| *stamp != 0),
+            exit_code: view.exit_code,
+            tail: view.tail.clone(),
+        }
+    }
+}
+
+/// The two arrays Go's `status` handler reads off `ctl().Jobs()` and
+/// `ctl().EndedJobs()`: the runtime's own table scoped to its transcript's
+/// branch, with an empty surface written as no key at all. A table the host
+/// never bound is the same absence, not an empty list.
+fn job_arrays(ctrl: &Arc<TurnController>) -> (Option<Value>, Option<Value>) {
+    let Some(table) = ctrl.job_table() else {
+        return (None, None);
+    };
+    let session = reasonix_state::sessionstore::branch::branch_id(&ctrl.session_path());
+    let rows = |views: Vec<View>| {
+        (!views.is_empty()).then(|| json!(views.iter().map(JobRow::new).collect::<Vec<_>>()))
+    };
+    (
+        rows(table.running_for_session(&session)),
+        rows(table.ended_for_session(&session)),
+    )
 }
 
 #[cfg(test)]
