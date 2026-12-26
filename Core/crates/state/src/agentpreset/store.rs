@@ -164,15 +164,32 @@ impl Store {
     /// Go `Default`: the workspace's chosen preset, else the global one.
     pub fn default_id(&self) -> Result<String, PresetError> {
         let preferences = self.preferences()?;
-        let workspace = self
-            .workspace
-            .as_deref()
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match preferences.workspaces.get(&workspace) {
+        match preferences.workspaces.get(&self.workspace_key()) {
             Some(id) if !id.is_empty() => Ok(id.clone()),
             _ => Ok(preferences.default),
         }
+    }
+
+    /// Go `SetDefault` (catalog.go:104): the identity has to answer before the
+    /// choice is recorded, and a project preset is only ever one workspace's
+    /// default — never the global one, and never without a workspace bound.
+    pub fn set_default(&self, id: &str, workspace: bool) -> Result<(), PresetError> {
+        self.get(id)?;
+        if (!workspace && id.starts_with("project:")) || (workspace && !self.has_workspace()) {
+            return Err(PresetError::declaration_invalid());
+        }
+        let path = self.user_directory().join("settings.json");
+        let _guard = lock_at(&lock_sibling(&path))?;
+        let mut preferences = self.preferences()?;
+        if workspace {
+            preferences
+                .workspaces
+                .insert(self.workspace_key(), id.to_owned());
+        } else {
+            preferences.default = id.to_owned();
+            preferences.default_chosen = true;
+        }
+        write_json_file(&path, &preferences.wire())
     }
 
     /// Go `List` (see [`super::catalog`]).
@@ -197,6 +214,7 @@ impl Store {
         let mut out = Preferences {
             default: FALLBACK_DEFAULT.to_owned(),
             workspaces: BTreeMap::new(),
+            default_chosen: false,
         };
         let Some(body) = body else {
             return Ok(out);
@@ -209,7 +227,19 @@ impl Store {
         if let Some(workspaces) = file.workspaces {
             out.workspaces = workspaces;
         }
+        if let Some(chosen) = file.default_chosen {
+            out.default_chosen = chosen;
+        }
         Ok(out)
+    }
+
+    /// Go's `s.Workspace` as the preferences key: empty when none is bound, so
+    /// an unbound store finds no workspace entry and answers the global one.
+    fn workspace_key(&self) -> String {
+        self.workspace
+            .as_deref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     /// Go `declarationPath`: the identity decides the scope, and a name that is
@@ -273,19 +303,31 @@ impl Store {
                 .join("project-locks")
                 .join(format!("{digest}.lock"))
         } else {
-            PathBuf::from(format!("{}.lock", target.path.display()))
+            lock_sibling(&target.path)
         };
-        let parent = lock
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        mkdir_all_mode(parent, 0o700).map_err(|source| PresetError::Io {
-            op: "create preset lock directory",
-            path: parent.to_path_buf(),
-            source,
-        })?;
-        Ok(filelock::acquire(&lock, LOCK_TIMEOUT)?)
+        lock_at(&lock)
     }
+}
+
+/// Go `lock`'s file for one path: the sibling `<name>.lock`, so a reader of the
+/// directory sees which file each lock guards.
+fn lock_sibling(target: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.lock", target.display()))
+}
+
+/// Go `lock`: the directory is made owner-only before the acquire, so a scope
+/// that was never written can still be written under a lock.
+fn lock_at(lock: &Path) -> Result<FileLockGuard, PresetError> {
+    let parent = lock
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    mkdir_all_mode(parent, 0o700).map_err(|source| PresetError::Io {
+        op: "create preset lock directory",
+        path: parent.to_path_buf(),
+        source,
+    })?;
+    Ok(filelock::acquire(lock, LOCK_TIMEOUT)?)
 }
 
 /// Go `writeJSON`: the two-space, newline-terminated, owner-only layout every
@@ -334,15 +376,43 @@ const FALLBACK_DEFAULT: &str = "builtin:general";
 struct Preferences {
     default: String,
     workspaces: BTreeMap<String, String>,
+    default_chosen: bool,
+}
+
+impl Preferences {
+    /// Go marshals the `preferences` struct itself, and every key is `omitempty`:
+    /// an empty value is absent from the file rather than null, so a write
+    /// preserves the keys it did not touch.
+    fn wire(&self) -> PreferencesFile {
+        PreferencesFile {
+            default: (!self.default.is_empty()).then(|| self.default.clone()),
+            workspaces: (!self.workspaces.is_empty()).then_some(self.workspaces.clone()),
+            default_chosen: self.default_chosen.then_some(true),
+        }
+    }
 }
 
 reasonix_contract::go_struct! {
     /// Go `preferences`' JSON shape; a null or absent key leaves the seed
     /// standing.
     pub struct PreferencesFile : PreferencesFileWire {
-        #[serde(rename = "default", default)]
+        #[serde(
+            rename = "default",
+            default,
+            deserialize_with = "reasonix_contract::gojson::null_default",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub default: Option<String>,
-        #[serde(default)]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         pub workspaces: Option<BTreeMap<String, String>>,
+        #[serde(
+            rename = "defaultChosen",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub default_chosen: Option<bool>,
     }
 }
