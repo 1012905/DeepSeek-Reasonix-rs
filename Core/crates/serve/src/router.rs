@@ -910,6 +910,8 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.mcp.clone(),
         state.config_binding.clone(),
         state.config_path.clone(),
+        state.credentials_path.clone(),
+        state.appearance.clone(),
         state.terminals.clone(),
         state.worktrees.clone(),
         state.title.clone(),
@@ -977,6 +979,8 @@ pub(crate) fn runtime_routes(
     mcp: Option<Arc<dyn crate::mcp_routes::McpRuntime>>,
     binding: reasonix_config::RootEnv,
     config_path: PathBuf,
+    credentials: PathBuf,
+    appearance: Arc<crate::appearance::AppearanceRuntime>,
     terminals: Arc<PaneTerminals>,
     worktrees: Arc<crate::workspace_prepare::Worktrees>,
     title: Arc<crate::title_machine::TitleMachine>,
@@ -1078,6 +1082,24 @@ pub(crate) fn runtime_routes(
             binding.clone(),
             grants,
         ))
+        // The approval boundary and the role table (Go boundary.go:16-18 and
+        // roles.go:47-52, both on this mux): each writes the user config under
+        // the machine settings' own edit lock, and each reports the runtime it
+        // is mounted for — its registry decides a rule, its folder the layers.
+        .merge(crate::permissions::permissions_routes(
+            home.clone(),
+            runtime.root.clone(),
+            ctrl.clone(),
+            appearance.clone(),
+        ))
+        .merge(crate::roles::roles_routes(
+            runtime.root.clone(),
+            appearance,
+            credentials,
+        ))
+        // The job panel's pair (Go jobs.go:8-11): the table is this runtime's,
+        // so a pane stops and reads only the jobs its own session started.
+        .merge(crate::jobs::jobs_routes(ctrl.clone()))
         // The workspace file surface (routes.go:111, :117-121): the project list
         // and the explorer's read, save, preview pair and image route. Each reads
         // this runtime's own folder, so a pane's prefix never decides another
@@ -1257,6 +1279,8 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.mcp.clone(),
             state.config_binding.clone(),
             state.config_path.clone(),
+            state.credentials_path.clone(),
+            state.appearance.clone(),
             state.terminals.clone(),
             state.worktrees.clone(),
             state.title.clone(),

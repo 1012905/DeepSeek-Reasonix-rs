@@ -640,6 +640,24 @@ pub const TERMINAL_UNSUPPORTED: &str = "terminal.unsupported";
 pub const TERMINAL_EXITED: &str = "terminal.exited";
 pub const TERMINAL_LIMIT: &str = "terminal.limit";
 
+/// The approval-boundary editor (`boundary.go:55`, `:70`, `:66`): the grant, a
+/// rule naming no registered tool, and a write the caller can still fix.
+pub const PERMISSIONS_EDITING_DISABLED: &str = "permissions.editing_disabled";
+pub const PERMISSIONS_RULE_UNKNOWN_TOOL: &str = "permissions.rule_unknown_tool";
+pub const PERMISSIONS_REJECTED: &str = "permissions.rejected";
+
+/// The role table (`roles.go:91`, `:99`, `:115`, `:184`, `:196`): which name is
+/// not a role, which reference matches nothing, which entry the user file lacks.
+pub const ROLES_EDITING_DISABLED: &str = "roles.editing_disabled";
+pub const ROLES_UNKNOWN: &str = "roles.unknown";
+pub const ROLES_MODEL_UNKNOWN: &str = "roles.model_unknown";
+pub const ROLES_OVERRIDE_NOT_IN_USER_CONFIG: &str = "roles.override_not_in_user_config";
+
+/// The job panel's two refusals (`jobs.go:28`, `:30`): a row that ended, and a
+/// row whose stop is still unwinding.
+pub const JOB_NOT_RUNNING: &str = "job.not_running";
+pub const JOB_STOP_IN_PROGRESS: &str = "job.stop_in_progress";
+
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past
 /// it refuses, whatever Content-Length claimed.
