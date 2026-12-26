@@ -816,6 +816,72 @@ fn cwd_invalid(raw: &str, message: &str) -> (StatusCode, Reason) {
     )
 }
 
+/// The hook rule a dry run is asked to exercise. The editor holds it unsaved, so
+/// every field arrives optional and untyped, and a zero timeout means the event's
+/// own fuse rather than none — the same default `hook.defaultTimeout` applies.
+#[derive(Debug)]
+struct DraftRule {
+    event: String,
+    command: String,
+    match_pattern: String,
+    timeout_ms: i64,
+}
+
+#[allow(clippy::result_large_err)] // the refusal is a finished response
+fn draft_rule(body: &Map<String, Value>) -> Result<DraftRule, Response> {
+    let event = match body.get("event") {
+        None | Some(Value::Null) => return Err(missing_field("event")),
+        Some(Value::String(event)) => event.trim().to_owned(),
+        Some(_) => return Err(dry_run_field("event")),
+    };
+    if event.is_empty() {
+        return Err(missing_field("event"));
+    }
+    if !is_known(&event) {
+        return Err(unknown_event(&event));
+    }
+    let command = match body.get("command") {
+        None | Some(Value::Null) => return Err(missing_field("command")),
+        Some(Value::String(command)) => command.trim().to_owned(),
+        Some(_) => return Err(dry_run_field("command")),
+    };
+    if command.is_empty() {
+        return Err(empty_command(&event));
+    }
+    let match_pattern = match body.get("match") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(value)) => value.trim().to_owned(),
+        Some(_) => return Err(dry_run_field("match")),
+    };
+    if let Err(message) = compile_match(&match_pattern) {
+        return Err(invalid_match(&event, &match_pattern, &message));
+    }
+    let timeout = match body.get("timeout") {
+        None | Some(Value::Null) => 0,
+        Some(Value::Number(value)) => match value.as_i64() {
+            Some(timeout) => timeout,
+            None => return Err(dry_run_field("timeout")),
+        },
+        Some(_) => return Err(dry_run_field("timeout")),
+    };
+    if !(0..=MAX_TIMEOUT_MS).contains(&timeout) {
+        return Err(timeout_out_of_range(&event));
+    }
+    let timeout_ms = if timeout > 0 {
+        timeout
+    } else if short_timeout(&event) {
+        GATING_TIMEOUT_MS
+    } else {
+        EVENT_TIMEOUT_MS
+    };
+    Ok(DraftRule {
+        event,
+        command,
+        match_pattern,
+        timeout_ms,
+    })
+}
+
 async fn dry_run(State(state): State<HookState>, request: Request) -> Response {
     let body = match read_json(request.into_body()).await {
         Ok(body) => body,
@@ -824,50 +890,14 @@ async fn dry_run(State(state): State<HookState>, request: Request) -> Response {
     let Some(body) = body.as_object() else {
         return bad_body();
     };
-    let event = match body.get("event") {
-        None | Some(Value::Null) => return missing_field("event"),
-        Some(Value::String(event)) => event.trim().to_owned(),
-        Some(_) => return dry_run_field("event"),
-    };
-    if event.is_empty() {
-        return missing_field("event");
-    }
-    if !is_known(&event) {
-        return unknown_event(&event);
-    }
-    let command = match body.get("command") {
-        None | Some(Value::Null) => return missing_field("command"),
-        Some(Value::String(command)) => command.trim().to_owned(),
-        Some(_) => return dry_run_field("command"),
-    };
-    if command.is_empty() {
-        return empty_command(&event);
-    }
-    let match_pattern = match body.get("match") {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(value)) => value.trim().to_owned(),
-        Some(_) => return dry_run_field("match"),
-    };
-    if let Err(message) = compile_match(&match_pattern) {
-        return invalid_match(&event, &match_pattern, &message);
-    }
-    let timeout = match body.get("timeout") {
-        None | Some(Value::Null) => 0,
-        Some(Value::Number(value)) => match value.as_i64() {
-            Some(timeout) => timeout,
-            None => return dry_run_field("timeout"),
-        },
-        Some(_) => return dry_run_field("timeout"),
-    };
-    if !(0..=MAX_TIMEOUT_MS).contains(&timeout) {
-        return timeout_out_of_range(&event);
-    }
-    let timeout_ms = if timeout > 0 {
-        timeout
-    } else if short_timeout(&event) {
-        GATING_TIMEOUT_MS
-    } else {
-        EVENT_TIMEOUT_MS
+    let DraftRule {
+        event,
+        command,
+        match_pattern,
+        timeout_ms,
+    } = match draft_rule(body) {
+        Ok(rule) => rule,
+        Err(response) => return response,
     };
 
     let roots = allowed_roots(&state);

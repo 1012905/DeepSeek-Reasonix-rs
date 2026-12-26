@@ -469,3 +469,97 @@ async fn dry_run_does_not_run_a_rule_whose_matcher_excludes_the_sample_tool() {
         "a matcher that excludes edit_file must not execute the command"
     );
 }
+
+fn body(fields: Value) -> Map<String, Value> {
+    fields.as_object().expect("an object body").clone()
+}
+
+async fn refusal(response: Response) -> (StatusCode, String) {
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("refusal body");
+    let envelope: Value = serde_json::from_slice(&bytes).expect("refusal envelope");
+    (
+        status,
+        envelope["code"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn a_draft_rule_falls_back_to_the_events_own_fuse() {
+    let rule = draft_rule(&body(
+        json!({"event": "PreToolUse", "command": " echo hi "}),
+    ))
+    .expect("a well-formed request names a rule");
+    assert_eq!(rule.event, "PreToolUse");
+    assert_eq!(rule.command, "echo hi");
+    assert_eq!(rule.match_pattern, "");
+    assert_eq!(rule.timeout_ms, GATING_TIMEOUT_MS);
+
+    let post = draft_rule(&body(json!({"event": "Stop", "command": "echo hi"})))
+        .expect("a non-gating event names a rule");
+    assert_eq!(post.timeout_ms, EVENT_TIMEOUT_MS);
+
+    let stated = draft_rule(&body(json!({
+        "event": "Stop",
+        "command": "echo hi",
+        "match": " Bash ",
+        "timeout": 250
+    })))
+    .expect("a stated field wins over the event default");
+    assert_eq!(stated.timeout_ms, 250);
+    assert_eq!(stated.match_pattern, "Bash");
+}
+
+#[tokio::test]
+async fn a_draft_rule_refuses_the_shapes_the_editor_cannot_save() {
+    let (status, code) = refusal(draft_rule(&body(json!({"command": "echo"}))).unwrap_err()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code, crate::refuse::MISSING_FIELD);
+
+    let (status, code) =
+        refusal(draft_rule(&body(json!({"event": "Nope", "command": "echo"}))).unwrap_err()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code, HOOKS_UNKNOWN_EVENT);
+
+    let (status, code) =
+        refusal(draft_rule(&body(json!({"event": "Stop", "command": "  "}))).unwrap_err()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code, HOOKS_EMPTY_COMMAND);
+
+    let (status, code) =
+        refusal(draft_rule(&body(json!({"event": "Stop", "command": 7}))).unwrap_err()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code, HOOKS_BAD_RULE);
+
+    let (status, code) = refusal(
+        draft_rule(&body(
+            json!({"event": "PreToolUse", "command": "echo", "match": "("}),
+        ))
+        .unwrap_err(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code, HOOKS_INVALID_MATCH);
+
+    let (status, code) = refusal(
+        draft_rule(&body(
+            json!({"event": "Stop", "command": "echo", "timeout": 99_999_999}),
+        ))
+        .unwrap_err(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code, HOOKS_TIMEOUT_OUT_OF_RANGE);
+
+    let (status, code) = refusal(
+        draft_rule(&body(
+            json!({"event": "Stop", "command": "echo", "timeout": "3"}),
+        ))
+        .unwrap_err(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code, HOOKS_BAD_RULE);
+}
