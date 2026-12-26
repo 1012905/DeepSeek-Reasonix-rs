@@ -971,6 +971,30 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
 // The arguments are the live seams the pane serves; a struct would carry the
 // same count one call site deeper.
 #[allow(clippy::too_many_arguments)]
+/// The approval boundary, the role table and the job panel (Go
+/// `boundary.go:16-18`, `roles.go:47-51`, `jobs.go:8-11`): all three ride the
+/// runtime's own mux, its config folder and its turn controller.
+fn conveyor_routes(
+    home: PathBuf,
+    root: String,
+    ctrl: Option<Arc<TurnController>>,
+    appearance: Arc<crate::appearance::AppearanceRuntime>,
+    credentials: PathBuf,
+) -> Router {
+    Router::new()
+        // Each writes the user config under the machine settings' own edit lock,
+        // and each reports the runtime it is mounted for: its registry decides a
+        // rule, its folder the layers, its table the jobs a pane may stop.
+        .merge(crate::permissions::permissions_routes(
+            home,
+            root.clone(),
+            ctrl.clone(),
+            appearance.clone(),
+        ))
+        .merge(crate::roles::roles_routes(root, appearance, credentials))
+        .merge(crate::jobs::jobs_routes(ctrl))
+}
+
 pub(crate) fn runtime_routes(
     hub: Arc<Hub>,
     runtime: &reasonix_session::model::RuntimeSummary,
@@ -1082,24 +1106,15 @@ pub(crate) fn runtime_routes(
             binding.clone(),
             grants,
         ))
-        // The approval boundary and the role table (Go boundary.go:16-18 and
-        // roles.go:47-52, both on this mux): each writes the user config under
-        // the machine settings' own edit lock, and each reports the runtime it
-        // is mounted for — its registry decides a rule, its folder the layers.
-        .merge(crate::permissions::permissions_routes(
+        // The approval boundary, the role table and the job panel: one conveyor
+        // batch, all three runtime-scoped (`conveyor_routes` says which Go mux).
+        .merge(conveyor_routes(
             home.clone(),
             runtime.root.clone(),
             ctrl.clone(),
-            appearance.clone(),
-        ))
-        .merge(crate::roles::roles_routes(
-            runtime.root.clone(),
             appearance,
             credentials,
         ))
-        // The job panel's pair (Go jobs.go:8-11): the table is this runtime's,
-        // so a pane stops and reads only the jobs its own session started.
-        .merge(crate::jobs::jobs_routes(ctrl.clone()))
         // The workspace file surface (routes.go:111, :117-121): the project list
         // and the explorer's read, save, preview pair and image route. Each reads
         // this runtime's own folder, so a pane's prefix never decides another
