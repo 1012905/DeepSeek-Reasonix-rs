@@ -125,7 +125,7 @@ impl FacePeer {
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"v1\"\r\nContent-Length: {}\r\n\r\n",
                     body.len()
                 );
-                let _ = stream.write_all(&body);
+                let _ = stream.write_all(body);
                 let _ = stream.flush();
                 let mut tail = [0u8; 1];
                 let _ = stream.read(&mut tail);
