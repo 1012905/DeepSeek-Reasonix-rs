@@ -23,8 +23,15 @@ impl Sink for BlackHole {
 }
 
 fn controller(root: &str, model_ref: &str) -> Arc<TurnController> {
+    controller_from(root, model_ref, AgentConfig::default())
+}
+
+/// The controller one launch opens with: the hub copies the runtime spec's
+/// window fields onto the agent config (Go `build.go:530-531`) and the
+/// controller installs the window machine itself.
+fn controller_from(root: &str, model_ref: &str, config: AgentConfig) -> Arc<TurnController> {
     let ctrl = TurnController::new(TurnControllerParts {
-        config: AgentConfig::default(),
+        config,
         provider: std::sync::Arc::new(
             build_client(&ClientConfig::new("t", "http://127.0.0.1:1", "m"))
                 .expect("client builds"),
@@ -1052,23 +1059,39 @@ async fn compaction_answers_the_installed_ratio_and_not_the_declared_one() {
     );
 }
 
-/// Go's nil-executor arm (`controller.go:993-998`) answers zero rather than
-/// substituting the config value: a session with no window machine has no live
-/// ratio, and inventing one would read as a bound the host never applied.
+/// HOST-104: a launched controller always carries its window machine (Go's
+/// agent is never without one, `context_window_host.go:41`), so `/compaction`
+/// answers the numbers the launch was assembled with. The zeros are the
+/// undeclared config's own answer, not a missing bind.
 #[tokio::test]
-async fn compaction_answers_zero_when_no_window_is_installed() {
+async fn compaction_answers_the_ratio_the_launch_installed() {
     let tmp = crate::test_support::tempdir();
     let config = tmp.path().join("config.toml");
     std::fs::write(&config, "[agent]\ncompact_ratio = 0.5\n").expect("seed config");
-    let ctrl = controller(&tmp.path().to_string_lossy(), "vendor/m");
+    let ctrl = controller_from(
+        &tmp.path().to_string_lossy(),
+        "vendor/m",
+        AgentConfig {
+            context_window: 128_000,
+            compact_ratio: 0.5,
+            ..AgentConfig::default()
+        },
+    );
+    assert!(
+        ctrl.agent().window().is_some(),
+        "the launch installs the window machine"
+    );
     let router = readmodel_routes(Some(ctrl), None, config, binding(tmp.path()));
 
     let (status, json, _) =
         json_body(send(router.clone(), Method::GET, "/compaction", &[], "").await).await;
     assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["ratio"], 0.0, "{json}");
-    assert_eq!(json["context_window"], 0, "{json}");
-    assert_eq!(json["trigger"], 0, "{json}");
+    assert_eq!(
+        json["ratio"], 0.5,
+        "the installed ratio was not reported: {json}"
+    );
+    assert_eq!(json["context_window"], 128_000, "{json}");
+    assert_eq!(json["trigger"], 64_000, "{json}");
 }
 
 /// `/compaction` is GET-only in Go (`compaction_settings.go:9`); a write has no

@@ -52,6 +52,12 @@ pub struct AgentConfig {
     /// fallback; the boot composition wave fills this from the resolved
     /// descriptor.
     pub pricing: Option<RateCard>,
+    /// The model's declared context window (Go: `agentConfig.ContextWindow`,
+    /// `build.go:530`); 0 leaves compaction off until a rejection probes one.
+    pub context_window: i64,
+    /// Capacity share before maintenance (Go: `agentConfig.CompactRatio`,
+    /// `build.go:531`); 0 means nobody declared one, not a disabled fold.
+    pub compact_ratio: f64,
 }
 
 impl Default for AgentConfig {
@@ -66,6 +72,8 @@ impl Default for AgentConfig {
             event_source: String::new(),
             retry_backoff: None,
             pricing: None,
+            context_window: 0,
+            compact_ratio: 0.0,
         }
     }
 }

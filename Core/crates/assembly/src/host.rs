@@ -306,7 +306,46 @@ pub fn runtime_spec_for_roots(
         spec.provider_ref = serve::boot::reasonix_config::resolve::unconfigured_ref();
     }
     publish_web_ports(&mut spec, config);
+    publish_shell_pin(&mut spec, config);
     spec
+}
+
+/// Go `boot` resolves `ShellDiscovery` from the stored `[tools.shell]`
+/// before it constructs the shell tool (`build.go:284-304`): an undeclared
+/// pin leaves the tool's lazy host detection; a declared one carries this
+/// machine's interpreters and the sandbox's confine question.
+fn publish_shell_pin(spec: &mut reasonix_session::hub::RuntimeSpec, config: &serve::boot::Config) {
+    let shell = &config.tools.shell;
+    let prefer = shell.prefer.trim().to_ascii_lowercase();
+    let path = shell.path.trim().to_owned();
+    if (prefer.is_empty() || prefer == "auto") && path.is_empty() && shell.args.is_empty() {
+        return;
+    }
+    let candidates = reasonix_platform::terminal::shells()
+        .into_iter()
+        .filter(|choice| matches!(choice.kind.as_str(), "bash" | "pwsh" | "powershell"))
+        .map(|choice| reasonix_session::hub::ShellCandidate {
+            kind: choice.kind,
+            path: choice.path,
+            args: choice.args.unwrap_or_default(),
+        })
+        .collect();
+    spec.shell_pin = Some(reasonix_session::hub::ShellPin {
+        prefer,
+        path,
+        args: shell.args.clone(),
+        candidates,
+        confine: shell_confine(config),
+    });
+}
+
+/// Go `BashConfine` (`shell_confine_windows.go:20`): the filter exists only
+/// on the enforce arm. This build wires no OS sandbox backend, so the
+/// enforce closure admits every path — Go's all-true arm when no token can
+/// be minted — and this is the slot a real one replaces.
+fn shell_confine(config: &serve::boot::Config) -> Option<reasonix_session::hub::ShellConfine> {
+    (config.sandbox.bash_mode() == "enforce")
+        .then(|| Arc::new(|_path: &str| true) as reasonix_session::hub::ShellConfine)
 }
 
 /// Publishes the web ports onto a construction spec: the fetch host and the
