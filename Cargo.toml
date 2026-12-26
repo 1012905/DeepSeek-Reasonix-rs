@@ -146,6 +146,16 @@ toml = "0.8"
 # output until a terminal answers its cursor query. portable-pty is MIT (wezterm).
 portable-pty = "0.9.0"
 
+# The browser wave's CDP framing (docs/adr/0008): tungstenite's synchronous core,
+# which speaks over `std::net::TcpStream` and so fits `reasonix-platform`, the
+# crate that carries neither tokio nor hyper. TLS features stay off on purpose:
+# the endpoint is `ws://127.0.0.1:<port>`, read back from the profile's
+# `DevToolsActivePort`, so a crypto chain would guard bytes that never leave the
+# loopback while putting a second TLS stack in every release build. Framing is
+# not hand-rolled because a frame parser written here is a remote DoS surface,
+# and this one has had that class of bug found and fixed upstream.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
 # Outbound HTTPS (provider slice, B-007): hyper client + rustls TLS with the
 # ring provider (AGENTS.md 3.3: rustls only, pure-Rust crypto) and the merged
 # platform + Mozilla root store in `provider::tls`. No reqwest: the hand-wired
