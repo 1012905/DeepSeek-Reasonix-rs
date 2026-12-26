@@ -20,9 +20,12 @@ use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 use reasonix_session::turns::TurnReceipt;
 use reasonix_state::sessionstore::branch::{ensure_branch_meta, update_branch_meta};
 use reasonix_state::sessionstore::session::load_session;
-use reasonix_state::sessionstore::subagent_records::{SubagentMeta, SubagentStatus, subagents_dir};
+use reasonix_state::sessionstore::subagent_records::{
+    ContextCapsule, SubagentMeta, SubagentStatus, subagents_dir,
+};
 use reasonix_tools::abi::CallContext;
 use reasonix_tools::builtin::delegate::{DelegationError, OwnershipRefusal, ParentSessionBinding};
+use reasonix_tools::schema::canonicalize_schema;
 use serde_json::{Value, json};
 
 /// HTTP/1.1 chunked SSE response around the given data frames.
@@ -451,6 +454,17 @@ async fn a_child_that_cannot_finish_leaves_a_failed_record() {
     // Go `saveTerminal(run, SubagentFailed, "")`: the cause is the parent's
     // error, not a second copy carried in the record.
     assert!(record.terminal_reason.is_empty(), "{record:?}");
+    // The settling write re-states the identity the opening write minted, so a
+    // stopped child still says what it was given (Go writes both from one
+    // `metaFromSpec`).
+    assert_eq!(
+        record.system_prompt_hash,
+        hex_sha256(b"You are the hub kernel."),
+        "a failed record keeps its prompt digest"
+    );
+    assert!(!record.tool_schema_hash.is_empty(), "{record:?}");
+    let capsule = reasonix_contract::gojson::marshal(&record.capsule).expect("marshals");
+    assert_eq!(record.capsule_hash, hex_sha256(capsule.as_bytes()));
     hub.close_runtime(&opened.id).expect("runtime closed");
 }
 
@@ -766,5 +780,149 @@ async fn a_record_of_another_workspace_refuses_on_the_workspace_rule() {
         .execute(&as_session(&run.parent), &json!({ "ref": reference }))
         .expect_err("the same session in another workspace owns nothing here");
     assert_eq!(ownership(refused), OwnershipRefusal::OtherWorkspace);
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// Go `bytesHash`: the lowercase hex sha256 of exactly these bytes.
+fn hex_sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// One record's sidecar as the bytes the parent's reader will decode.
+fn stored_record(dir: &std::path::Path, reference: &str) -> Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(dir.join(format!("{reference}.meta.json")))
+            .expect("record sidecar"),
+    )
+    .expect("stored json")
+}
+
+/// The record's prompt digest is the digest of the prompt the archived child
+/// actually carried (Go `metaFromSpec`'s `bytesHash(spec.SystemPrompt)`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_archived_record_hashes_the_prompt_the_child_ran_under() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let child = load_session(&run.dir.join(format!("{reference}.jsonl")).to_string_lossy())
+        .expect("child transcript loads");
+    let prompt = child
+        .snapshot()
+        .first()
+        .expect("the child opens with its prompt")
+        .content
+        .clone();
+    let want = hex_sha256(prompt.as_bytes());
+
+    let record = meta(&run.dir, &reference);
+    assert_eq!(record.system_prompt_hash, want, "the meta column");
+    assert_eq!(
+        record.capsule.system_prompt_hash, want,
+        "the capsule column"
+    );
+    let stored = stored_record(&run.dir, &reference);
+    assert_eq!(stored["systemPromptHash"], want.as_str(), "{stored}");
+    assert_eq!(stored["capsule"]["systemPromptHash"], want.as_str());
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// The record's tool columns describe the child's own registry: the sorted names
+/// and the digest of the schema bytes that registry hands a provider (Go
+/// `toolIdentity`, hashing `NormalizeToolSchemas(SchemasForContext(ctx))`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_archived_record_digests_the_childs_own_tool_surface() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let ctrl = run
+        .hub
+        .turn_controller(RuntimeId("r1".into()))
+        .expect("controller");
+    let parent = ctrl.registry();
+    let mut surface: Vec<Value> = Vec::new();
+    for name in ["bash", "read_file", "write_file"] {
+        let Some(tool) = parent.get(name) else {
+            continue;
+        };
+        surface.push(json!({
+            "name": tool.name(),
+            "description": tool.description(),
+            "parameters": canonicalize_schema(&tool.schema()),
+        }));
+    }
+    assert_eq!(surface.len(), 3, "the child holds the whole base set");
+    let scope: Vec<String> = surface
+        .iter()
+        .map(|row| row["name"].as_str().expect("a named tool").to_owned())
+        .collect();
+    let encoded = reasonix_contract::gojson::marshal(&surface).expect("marshals");
+    let want_hash = hex_sha256(encoded.as_bytes());
+
+    let record = meta(&run.dir, &reference);
+    assert_eq!(record.tool_scope, scope, "sorted provider-visible names");
+    assert_eq!(record.tool_schema_hash, want_hash, "the meta column");
+    assert_eq!(record.capsule.tool_scope, scope, "the capsule scope");
+    assert_eq!(record.capsule.tool_schema_hash, want_hash);
+    let stored = stored_record(&run.dir, &reference);
+    assert_eq!(stored["toolScope"], json!(scope), "{stored}");
+    assert_eq!(stored["toolSchemaHash"], want_hash.as_str());
+    assert_eq!(stored["capsule"]["toolSchemaHash"], want_hash.as_str());
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// A record's capsule is the same answer its own columns give, and the stored
+/// digest is the sha256 of those stored bytes (Go builds the capsule first,
+/// copies it into the meta, then writes `capsule.Hash()`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_archived_capsule_agrees_with_the_columns_it_digests() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let record = meta(&run.dir, &reference);
+    let stored = stored_record(&run.dir, &reference);
+    assert!(
+        !record.tool_schema_hash.is_empty() && !record.capsule_hash.is_empty(),
+        "the identity columns are written: {stored}"
+    );
+    assert_eq!(record.capsule.workspace_root, record.workspace_root);
+    assert_eq!(record.capsule.system_prompt_source, record.kind);
+    assert_eq!(record.capsule.system_prompt_hash, record.system_prompt_hash);
+    assert_eq!(record.capsule.tool_scope, record.tool_scope);
+    assert_eq!(record.capsule.tool_schema_hash, record.tool_schema_hash);
+    assert_eq!(record.capsule.model, record.model);
+    assert_eq!(record.capsule.parent_session, record.parent_session);
+    assert_eq!(
+        record.capsule.parent_tool_call_id,
+        record.parent_tool_call_id
+    );
+
+    let capsule: ContextCapsule =
+        serde_json::from_value(stored["capsule"].clone()).expect("the capsule decodes");
+    let encoded = reasonix_contract::gojson::marshal(&capsule).expect("marshals");
+    assert_eq!(
+        record.capsule_hash,
+        hex_sha256(encoded.as_bytes()),
+        "{stored}"
+    );
+    assert_eq!(stored["capsuleHash"], record.capsule_hash.as_str());
     run.hub.close_runtime(&run.id).expect("runtime closed");
 }
