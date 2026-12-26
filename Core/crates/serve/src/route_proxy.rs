@@ -225,6 +225,8 @@ mod tests {
         "/rewind/prepare",
         "/rewind/file/prepare",
         "/rewind/file/commit",
+        // The conversation cut (routes.go:65, branch_at.go:18).
+        "/branch/at",
         // The transcript swap (routes.go:82).
         "/resume",
         // The running tool-call stop (tool_calls.go).
