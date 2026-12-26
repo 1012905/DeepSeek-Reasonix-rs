@@ -26,6 +26,7 @@ use reasonix_config::delta::PartialPeers;
 use reasonix_config::root_load::{LoadForRootOptions, load_for_root};
 use reasonix_platform::folder_picker::{self, FolderPickerError, Picked};
 use reasonix_safety::sandbox::shell::{Shell as HostShell, ShellKind as HostShellKind};
+use reasonix_session::peers::{PeerHost, PeerSwitches};
 use reasonix_tools::builtin::descriptor_from_shell;
 use reasonix_tools::shell::ShellName;
 
@@ -1111,29 +1112,52 @@ struct PeersSettingsView {
 
 /// Go `peersSettingsFrom` (`peer_settings.go:84-99`): messaging off folds into
 /// `dispatch`, and a hand-written negative ceiling reads as no ceiling rather
-/// than as a negative chain. `available` is Go's "a peer spool exists" — no
-/// assembly in this build binds one, so the switches are inert and nothing is
-/// running that could differ from the file, which is what `pending` compares.
-fn peers_settings_view(config: &Config, path: &Path) -> PeersSettingsView {
-    let peers = &config.peers;
+/// than as a negative chain. `available` is Go's "a peer spool exists" for this
+/// launch, and `pending` is what that spool was opened with against what the file
+/// now says — both are the kernel's judgement, projected here.
+fn peers_settings_view(
+    config: &Config,
+    path: &Path,
+    spool: Option<&PeerHost>,
+) -> PeersSettingsView {
+    let available = spool.is_some_and(|host| !host.spool().root().as_os_str().is_empty());
+    let row = reasonix_session::peers::views::peers_settings_view(
+        &peer_switches(&config.peers),
+        &path.to_string_lossy(),
+        spool.map(|host| (host.switches().enabled, host.switches().dispatch)),
+        available,
+    );
     PeersSettingsView {
-        enabled: peers.enabled,
-        dispatch: peers.enabled && peers.dispatch,
-        release_projects: peers
+        enabled: row.enabled,
+        dispatch: row.dispatch,
+        release_projects: row
             .release_projects
-            .iter()
+            .into_iter()
             .map(|project| PeerProjectView {
-                name: reasonix_core::filepath::base(project),
-                path: project.clone(),
+                name: project.name,
+                path: project.path,
             })
             .collect(),
-        max_dispatch_depth: peers.max_dispatch_depth.max(0),
-        max_dispatched_sessions: peers.max_dispatched_sessions.max(0),
-        open_nested: peers.open_nested,
-        path: path.to_string_lossy().into_owned(),
+        max_dispatch_depth: row.max_dispatch_depth,
+        max_dispatched_sessions: row.max_dispatched_sessions,
+        open_nested: row.open_nested,
+        path: row.path,
         applies: "next_turn",
-        pending: false,
-        available: false,
+        pending: row.pending,
+        available: row.available,
+    }
+}
+
+/// `[peers]` as the session side carries it, so the spool's comparison runs on
+/// one shape. The ceilings travel as the file states them; the view floors them.
+fn peer_switches(peers: &reasonix_config::PeersSection) -> PeerSwitches {
+    PeerSwitches {
+        enabled: peers.enabled,
+        dispatch: peers.dispatch,
+        release_projects: peers.release_projects.clone(),
+        max_dispatch_depth: peers.max_dispatch_depth,
+        max_dispatched_sessions: peers.max_dispatched_sessions,
+        open_nested: peers.open_nested,
     }
 }
 
@@ -1141,7 +1165,11 @@ fn peers_settings_view(config: &Config, path: &Path) -> PeersSettingsView {
 /// side, so a window that cannot write still sees what it would change.
 async fn read_peers_settings(State(state): State<RouterState>) -> Response {
     let (path, _) = state.appearance.config_target();
-    write_json(&peers_settings_view(&Config::load_for_edit(path), path))
+    write_json(&peers_settings_view(
+        &Config::load_for_edit(path),
+        path,
+        state.peers.as_deref(),
+    ))
 }
 
 /// Go `savePeersSettings` (`peers.go:43-67`) with the two judgements of
@@ -1193,7 +1221,7 @@ async fn save_peers_settings(State(state): State<RouterState>, request: Request)
     let mut config = Config::load_for_edit(path);
     config.set_peers(&body);
     match config.save_to_in(binding, path) {
-        Ok(()) => write_json(&peers_settings_view(&config, path)),
+        Ok(()) => write_json(&peers_settings_view(&config, path, state.peers.as_deref())),
         Err(error) => save_refusal(refuse::PEER_SETTINGS_UNWRITABLE, &error),
     }
 }

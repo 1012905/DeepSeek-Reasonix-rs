@@ -27,6 +27,7 @@ use reasonix_serve::refuse::{
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::hub::{Hub, HubPaths};
+use reasonix_session::peers::{PeerHost, PeerSwitches};
 use serde_json::Value;
 use tempfile::TempDir;
 use tower::ServiceExt as _;
@@ -101,6 +102,17 @@ struct Surface {
 }
 
 fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
+    surface_with(name, seed, grants, None)
+}
+
+/// The same pane over the spool a launch opened (Go `Controller.peers`): `Some`
+/// states the switches that launch bound, `None` a launch that resolved no spool.
+fn surface_with(
+    name: &str,
+    seed: &str,
+    grants: HostGrants,
+    opened: Option<PeerSwitches>,
+) -> Surface {
     let scratch = scratch(name);
     let home = scratch.path().join("home");
     std::fs::create_dir_all(&home).expect("create home");
@@ -108,15 +120,22 @@ fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
     let config = binding.user_config_load_path();
     std::fs::create_dir_all(config.parent().unwrap()).expect("create config dir");
     std::fs::write(&config, seed).expect("seed the config");
+    let state = scratch.path().join("state");
+    let peers = opened.map(|switches| {
+        let root = reasonix_session::peers::PeerHub::root(&state);
+        Arc::new(PeerHost::new(
+            reasonix_session::peers::open_spool(&root).expect("a spool opens in a temp state root"),
+            switches,
+        ))
+    });
     let app = build_router(
-        Arc::new(Hub::new(HubPaths {
-            state_root: scratch.path().join("state"),
-        })),
+        Arc::new(Hub::new(HubPaths { state_root: state })),
         RouterConfig {
             token: TOKEN.to_owned(),
             config_binding: Some(binding),
             config_path: Some(config.clone()),
             grants,
+            peers,
             ..RouterConfig::default()
         },
     );
@@ -216,11 +235,151 @@ async fn the_read_folds_the_switches_and_floors_the_ceilings() {
     assert_eq!(rows.len(), 1, "{json}");
     assert_eq!(rows[0]["path"], "/srv");
     assert_eq!(rows[0]["name"], "srv");
-    // No peer spool opens in this build, so the switches are inert: Go's
+    // No spool was opened for this launch, so the switches are inert: Go's
     // `available` is exactly "there is a spool", and `pending` is only ever
     // computed when it is (peer_settings.go:94-97).
     assert_eq!(json["available"], false);
     assert_eq!(json["pending"], false);
+}
+
+/// Go `peersSettingsFrom` (:88, :94): `available` is the spool this launch opened,
+/// not a constant the pane could invent — a machine with a state root answers that
+/// the switches are live, which is what un-greys the shell's controls.
+#[tokio::test]
+async fn an_opened_spool_answers_available() {
+    let host = surface_with(
+        "peers-spool-bound",
+        "[peers]\nenabled = true\ndispatch = false\n",
+        HostGrants::NONE,
+        Some(PeerSwitches {
+            enabled: true,
+            dispatch: false,
+            ..PeerSwitches::default()
+        }),
+    );
+    let (status, json) = call(&host.app, Method::GET, "/peers/settings", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["available"], true, "{json}");
+    assert_eq!(json["dispatch"], false, "messaging off folds dispatch");
+    assert_eq!(
+        json["pending"], false,
+        "the spool runs what the file says: {json}"
+    );
+}
+
+/// `pending` is Go's `p.state()` against `config.UserPeers()` (:94-97): only the
+/// two switches this session runs count, so a released-project edit — which lands
+/// with the next runtime, not as a live state — is not a pending change.
+#[tokio::test]
+async fn a_spool_running_other_switches_than_the_file_is_pending() {
+    let file = "[peers]\nenabled = false\ndispatch = true\nrelease_projects = [\"/srv\"]\n";
+    let off = surface_with(
+        "peers-pending-enabled",
+        file,
+        HostGrants::NONE,
+        Some(PeerSwitches {
+            enabled: true,
+            dispatch: true,
+            ..PeerSwitches::default()
+        }),
+    );
+    let (status, json) = call(&off.app, Method::GET, "/peers/settings", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["available"], true);
+    assert_eq!(
+        json["pending"], true,
+        "the spool still runs messaging on: {json}"
+    );
+
+    let silent = surface_with(
+        "peers-pending-dispatch",
+        file,
+        HostGrants::NONE,
+        Some(PeerSwitches {
+            enabled: false,
+            dispatch: false,
+            ..PeerSwitches::default()
+        }),
+    );
+    let (_, json) = call(&silent.app, Method::GET, "/peers/settings", "", false).await;
+    assert_eq!(json["pending"], true, "the spool will not dispatch: {json}");
+
+    // The same spool with only the release list moved: `available` yes, `pending`
+    // no, because Go's `state()` returns the two switches and nothing else.
+    let list = surface_with(
+        "peers-pending-projects",
+        file,
+        HostGrants::NONE,
+        Some(PeerSwitches {
+            enabled: false,
+            dispatch: true,
+            release_projects: vec!["/other".to_owned()],
+            ..PeerSwitches::default()
+        }),
+    );
+    let (_, json) = call(&list.app, Method::GET, "/peers/settings", "", false).await;
+    assert_eq!(json["available"], true);
+    assert_eq!(
+        json["pending"], false,
+        "a project list is not live state: {json}"
+    );
+    let rows = json["release_projects"].as_array().expect("a list");
+    assert_eq!(
+        rows[0]["path"], "/srv",
+        "the row is the file's, never the spool's: {rows:?}"
+    );
+}
+
+/// A host that resolved no state root has no spool to compare against: the pane
+/// says so instead of panicking or reporting a change it cannot know about.
+#[tokio::test]
+async fn an_absent_spool_leaves_the_pane_inert() {
+    let host = surface_with(
+        "peers-no-spool",
+        "[peers]\nenabled = false\ndispatch = true\n",
+        HostGrants::NONE,
+        None,
+    );
+    let (status, json) = call(&host.app, Method::GET, "/peers/settings", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["available"], false);
+    assert_eq!(
+        json["pending"], false,
+        "nothing is running to differ: {json}"
+    );
+}
+
+/// The save answers the same row it just wrote (Go `SavePeersSettings` returns
+/// `peersSettingsFrom` of the new file, :135-141), so a live spool shows the
+/// switch as pending right up to the turn that applies it.
+#[tokio::test]
+async fn a_saved_switch_reads_pending_against_the_live_spool() {
+    let host = surface_with(
+        "peers-save-pending",
+        "[peers]\nenabled = true\ndispatch = true\n",
+        HostGrants::NONE.allow_provider_edit(),
+        Some(PeerSwitches::default()),
+    );
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/peers/settings",
+        r#"{"enabled":false}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["available"], true, "{json}");
+    assert_eq!(
+        json["pending"], true,
+        "the spool still runs the old switch: {json}"
+    );
+    let (status, json) = call(&host.app, Method::GET, "/peers/settings", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(
+        json["pending"], true,
+        "the read agrees with the save: {json}"
+    );
 }
 
 /// Go gates the save inside `savePeersSettings` (peers.go:44) and never the read
