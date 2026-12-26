@@ -110,7 +110,7 @@ fn cli_spec(
 
 fn open_cli_runtime(scratch: &Scratch) -> (Arc<Hub>, String) {
     let options = boot_options(scratch);
-    let spec = cli_spec(&scratch, &options);
+    let spec = cli_spec(scratch, &options);
     let hub = Arc::new(Hub::with_options(
         HubPaths {
             state_root: scratch.state_root.clone(),
