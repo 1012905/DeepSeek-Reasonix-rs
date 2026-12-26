@@ -222,9 +222,8 @@ impl HubDelegation {
             tool_scope: identity.scope.clone(),
             tool_schema_hash: identity.schema_hash.clone(),
             model: self.model_ref.trim().to_owned(),
-            // Go's effort is the boot-resolved child identity (`subagentConfig
-            // .identity`); the hub is handed a model ref only, so no resolved
-            // effort reaches a record. Left empty rather than invented.
+            // Go's effort is a boot-resolved child identity; the hub receives a
+            // model ref alone, so no resolved effort exists to write here.
             effort: String::new(),
             parent_session: lineage.parent_session.clone(),
             parent_tool_call_id: lineage.parent_tool_call_id.clone(),
@@ -618,7 +617,7 @@ fn child_registry(parent: &Registry, allowed: &[String]) -> Result<Arc<Registry>
     Ok(registry)
 }
 
-/// What one child's registry makes it (Go `toolIdentity`'s pair,
+/// The tool surface one child's record states (Go `toolIdentity`'s pair,
 /// `subagent_identity.go:12`): the provider-visible names, and the digest of the
 /// schema bytes behind them. Computed once per run so the opening write and the
 /// settling write state the same surface.
