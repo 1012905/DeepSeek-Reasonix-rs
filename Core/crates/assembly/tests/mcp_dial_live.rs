@@ -259,6 +259,7 @@ async fn boot(name: &str) -> Fixture {
             workspace.to_string_lossy().into_owned(),
             Some(dial.clone()),
             None,
+            reasonix_session::seams::JobTablePort::default(),
         );
         use reasonix_session::seams::ProviderSpecResolver;
         resolver
@@ -282,6 +283,7 @@ async fn boot(name: &str) -> Fixture {
         workspace.to_string_lossy().into_owned(),
         Some(dial.clone()),
         None,
+        reasonix_session::seams::JobTablePort::default(),
     )));
     std::fs::create_dir_all(tmp.join("hub-state")).unwrap();
     Fixture {
