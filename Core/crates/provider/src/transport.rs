@@ -48,7 +48,7 @@ pub(crate) struct AuthMeta {
 }
 
 /// A single-attempt request body (Go: `bytes.NewReader(body)`).
-pub(crate) struct OnceBody(Option<Bytes>);
+pub(crate) struct OnceBody(pub(crate) Option<Bytes>);
 
 impl HttpBody for OnceBody {
     type Data = Bytes;

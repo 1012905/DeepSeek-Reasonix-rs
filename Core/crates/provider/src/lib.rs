@@ -22,6 +22,7 @@ pub mod tls;
 pub mod transport;
 pub mod usage;
 pub mod vendor;
+pub mod web;
 pub mod wire;
 
 pub use client::{ChunkStream, Client};

@@ -32,6 +32,7 @@ pub mod seams;
 pub mod sink;
 pub mod stream;
 pub mod usage;
+pub mod web;
 pub mod window;
 
 pub use cancel::CancelToken;
