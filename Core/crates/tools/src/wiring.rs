@@ -147,8 +147,8 @@ pub struct MemoryToolPolicy {
 
 /// The launch's `[tools.shell]` pin and the host facts its resolution needs,
 /// handed to the bash tool constructor (Go boot's `ShellDiscovery` at
-/// `build.go:284-304`, resolved by `shell.go:59`). Plain data throughout: the
-/// composition root fills it without naming the sandbox types.
+/// `build.go:284-304`, resolved by `session/control/shell.go:59`). Plain data
+/// throughout: the composition root fills it without naming the sandbox types.
 #[derive(Clone)]
 pub struct ShellPin {
     /// "auto", "bash", "powershell" or "pwsh"; the stored word, lowercased.
@@ -204,15 +204,16 @@ impl ShellPin {
             "powershell" => self.powershell(true),
             "pwsh" => self.powershell(false),
             // "", "auto" and unknown words auto-detect in Go's switch, and
-            // the auto arm reads no path (shell.go:285), so `None` is that.
+            // the auto arm reads no path (`sandbox/shell.go:288`), so `None`
+            // is that.
             _ => None,
         }
     }
 
-    /// The no-launch subset of Go `VerifyLauncher` (`shell_launcher.go:116`):
-    /// the launcher argv is a Windows fact, needs `prefer = bash`, an
-    /// absolute local path and single-line args; the launch proof and WSL
-    /// drive scan stay on Go's probe-budget side.
+    /// The no-launch subset of Go `checkLauncherSettings`
+    /// (`sandbox/shell_launcher.go:117`): the launcher argv is a Windows fact,
+    /// needs `prefer = bash`, an absolute local path and single-line args; the
+    /// launch proof and WSL drive scan stay on Go's probe-budget side.
     fn launcher(&self, prefer: &str) -> Option<Shell> {
         if !cfg!(windows) || prefer != "bash" {
             return None;
@@ -235,7 +236,7 @@ impl ShellPin {
         })
     }
 
-    /// Go `resolveOn`'s bash arms (`shell.go:290`): the pinned path when it
+    /// Go `resolveOn`'s bash arm (`sandbox/shell.go:290`): the pinned path when it
     /// launches from here and the sandbox admits it, else an admitted
     /// detected bash; Go's run probe has no counterpart, so the pin is
     /// held to the file facts.
@@ -254,7 +255,7 @@ impl ShellPin {
             .map(candidate_shell)
     }
 
-    /// Go `resolveOn`'s powershell arms (`shell.go:304`): confine is a bash
+    /// Go `resolveOn`'s PowerShell arm (`sandbox/shell.go:301`): confine is a bash
     /// question, and the candidate order is pwsh first unless `prefer`
     /// named the legacy shell; Go also launch-proves the pinned path.
     fn powershell(&self, legacy_first: bool) -> Option<Shell> {
