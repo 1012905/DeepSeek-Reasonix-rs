@@ -30,9 +30,9 @@ const STUDIO = "src/styles/studio.css";
 test("the unit count reproduces the lint's css-important rule", () => {
   const app = countImportantUnits(read(path.join("GUI/desktop-tauri", APP)));
   const studio = countImportantUnits(read(path.join("GUI/desktop-tauri", STUDIO)));
-  assert.equal(app, 15);
-  assert.equal(studio, 31);
-  assert.equal(app + studio, 46);
+  assert.equal(app, 2);
+  assert.equal(studio, 19);
+  assert.equal(app + studio, 21);
   // `cargo xtask lint` reads the record as a ceiling and reports a stale-high one
   // as slack, so a burn may land before the host lowers the record; exceeding it
   // is the only direction that fails.
@@ -198,9 +198,9 @@ test("specificity and overlap tiers follow the documented shape", () => {
   assert.ok(!sameCascadedProperty("border-color", "border-style"));
 });
 
-test("the repo inventory decides all 46 units with a named competitor where it claims conflict", () => {
+test("the repo inventory decides all 21 units with a named competitor where it claims conflict", () => {
   const { rows } = runRepo();
-  assert.equal(rows.length, 46);
+  assert.equal(rows.length, 21);
   const allowed = new Set(["SUPPRESSES_LATER", "SUPPRESSES_EARLIER", "CONFLICTS_WITHIN_SHEET", "UNRESOLVED"]);
   for (const r of rows) {
     assert.ok(allowed.has(r.outcome), `row ${r.file}:${r.line} outcome ${r.outcome}`);
@@ -211,13 +211,12 @@ test("the repo inventory decides all 46 units with a named competitor where it c
     if (r.outcome === "SUPPRESSES_LATER") assert.ok(r.inert === true || r.laterFlip === true);
   }
   const earlier = rows.filter((r) => r.outcome === "SUPPRESSES_EARLIER");
-  // Sheet position is not what makes these units load-bearing; one is decided
-  // against an EARLIER sheet, and only because `animation` writes
-  // `animation-play-state`. Any new entry here means the layer-ranked reading
-  // below has to be re-adjudicated rather than re-assumed.
+  // No counted unit may be load-bearing against an EARLIER sheet: that outcome is
+  // a layer-ranked reading the burn has to re-adjudicate rather than re-assume, so
+  // a new entry here fails the run instead of joining the list.
   assert.deepEqual(
     earlier.map((r) => `${r.file}:${r.line}<${r.competitor}`),
-    ["GUI/desktop-tauri/src/styles/studio.css:858<GUI/desktop-tauri/src/styles/app.css:3924#2"],
+    [],
     "units suppressing an earlier sheet",
   );
   const inert = rows.filter((r) => r.inert);
@@ -236,5 +235,5 @@ test("the repo inventory decides all 46 units with a named competitor where it c
   const laterFlips = rows.filter((r) => r.laterFlip).length;
   const conflicts = rows.filter((r) => r.outcome === "CONFLICTS_WITHIN_SHEET").length;
   const unresolved = rows.filter((r) => r.outcome === "UNRESOLVED").length;
-  console.log(`inventory: total 46 · inert(removable today) ${inert.length} · later-sheet flips ${laterFlips} · same-sheet conflicts ${conflicts} · unresolved ${unresolved} · earlier-sheet ${earlier.length}`);
+  console.log(`inventory: total ${rows.length} · inert(removable today) ${inert.length} · later-sheet flips ${laterFlips} · same-sheet conflicts ${conflicts} · unresolved ${unresolved} · earlier-sheet ${earlier.length}`);
 });
