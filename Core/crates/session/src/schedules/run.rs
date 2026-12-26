@@ -245,6 +245,28 @@ pub trait RunDriver: Send + Sync {
     fn run(&self, plan: &RunPlan) -> DriverReport;
 }
 
+impl DriverReport {
+    /// The empty report for a driver outside this crate: the machine-owned
+    /// ledger starts at its zero value and only the machine fills it in.
+    pub fn blank() -> Self {
+        Self::default()
+    }
+}
+
+/// The admission ceiling `Registry::restrict` accepts; `reasonix-tools` keeps
+/// its own alias private to that module, so the grant restates the same type.
+type GrantAdmit = Arc<dyn Fn(&dyn reasonix_tools::Tool) -> bool + Send + Sync>;
+
+/// Narrows an opened runtime's registry to exactly the tool names a person
+/// confirmed for this schedule; an empty grant leaves the run with no tools.
+/// The composition root cannot name `reasonix-tools`, so the ceiling crosses
+/// here (Go `observeAdmits`: the grant removes, it never just hides).
+pub fn grant_tools(registry: &reasonix_tools::Registry, names: &[String]) {
+    let admitted: std::collections::BTreeSet<String> = names.iter().cloned().collect();
+    let admit: GrantAdmit = Arc::new(move |tool| admitted.contains(tool.name()));
+    registry.restrict(admit);
+}
+
 /// One slot a tick claimed for a schedule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DueSlot {

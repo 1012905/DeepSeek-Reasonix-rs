@@ -13,11 +13,14 @@
 //! renders.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use reasonix_assembly::host_schedule::scheduler_store_dir;
 use reasonix_assembly::schedule::{EXIT_SETUP, EXIT_USAGE, exec};
 use reasonix_serve::boot::reasonix_config;
+use reasonix_session::schedules::{RunCause, RunPolicy};
+
+mod support;
 
 /// Every run arms the process-wide home root, so they take turns.
 static HOME_ROOT: Mutex<()> = Mutex::new(());
@@ -210,4 +213,86 @@ fn a_schedule_that_is_not_what_was_confirmed_is_not_read() {
     );
     assert_eq!(record(&host), before, "an unread schedule was written to");
     assert_eq!(field(&before, "runs"), serde_json::json!([]));
+}
+
+/// The other half of the row's claim: with the production driver installed, a
+/// run is carried by a host over its own hub, so the settled result names a
+/// transcript that host actually wrote — an identity the bare child, still
+/// without a driver by design, records nothing of.
+#[test]
+fn the_child_run_carries_the_hosts_own_identity() {
+    let hosts = support::scratch("identity");
+    let _home = HomeGuard {
+        previous: std::env::var_os("REASONIX_RS_HOME"),
+        _lock: HOME_ROOT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    };
+    unsafe { std::env::set_var("REASONIX_RS_HOME", &hosts.home) };
+    let board = support::board(&hosts, "the host's own answer");
+    let row = support::seed(
+        &hosts,
+        "morning",
+        "summarize the TODOs",
+        support::LEAD_SECONDS,
+    );
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("host runtime");
+    rt.block_on(async {
+        support::wait_until_due(&row).await;
+        let ticker = reasonix_assembly::schedule_tick::HostTicker::new(
+            Arc::clone(&board.hub),
+            hosts.state_dir.clone(),
+            hosts.home.clone(),
+        );
+        let out = ticker.tick();
+        assert!(
+            out.ran
+                .iter()
+                .any(|entry| entry.starts_with(&row.trigger_id) && entry.contains("succeeded")),
+            "the host-driven tick settled the run: {out:?}"
+        );
+    });
+    drop(rt);
+
+    let result = support::result(&hosts.store_dir, &row.trigger_id)
+        .expect("a settled run carries its result");
+    let path = result["sessionPath"].as_str().unwrap_or_default();
+    assert!(
+        !path.is_empty(),
+        "the machine attached the transcript: {result}"
+    );
+    assert!(path.ends_with(".jsonl"), "{path}");
+    let own = reasonix_session::paths::session_dir_for(&hosts.state_dir, &row.workspace);
+    assert!(
+        Path::new(path).starts_with(&own),
+        "the run names a transcript outside this host's own store: {path} vs {}",
+        own.display()
+    );
+    assert!(
+        Path::new(path).exists(),
+        "the identity named is a file the run wrote: {path}"
+    );
+
+    // The contrast stands: this build's bare child carries no driver, and an
+    // unwired refusal attaches no identity to the board.
+    let night = support::seed(&hosts, "night", "the unbound contrast", 24 * 60 * 60);
+    let report = support::run_store(&hosts).exec(
+        &RunPolicy::defaults(),
+        &night.trigger_id,
+        &support::trusted(&hosts.home),
+        None,
+    );
+    assert!(
+        matches!(report.cause, Some(RunCause::Unwired)),
+        "the bare child still answers with the typed cause: {:?}",
+        report.cause
+    );
+    assert!(
+        support::result(&hosts.store_dir, &night.trigger_id).is_none(),
+        "an unwired refusal writes no report"
+    );
 }

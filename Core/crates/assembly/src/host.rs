@@ -32,8 +32,11 @@ pub struct HostBoot {
     pub language: Arc<serve::appearance::KernelLanguage>,
     /// The setup-surface verdict for the listener this boot bound (host.md §4.3).
     pub provider_setup: ProviderSetup,
-    /// The schedule ticker's gate for this launch (host.md §6.5).
-    pub schedule: crate::host_schedule::ScheduleGate,
+    /// The schedule ticker's gate for this launch (host.md §6.5), shared with
+    /// the loop spawned at boot.
+    pub schedule: Arc<crate::host_schedule::ScheduleGate>,
+    /// The flag that ends the spawned tick loop; the binary sets it at exit.
+    pub schedule_stop: Arc<AtomicBool>,
     /// What this launch may report (host.md §6.3).
     pub consent: crate::host_telemetry::StudioConsent,
     /// The desktop updater backing the `/studio/versions` and `/update/*`
@@ -550,14 +553,10 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // The background recovery sweep lands with the state machine.
     // The ticker gate is built here because its two live sources — the tray
     // setting and the open panes — are only both answerable once the hub is (host.md §6.5).
-    let schedule = crate::host_schedule::ScheduleGate::new(
-        serve::boot::reasonix_config::reasonix_state_dir(),
+    let (schedule, schedule_stop) = crate::schedule_tick::spawn_host_schedule_loop(
+        hub.clone(),
         opts.supervised,
-        crate::host_tray::tray_setting_source(serve::boot::user_config_path()),
-        {
-            let hub = hub.clone();
-            Arc::new(move || hub.runtimes().len())
-        },
+        opts.on_log.clone(),
     );
     on_phase("background");
 
@@ -610,6 +609,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         language,
         provider_setup,
         schedule,
+        schedule_stop,
         consent,
         updater,
         acp,
