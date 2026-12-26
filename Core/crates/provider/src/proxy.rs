@@ -116,7 +116,7 @@ impl Dialer {
     }
 }
 
-async fn connect_tcp(host: &str, port: u16) -> io::Result<TcpStream> {
+pub(crate) async fn connect_tcp(host: &str, port: u16) -> io::Result<TcpStream> {
     let addr = tokio::net::lookup_host((host, port))
         .await?
         .next()
@@ -157,7 +157,7 @@ async fn http_connect(
     Ok(())
 }
 
-fn authority(host: &str, port: u16) -> String {
+pub(crate) fn authority(host: &str, port: u16) -> String {
     if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
@@ -166,7 +166,7 @@ fn authority(host: &str, port: u16) -> String {
 }
 
 /// Reads through the end of one HTTP head, refusing an oversized one.
-async fn read_head(stream: &mut BoxedIo, limit: usize) -> io::Result<String> {
+pub(crate) async fn read_head(stream: &mut BoxedIo, limit: usize) -> io::Result<String> {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while head.len() < limit {
