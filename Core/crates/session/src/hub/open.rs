@@ -156,6 +156,10 @@ pub struct RuntimeSpec {
     /// `None` keeps every seam refusal exactly as an unbound runtime answers
     /// today.
     pub web: reasonix_agent::web::WebPorts,
+    /// The host's job table (Go `Controller.jobs`, injected through
+    /// `boot.Options.Jobs`): built once per launch and adopted by every runtime,
+    /// so a job started before a rebind still answers after it.
+    pub jobs: crate::seams::JobTablePort,
 }
 
 impl Default for RuntimeSpec {
@@ -187,6 +191,7 @@ impl Default for RuntimeSpec {
             extension_runtimes: Vec::new(),
             extension_runtime: crate::seams::ExtensionRuntimePort::default(),
             peers: None,
+            jobs: crate::seams::JobTablePort::default(),
             web: reasonix_agent::web::WebPorts::default(),
         }
     }
@@ -514,6 +519,7 @@ impl Hub {
         if let Some(mount) = &machine.legacy_listings {
             ctrl.set_legacy_listings_mount(mount.clone());
         }
+        ctrl.bind_job_table(spec.jobs.clone());
         // Go `build.go:471`: the configured rules are judged against the
         // registry this open assembled, so a rule that matches nothing is
         // named once per runtime rather than silently never matching.

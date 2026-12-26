@@ -298,6 +298,9 @@ pub struct TurnController {
     /// The commit-message drafter `propose_commit` writes with (Go
     /// `Controller.committer`); the composition root binds it.
     commit_draft: Arc<Mutex<Option<Arc<dyn CommitDrafter>>>>,
+    /// The host's job table (Go `Controller.jobs`), installed by the open
+    /// machine from the spec so a replacement adopts the table it was built on.
+    jobs: Mutex<crate::seams::JobTablePort>,
 }
 
 impl TurnController {
@@ -433,6 +436,7 @@ impl TurnController {
             legacy_migration: Arc::new(Mutex::new(None)),
             legacy_listings: Arc::new(Mutex::new(None)),
             commit_draft: Arc::new(Mutex::new(None)),
+            jobs: Mutex::new(crate::seams::JobTablePort::default()),
             git,
         });
         ctrl.agent
@@ -533,6 +537,20 @@ impl TurnController {
             cancel,
         )
         .await
+    }
+
+    /// Installs the host's job table (Go `Controller.jobs`, handed over by
+    /// `boot.Options.Jobs`). The open machine calls it once per runtime with the
+    /// launch's own handle, so a rebuild reads the rows the old one started.
+    pub fn bind_job_table(&self, table: crate::seams::JobTablePort) {
+        *self.jobs.lock().expect("job table lock") = table;
+    }
+
+    /// The table this runtime's background jobs run on, `None` while the host
+    /// published none. The panel reads (`peek_for_session`,
+    /// `request_cancel_for_session`, `processes_for_session`) answer off it.
+    pub fn job_table(&self) -> Option<Arc<reasonix_tools::builtin::jobs::Manager>> {
+        self.jobs.lock().expect("job table lock").get()
     }
 
     /// The canonical task list (Go `Controller.Todos` = the agent's

@@ -139,6 +139,7 @@ async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_pro
         root.clone(),
         None,
         None,
+        reasonix_session::seams::JobTablePort::default(),
     )));
     let summary = hub
         .open_runtime(OpenRuntimeRequest {
@@ -250,6 +251,7 @@ async fn a_session_opened_after_the_save_lands_on_the_saved_source() {
         root.clone(),
         None,
         None,
+        reasonix_session::seams::JobTablePort::default(),
     )));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

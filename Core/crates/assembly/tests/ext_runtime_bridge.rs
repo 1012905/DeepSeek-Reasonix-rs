@@ -438,6 +438,7 @@ async fn the_host_publishes_the_installed_runtimes_on_the_spec_it_resolves() {
         cwd.to_string_lossy().into_owned(),
         None,
         Some(bridge.clone()),
+        reasonix_session::seams::JobTablePort::default(),
     );
     let spec = resolver
         .runtime_spec("")

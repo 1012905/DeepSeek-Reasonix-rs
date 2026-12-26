@@ -439,6 +439,18 @@ impl JobTablePort {
         Self(Some(table))
     }
 
+    /// The host-wide table one launch builds (Go `boot.startSessionRuntime`,
+    /// which takes `Options.Jobs` before it would construct one). Session owns
+    /// this construction because ADR-0001 gives the composition root no
+    /// `reasonix-tools` edge; the root still decides the lifetime.
+    pub fn host_table() -> Self {
+        // `None` is Go's discard sink: no production `JobSink` impl exists yet,
+        // so a stalled or finished job registers nothing on the fan-out.
+        Self(Some(std::sync::Arc::new(
+            reasonix_tools::builtin::jobs::Manager::new(None),
+        )))
+    }
+
     pub fn get(&self) -> Option<std::sync::Arc<reasonix_tools::builtin::jobs::Manager>> {
         self.0.clone()
     }

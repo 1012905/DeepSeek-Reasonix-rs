@@ -388,6 +388,7 @@ pub struct HostProviderSpec {
     workspace_root: String,
     dial: Option<Arc<crate::mcp_dial::McpDial>>,
     extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
+    jobs: reasonix_session::seams::JobTablePort,
 }
 
 impl HostProviderSpec {
@@ -396,12 +397,14 @@ impl HostProviderSpec {
         workspace_root: String,
         dial: Option<Arc<crate::mcp_dial::McpDial>>,
         extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
+        jobs: reasonix_session::seams::JobTablePort,
     ) -> Self {
         Self {
             cwd,
             workspace_root,
             dial,
             extensions,
+            jobs,
         }
     }
 
@@ -426,6 +429,9 @@ impl HostProviderSpec {
         // saved between turns reaches the next runtime the same way Go's
         // `syncPeerSwitches` reaches the live one.
         crate::peers::publish_peers(&mut spec, &config, &RootEnv::process(), None);
+        // The replacement adopts the launch's table, never a fresh one: a job
+        // this runtime started has to answer after the switch.
+        crate::jobs::publish_jobs(&mut spec, &self.jobs);
         Some(spec)
     }
 }
@@ -526,6 +532,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             .map(Arc::new);
     publish_extension_runtimes(&mut spec, extensions.as_deref());
     let peers = crate::peers::publish_peers_at_launch(&mut spec, &config, on_log.as_ref());
+    // One table for the whole launch (Go `boot.Options.Jobs`, set once and
+    // adopted by every later build), taken here so the resolver hands the same
+    // handle rather than a second one.
+    let jobs = reasonix_session::seams::JobTablePort::host_table();
+    crate::jobs::publish_jobs(&mut spec, &jobs);
     let legacy_rescue = Arc::new(crate::legacy_rescue::LegacyRescue::for_launch());
     let hub = Arc::new(Hub::with_options(
         hub_paths,
@@ -542,6 +553,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         root.to_string_lossy().into_owned(),
         Some(dial),
         extensions.clone(),
+        jobs,
     )));
     on_phase("hub");
 
