@@ -19,3 +19,27 @@
 .activity-call-input,
 .activity-call-result,
 .flow .tool-disclosure .dif { border-color: var(--hair); }
+.pip[data-failed] { background: var(--err); }
+:root[data-bg] .app,
+:root[data-sky] .app { background: transparent; }
+:root[data-theme="light"] .rail { background: var(--page); }
+.flow .call[data-call] > .c:hover { background: var(--surface); }
+.flow .opt:hover { border-color: var(--border); }
+.flow .opt[data-on] { border-color: #66779d; }
+:root[data-theme="light"] .flow .opt { border-color: var(--border); }
+:root[data-theme="light"] .flow .opt:hover { border-color: #c8ccc3; }
+:root[data-theme="light"] .flow .opt[data-on] { border-color: #aebddd; }
+:root[data-theme="light"][data-bg] .chrome { background: var(--bg-chrome-background, color-mix(in srgb, var(--page) 86%, transparent)); }
+@media (hover: hover) {
+  .grp:hover:not(.ext-md-list .grp, [data-setting="market"]) { background: color-mix(in srgb, var(--float) 84%, var(--surface)); }
+}
+.grp:focus-within:not(.ext-md-list .grp, [data-setting="market"]) { background: color-mix(in srgb, var(--float) 94%, var(--accent-wash)); }
+.advset:not(.appearance-advanced) > .grp { background: transparent; }
+:root[data-theme="light"] .prefs-main { background: color-mix(in srgb, var(--page) 46%, var(--float)); }
+:root[data-theme="dark"] .prefs-main { background: color-mix(in srgb, var(--page) 72%, var(--surface)); }
+:root[data-theme="dark"] .prefs-nav { background: color-mix(in srgb, var(--page) 84%, var(--surface)); }
+:root[data-theme="dark"] .grp:not(.ext-md-list .grp, [data-setting="market"]),
+:root[data-theme="dark"] .setting,
+:root[data-theme="dark"] .addp { border-color: var(--hair); }
+:root[data-pack] .flow .opt:hover { border-color: var(--accent); }
+:root[data-pack] .flow .opt[data-on] { border-color: var(--accent); }

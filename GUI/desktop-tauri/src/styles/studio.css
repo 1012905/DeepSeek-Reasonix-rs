@@ -356,8 +356,6 @@ body { background: var(--page); }
   --w-read: var(--w-reg);
 }
 
-:root[data-bg] .app,
-:root[data-sky] .app { background: transparent !important; }
 
 .app {
   --side-open: 308px;
@@ -1287,7 +1285,7 @@ body { background: var(--page); }
 
 /* The same component geometry in light mode; only the material changes. */
 .flow-edge { display: none; }
-:root[data-theme="light"] .rail { background: var(--page) !important; border-color: var(--border); }
+:root[data-theme="light"] .rail { border-color: var(--border); }
 :root[data-theme="light"] .main,
 :root[data-theme="light"] .panes,
 :root[data-theme="light"] .pane,
@@ -2130,7 +2128,7 @@ button, input, textarea { font-size: var(--fs-ui); }
 
 /* Transcript widgets use one quiet shell: identity and state stay visible,
    while arguments and results remain one disclosure away. */
-.flow .call[data-call] > .c:hover { border-color: var(--border) !important; background: var(--surface) !important; }
+.flow .call[data-call] > .c:hover { border-color: var(--border) !important; }
 .flow .call[data-call] .tool-disclosure > summary.hl { margin-left: 0; padding-inline: 3px; }
 .flow .call[data-call] .tool-disclosure > summary.hl:hover { background: var(--float); }
 .flow .call[data-call] .tool-disclosure > .out { margin-top: 5px !important; }
@@ -2281,8 +2279,8 @@ button, input, textarea { font-size: var(--fs-ui); }
   min-height: 32px; align-items: flex-start; padding: 6px 10px;
   border-radius: var(--r-sm); background: var(--surface);
 }
-.flow .opt:hover { border-color: var(--border) !important; background: var(--raised); }
-.flow .opt[data-on] { border-color: #66779d !important; background: var(--brand-wash); box-shadow: 0 0 0 1px rgb(112 132 180 / .12); }
+.flow .opt:hover { background: var(--raised); }
+.flow .opt[data-on] { background: var(--brand-wash); box-shadow: 0 0 0 1px rgb(112 132 180 / .12); }
 .flow .opt .mark { width: 15px; height: 15px; margin-top: 1px; border-color: #70756c; }
 .flow .opt .lb { color: var(--text); font-size: var(--fs-meta); line-height: 1.35; }
 .flow .opt .ds { margin-top: 3px; color: var(--faint); font-size: var(--fs-micro); line-height: 1.45; }
@@ -2336,9 +2334,9 @@ button, input, textarea { font-size: var(--fs-ui); }
 
 :root[data-theme="light"] .flow .ask-q { color: var(--text); }
 :root[data-theme="light"] .flow .ask-hint { color: var(--faint); }
-:root[data-theme="light"] .flow .opt { border-color: var(--border) !important; background: var(--surface); }
-:root[data-theme="light"] .flow .opt:hover { border-color: #c8ccc3 !important; background: var(--float-hi); }
-:root[data-theme="light"] .flow .opt[data-on] { border-color: #aebddd !important; background: var(--brand-wash); box-shadow: 0 0 0 1px rgb(93 116 168 / .08); }
+:root[data-theme="light"] .flow .opt { background: var(--surface); }
+:root[data-theme="light"] .flow .opt:hover { background: var(--float-hi); }
+:root[data-theme="light"] .flow .opt[data-on] { background: var(--brand-wash); box-shadow: 0 0 0 1px rgb(93 116 168 / .08); }
 :root[data-theme="light"] .flow .opt .mark { border-color: #a1a69d; }
 :root[data-theme="light"] .flow .opt .lb { color: var(--text); }
 :root[data-theme="light"] .flow .opt .ds { color: var(--faint); }
@@ -2631,7 +2629,6 @@ button, input, textarea { font-size: var(--fs-ui); }
 
 /* Sidebar utility dock is part of the rail, not a second dark footer. */
 :root[data-theme="light"][data-bg] .rail { background: var(--bg-rail-background, color-mix(in srgb, var(--page) 86%, transparent)) !important; }
-:root[data-theme="light"][data-bg] .chrome { background: var(--bg-chrome-background, color-mix(in srgb, var(--page) 86%, transparent)) !important; }
 .side .scroll,
 .studio-browser,
 .studio-browser-toolbar { background: var(--surface); border-color: var(--hair); color: var(--text); }
@@ -2709,18 +2706,9 @@ button, input, textarea { font-size: var(--fs-ui); }
   box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
 }
 .grp { border: 1px solid var(--hair); }
-@media (hover: hover) {
-  .grp:hover:not(.ext-md-list .grp, [data-setting="market"]) { background: color-mix(in srgb, var(--float) 84%, var(--surface)) !important; }
-}
-.grp:focus-within:not(.ext-md-list .grp, [data-setting="market"]) {
-  background: color-mix(in srgb, var(--float) 94%, var(--accent-wash)) !important;
-}
-.advset:not(.appearance-advanced) > .grp { background: transparent !important; box-shadow: none; }
+.advset:not(.appearance-advanced) > .grp { box-shadow: none; }
 :root[data-theme="light"] .prefs-sheet {
   box-shadow: 0 22px 60px -28px color-mix(in srgb, var(--text) 28%, transparent), 0 1px 0 color-mix(in srgb, var(--float) 90%, transparent) inset;
-}
-:root[data-theme="light"] .prefs-main {
-  background: color-mix(in srgb, var(--page) 46%, var(--float)) !important;
 }
 :root[data-theme="light"] .prefs-nav button:not(:disabled):hover {
   background: var(--overlay);
@@ -2900,17 +2888,10 @@ button, input, textarea { font-size: var(--fs-ui); }
 :root[data-theme="dark"] .prefs-body {
   background: color-mix(in srgb, var(--surface) 92%, var(--page)) !important;
 }
-:root[data-theme="dark"] .prefs-main {
-  background: color-mix(in srgb, var(--page) 72%, var(--surface)) !important;
-}
-:root[data-theme="dark"] .prefs-nav {
-  background: color-mix(in srgb, var(--page) 84%, var(--surface)) !important;
-}
 :root[data-theme="dark"] .grp:not(.ext-md-list .grp, [data-setting="market"]),
 :root[data-theme="dark"] .setting,
 :root[data-theme="dark"] .addp {
   background: color-mix(in srgb, var(--raised) 90%, var(--surface)) !important;
-  border-color: var(--hair) !important;
 }
 :root[data-theme="dark"] .grp:focus-within:not(.ext-md-list .grp, [data-setting="market"]) {
   background: color-mix(in srgb, var(--raised) 94%, var(--accent-wash)) !important;
@@ -3473,9 +3454,8 @@ button, input, textarea { font-size: var(--fs-ui); }
 :root[data-pack] .compose:hover::after,
 :root[data-pack] .compose:focus-within::after { border-color: var(--halo); }
 :root[data-pack] .btn.send:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 90%, var(--accent-ink)); }
-:root[data-pack] .flow .opt:hover { border-color: var(--accent) !important; }
 :root[data-pack] .flow .opt[data-on] {
-  border-color: var(--accent) !important; background: var(--accent-wash);
+  background: var(--accent-wash);
   box-shadow: 0 0 0 1px var(--accent-wash);
 }
 :root[data-pack] .flow .opt .mark { border-color: var(--accent); }
