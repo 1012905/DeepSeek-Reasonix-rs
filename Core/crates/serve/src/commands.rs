@@ -76,6 +76,27 @@ pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router 
         .with_state(ctrl)
 }
 
+/// `POST /session/tail`'s target (Go routes.go:66, session_tail.go:13-40): the
+/// runtime's controller supplies the folder, label, model and role the fork
+/// inherits, and the pane's bind lock is what Go holds as `bindMu` across it.
+#[derive(Clone)]
+pub(crate) struct TailTarget {
+    pub(crate) ctrl: Option<Arc<TurnController>>,
+    pub(crate) worktrees: Arc<crate::workspace_prepare::Worktrees>,
+    pub(crate) runtime: String,
+}
+
+/// The tail-copy verb, mounted beside the other turn commands because its state
+/// is the pane's, not just the controller's.
+pub(crate) fn session_tail_routes(target: TailTarget) -> axum::Router {
+    axum::Router::new()
+        .route(
+            "/session/tail",
+            axum::routing::post(runtime_session_tail).fallback(wrong_method),
+        )
+        .with_state(target)
+}
+
 async fn wrong_method() -> impl IntoResponse {
     crate::refuse::method_not_allowed()
 }
@@ -499,55 +520,10 @@ pub(crate) async fn runtime_resume(
     if path.is_empty() {
         return crate::refuse::missing_field("path");
     }
-    // Go resume.go:47-49 answers `session.disabled` for an empty dir; no
-    // hub-opened runtime reaches one here, so the nearest owned identity says.
-    let dir = ctrl
-        .session_dir_cell()
-        .lock()
-        .expect("session dir lock")
-        .clone();
-    if dir.is_empty() {
-        return refuse_response(
-            StatusCode::BAD_REQUEST,
-            &Reason::new(
-                crate::refuse::SESSION_BAD_PATH,
-                "this runtime has no session directory",
-            ),
-        );
-    }
-    let abs = match std::path::absolute(std::path::Path::new(path)) {
-        Ok(abs) => abs,
-        Err(_) => return bad_session_path(),
-    };
-    if !abs
-        .file_name()
-        .is_some_and(reasonix_state::store::naming::is_session_transcript_name)
-    {
-        return bad_session_path();
-    }
-    let real = match std::fs::canonicalize(&abs) {
+    let real = match session_file_in_dir(&ctrl, path) {
         Ok(real) => real,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return refuse_response(
-                StatusCode::NOT_FOUND,
-                &Reason::new(
-                    crate::refuse::SESSION_UNKNOWN,
-                    "the transcript the list offered is no longer on disk",
-                ),
-            );
-        }
-        Err(err) => return path_unreadable(&err),
+        Err(refusal) => return refusal,
     };
-    // Go resume.go:73-84: the session dir being gone reads as an escape, and
-    // a target equal to it is one too.
-    let real_dir = match std::fs::canonicalize(std::path::Path::new(&dir)) {
-        Ok(real) => real,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return outside_session_dir(),
-        Err(err) => return path_unreadable(&err),
-    };
-    if real == real_dir || !real.starts_with(&real_dir) {
-        return outside_session_dir();
-    }
     if reasonix_state::sessionstore::session::is_cleanup_pending(&real.to_string_lossy()) {
         return refuse_response(
             StatusCode::BAD_REQUEST,
@@ -576,6 +552,150 @@ pub(crate) async fn runtime_resume(
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => resume_load_refusal(err),
     }
+}
+
+/// POST /session/tail's body (session_tail.go:15-17): only the transcript to
+/// read, and Go's plain decoder folds an absent one into the same answer.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TailBody {
+    path: String,
+}
+
+/// POST /session/tail's answer (session_tail.go:34-38): the new transcript and
+/// how many messages were left out of it.
+#[derive(Serialize)]
+struct TailView {
+    path: String,
+    dropped: usize,
+}
+
+/// Go `s.sessionTail` (routes.go:66, session_tail.go:13-40): the source is only
+/// read, so nothing here touches the controller's own transcript; the fork is
+/// blocking file work and rides the pane's bind lock exactly as Go's `bindMu`
+/// does, so a concurrent switch cannot repoint the folder mid-copy.
+pub(crate) async fn runtime_session_tail(
+    State(target): State<TailTarget>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let Some(ctrl) = target.ctrl.clone() else {
+        return not_in_this_build("session tail is not part of this build");
+    };
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return crate::refuse::missing_field("path"),
+    };
+    let body: TailBody = match parse_body(&raw) {
+        Some(body) => body,
+        None => return crate::refuse::missing_field("path"),
+    };
+    let path = body.path.trim();
+    if path.is_empty() {
+        return crate::refuse::missing_field("path");
+    }
+    let real = match session_file_in_dir(&ctrl, path) {
+        Ok(real) => real,
+        Err(refusal) => return refusal,
+    };
+    let pane = Arc::clone(&target.worktrees.pane(&target.runtime));
+    let forked = tokio::task::spawn_blocking(move || {
+        let _bind = pane.bind.lock().unwrap_or_else(|err| err.into_inner());
+        ctrl.fork_session_tail(&real)
+    })
+    .await;
+    match forked {
+        Ok(Ok((path, dropped))) => crate::router::write_json(&TailView { path, dropped }),
+        Ok(Err(err)) => session_tail_refusal(err),
+        Err(_) => refuse_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &Reason::new(
+                crate::refuse::SESSION_TAIL_FAILED,
+                "the tail request stopped before it answered",
+            ),
+        ),
+    }
+}
+
+/// Go session_tail.go:29-33: only an over-limit history is its own answer; every
+/// other cause shares `session.tail_failed`, and neither carries a param because
+/// the shell phrases both from the code alone.
+fn session_tail_refusal(err: reasonix_session::session_tail::ForkSessionTailError) -> Response {
+    if matches!(err, reasonix_session::session_tail::ForkSessionTailError::ReplayLimit(_)) {
+        return refuse_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &Reason::new(
+                crate::refuse::SESSION_REPLAY_LIMIT,
+                "session cannot be read even in part",
+            ),
+        );
+    }
+    refuse_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &Reason::new(crate::refuse::SESSION_TAIL_FAILED, err.to_string()),
+    )
+}
+
+/// Go `sessionFileInDir` (resume.go:45-83): the transcript `path` names, resolved
+/// inside this runtime's own session directory, or the refusal its failure
+/// deserves. `POST /resume` and `POST /session/tail` share one ladder so the two
+/// cannot disagree about which transcripts this runtime may read.
+#[allow(clippy::result_large_err)] // the refusal is a response, not a boxed error
+pub(crate) fn session_file_in_dir(
+    ctrl: &TurnController,
+    path: &str,
+) -> Result<std::path::PathBuf, Response> {
+    // Go resume.go:47-49 answers `session.disabled` for an empty dir; no
+    // hub-opened runtime reaches one here, so the nearest owned identity says.
+    let dir = ctrl
+        .session_dir_cell()
+        .lock()
+        .expect("session dir lock")
+        .clone();
+    if dir.is_empty() {
+        return Err(refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                crate::refuse::SESSION_BAD_PATH,
+                "this runtime has no session directory",
+            ),
+        ));
+    }
+    let abs = match std::path::absolute(std::path::Path::new(path)) {
+        Ok(abs) => abs,
+        Err(_) => return Err(bad_session_path()),
+    };
+    if !abs
+        .file_name()
+        .is_some_and(reasonix_state::store::naming::is_session_transcript_name)
+    {
+        return Err(bad_session_path());
+    }
+    let real = match std::fs::canonicalize(&abs) {
+        Ok(real) => real,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(refuse_response(
+                StatusCode::NOT_FOUND,
+                &Reason::new(
+                    crate::refuse::SESSION_UNKNOWN,
+                    "the transcript the list offered is no longer on disk",
+                ),
+            ));
+        }
+        Err(err) => return Err(path_unreadable(&err)),
+    };
+    // Go resume.go:73-84: the session dir being gone reads as an escape, and
+    // a target equal to it is one too.
+    let real_dir = match std::fs::canonicalize(std::path::Path::new(&dir)) {
+        Ok(real) => real,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(outside_session_dir())
+        }
+        Err(err) => return Err(path_unreadable(&err)),
+    };
+    if real == real_dir || !real.starts_with(&real_dir) {
+        return Err(outside_session_dir());
+    }
+    Ok(real)
 }
 
 /// Go resume.go:53-56 (the transcript-name gate) and its abs failure.

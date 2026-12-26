@@ -24,6 +24,7 @@ use axum::response::Response;
 use crate::reach::host_reach;
 use crate::refuse::{
     BROWSER_TOOLS_EDITING_DISABLED, CONFIG_EDITING_DISABLED, DEFAULT_MODE_EDITING_DISABLED,
+    DOCUMENT_NO_WINDOW, EDITOR_NO_WINDOW,
     MCP_EDITING_DISABLED, MODS_EDITING_DISABLED, OBSERVABILITY_EDITING_DISABLED,
     PEER_EDITING_DISABLED, PLAN_APPROVAL_EDITING_DISABLED, PRESENT_FILES_EDITING_DISABLED,
     PROVIDER_EDITING_DISABLED, Reason, SCHEDULE_EDITING_DISABLED, SHELL_EDITING_DISABLED,
@@ -155,6 +156,8 @@ const STORAGE_MOVE_DISABLED: &str = "moving data is not enabled on this server";
 const SHELL_EDITING_MSG: &str = "shell editing is not enabled on this server";
 const PEER_MESSAGES_DISABLED_MSG: &str =
     "messages between sessions are not enabled for this client";
+const EDITOR_NO_WINDOW_MSG: &str = "this kernel has no window to open an editor from";
+const DOCUMENT_NO_WINDOW_MSG: &str = "this kernel has no window to open a document from";
 
 const fn gated(
     path: &'static str,
@@ -420,6 +423,21 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         PEER_EDITING_DISABLED,
         PEER_MESSAGES_DISABLED_MSG,
+    ),
+    // editor.go:28 and open_document.go:38 gate on `localDesktop`, not
+    // `providerEdit`: these start a program on the machine behind the window, so
+    // a server reached over the network would open windows nobody is sitting at.
+    gated(
+        "/workspace/editor",
+        GrantField::LocalDesktop,
+        EDITOR_NO_WINDOW,
+        EDITOR_NO_WINDOW_MSG,
+    ),
+    gated(
+        "/workspace/open-document",
+        GrantField::LocalDesktop,
+        DOCUMENT_NO_WINDOW,
+        DOCUMENT_NO_WINDOW_MSG,
     ),
 ];
 

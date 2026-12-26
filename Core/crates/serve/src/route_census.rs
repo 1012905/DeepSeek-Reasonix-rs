@@ -606,6 +606,19 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/workspace/image",
     },
+    // editor.go:27 and open_document.go:37 (routes.go:122-123): the window's own
+    // desktop pair, both mounted on the pane mux because they act on the folder
+    // that pane opened.
+    CensusEntry {
+        family: "workspace",
+        methods: &["POST"],
+        path: "/workspace/editor",
+    },
+    CensusEntry {
+        family: "workspace",
+        methods: &["POST"],
+        path: "/workspace/open-document",
+    },
     CensusEntry {
         family: "workspace",
         methods: &["POST"],
@@ -880,6 +893,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "commands",
         methods: &["POST"],
         path: "/resume",
+    },
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/session/tail",
     },
     // running tool-call stop (tool_calls.go:6)
     CensusEntry {
@@ -1470,14 +1488,14 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: thirty-seven families, two hundred
-        // forty-seven mounted templates, each number the sum of the vec below.
+        // fifty mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("auto_archive", 1),
                 ("boundary", 11),
-                ("commands", 11),
+                ("commands", 12),
                 ("events", 2),
                 ("feedback", 7),
                 ("git", 12),
@@ -1510,7 +1528,7 @@ mod tests {
                 ("usage", 2),
                 ("window", 7),
                 ("wirelog", 2),
-                ("workspace", 7),
+                ("workspace", 9),
                 ("worktree", 4),
             ]
         );

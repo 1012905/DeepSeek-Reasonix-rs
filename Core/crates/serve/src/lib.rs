@@ -74,6 +74,7 @@ pub mod updater;
 pub mod usage;
 pub mod window_panes;
 pub mod wirelog;
+pub(crate) mod workspace_desktop;
 pub(crate) mod workspace_files;
 pub(crate) mod workspace_git;
 pub(crate) mod workspace_image;
