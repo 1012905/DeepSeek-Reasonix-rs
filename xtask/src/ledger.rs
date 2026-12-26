@@ -3,9 +3,11 @@
 //! "cargo xtask parity --check" parses docs/parity/LEDGER.md and fails on:
 //! malformed rows, duplicate IDs, empty cells, unknown statuses, a done or
 //! blocked row whose Evidence is empty or a "pending"/"-"/"—" sentinel, a
-//! deferred row without the literal "target ", and an intentional-break row
-//! without "docs/adr/". Every in-scope behavior owns exactly one row; the
-//! ledger is the single source of truth for rewrite progress.
+//! deferred row that names no target release or one that is not ordered
+//! strictly later than the studio release in Cargo.toml, and an
+//! intentional-break row without "docs/adr/". Every in-scope behavior owns
+//! exactly one row; the ledger is the single source of truth for rewrite
+//! progress.
 //!
 //! A done or intentional-break row's `path:line` anchors are additionally
 //! resolved against the working tree (case-sensitive, via `git ls-files`, so
@@ -13,6 +15,7 @@
 //! only while recorded in `xtask/ledger-baseline.json`. The claim is anchor
 //! existence, never a test outcome: this gate reads bytes, it never runs one.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::PathBuf;
@@ -346,8 +349,294 @@ pub fn load_baseline(path: &std::path::Path) -> Result<BTreeMap<String, usize>, 
     Ok(map)
 }
 
-/// Validates ledger markdown; returns all violations (empty = valid).
-pub fn validate(md: &str) -> Vec<Violation> {
+// ---- deferred target ordering (release-plan arm ②) --------------------------
+
+/// One full semantic version: the numeric core plus its optional pre-release
+/// identifiers. Build metadata is parsed away because precedence ignores it.
+#[derive(Debug, Clone)]
+struct Version {
+    core: [u64; 3],
+    pre: Option<Vec<String>>,
+}
+
+/// The release identity a `deferred` row must be later than, and the file that
+/// said so, because a failing row has to name its own authority. `Cut` is arm
+/// ②'s anchor; `Anchor` above already names a `path:line` citation.
+pub struct Cut {
+    version: Version,
+    /// The spelling the manifest carries, kept for the violation text.
+    text: String,
+    source: &'static str,
+}
+
+/// Where the cut comes from: the studio line, which is what a ledger `target`
+/// phrase names. `release.rs` owns this identity (`STUDIO_CARGO_TOML`) but its
+/// reader is private, so the key is re-read instead of a version typed in.
+const CUT_SOURCE: &str = "Cargo.toml [workspace.package] version";
+
+fn studio_cut(root: &std::path::Path) -> Result<Cut, String> {
+    let manifest =
+        fs::read_to_string(root.join("Cargo.toml")).map_err(|err| format!("Cargo.toml: {err}"))?;
+    let text = table_version(&manifest, "[workspace.package]")
+        .ok_or("no version under [workspace.package] in Cargo.toml")?;
+    let version = Version::parse(text)
+        .ok_or_else(|| format!("{CUT_SOURCE} = {text:?} is not a full MAJOR.MINOR.PATCH"))?;
+    Ok(Cut {
+        version,
+        text: text.to_owned(),
+        source: CUT_SOURCE,
+    })
+}
+
+/// The `version` assigned inside one manifest table — the key
+/// `release.rs::table_version` reads for the studio line.
+fn table_version<'a>(manifest: &'a str, table: &str) -> Option<&'a str> {
+    let mut in_table = false;
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_table = line == table;
+            continue;
+        }
+        if in_table
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "version"
+        {
+            return Some(value.trim().trim_matches('"'));
+        }
+    }
+    None
+}
+
+fn digits_end(bytes: &[u8], from: usize) -> usize {
+    let mut index = from;
+    while matches!(bytes.get(index), Some(byte) if byte.is_ascii_digit()) {
+        index += 1;
+    }
+    index
+}
+
+/// The end of a dot-separated run of semver identifiers (alphanumerics and
+/// hyphens), which is where a pre-release or build section stops.
+fn ident_end(bytes: &[u8], from: usize) -> usize {
+    let mut index = from;
+    loop {
+        let run = index;
+        while matches!(bytes.get(index), Some(byte) if byte.is_ascii_alphanumeric() || byte == &b'-')
+        {
+            index += 1;
+        }
+        if index == run || bytes.get(index) != Some(&b'.') {
+            return index;
+        }
+        index += 1;
+    }
+}
+
+impl Version {
+    /// The full version starting at `start`, with the index just past it. A run
+    /// inside a longer dotted sequence (`1.2.3.4`) or a partial one (`1.0`)
+    /// names no version; build metadata is read but never part of the identity.
+    fn at(bytes: &[u8], start: usize) -> Option<(Version, usize)> {
+        let mut index = start;
+        let mut core = [0u64; 3];
+        for (depth, slot) in core.iter_mut().enumerate() {
+            let end = digits_end(bytes, index);
+            if end == index {
+                return None;
+            }
+            *slot = std::str::from_utf8(&bytes[index..end]).ok()?.parse().ok()?;
+            index = end;
+            if depth < 2 {
+                if bytes.get(index) != Some(&b'.') {
+                    return None;
+                }
+                index += 1;
+            }
+        }
+        let mut pre = None;
+        if bytes.get(index) == Some(&b'-') {
+            let end = ident_end(bytes, index + 1);
+            if end > index + 1 {
+                let run = std::str::from_utf8(&bytes[index + 1..end]).ok()?;
+                pre = Some(run.split('.').map(str::to_owned).collect());
+            }
+            index = end;
+        }
+        if bytes.get(index) == Some(&b'+') {
+            index = ident_end(bytes, index + 1);
+        }
+        // A dot followed by a digit means this was a longer dotted run.
+        if bytes.get(index) == Some(&b'.')
+            && matches!(bytes.get(index + 1), Some(b) if b.is_ascii_digit())
+        {
+            return None;
+        }
+        Some((Version { core, pre }, index))
+    }
+
+    /// A whole-string version, as a manifest or a label spells one.
+    fn parse(text: &str) -> Option<Version> {
+        let bytes = text.as_bytes();
+        let (version, end) = Version::at(bytes, 0)?;
+        (end == bytes.len()).then_some(version)
+    }
+}
+
+/// Semver 2.0 precedence: the numeric core, then a version with a pre-release
+/// below the same version without one, then identifiers left to right with
+/// numeric identifiers compared numerically — the step a string compare reads
+/// backwards, because `alpha.10` sorts under `alpha.9` as text.
+fn order(a: &Version, b: &Version) -> Ordering {
+    let core = a
+        .core
+        .iter()
+        .zip(b.core.iter())
+        .map(|(left, right)| left.cmp(right))
+        .find(|ord| ord.is_ne());
+    if let Some(core) = core {
+        return core;
+    }
+    match (&a.pre, &b.pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(x), Some(y)) => {
+            for (left, right) in x.iter().zip(y.iter()) {
+                let ord = match (left.parse::<u64>(), right.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => left.cmp(right),
+                };
+                if ord.is_ne() {
+                    return ord;
+                }
+            }
+            x.len().cmp(&y.len())
+        }
+    }
+}
+
+/// How the gate writes an identity in a violation.
+fn label(version: &Version) -> String {
+    let mut text = format!(
+        "{}.{}.{}",
+        version.core[0], version.core[1], version.core[2]
+    );
+    if let Some(pre) = &version.pre {
+        text.push('-');
+        text.push_str(&pre.join("."));
+    }
+    text
+}
+
+/// The phrase each `target` marker governs: the whole word, case-insensitively,
+/// followed by whitespace, cut at the first `,`, `;` or `|`. A bare `targets` is
+/// not a marker, and neither is the tail of another word.
+fn target_phrases(evidence: &str) -> Vec<String> {
+    let bytes = evidence.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        let whole_word = index == 0
+            || !matches!(bytes[index - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_');
+        if whole_word
+            && bytes[index..].len() >= 6
+            && bytes[index..index + 6].eq_ignore_ascii_case(b"target")
+            && matches!(bytes.get(index + 6), Some(byte) if byte.is_ascii_whitespace())
+        {
+            let from = index + 7;
+            let cut = evidence[from..]
+                .find([',', ';', '|'])
+                .map_or(evidence.len(), |offset| from + offset);
+            out.push(evidence[from..cut].trim().to_owned());
+        }
+        index += 1;
+    }
+    out
+}
+
+/// Every release identity one phrase names, deduplicated by precedence, so
+/// `1.0.0` and `1.0.0+build.7` are the one identity semver says they are.
+fn versions_in(text: &str) -> Vec<Version> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        let starts_here = index == 0 || !matches!(bytes[index - 1], b'.' | b'0'..=b'9');
+        if bytes[index].is_ascii_digit()
+            && starts_here
+            && let Some((version, end)) = Version::at(bytes, index)
+        {
+            if !out.iter().any(|seen| order(seen, &version).is_eq()) {
+                out.push(version);
+            }
+            index = end;
+            continue;
+        }
+        index += 1;
+    }
+    out
+}
+
+/// How a `deferred` row's Evidence fails arm ②, as the tail of
+/// `deferred row <id> …`; `None` once it names exactly one full version that is
+/// strictly later than the cut. Equal is a failure: the rule is *later*, and a
+/// row naming the release it ships in is not deferred at all.
+fn deferred_problem(evidence: &str, missing: bool, cut: &Cut) -> Option<String> {
+    const NAMED: &str = "needs a reason and a target release (\"target <version>\") in Evidence";
+    let stated = format!("{} from {}", cut.text, cut.source);
+    if missing {
+        return Some(NAMED.to_owned());
+    }
+    let phrases = target_phrases(evidence);
+    if phrases.is_empty() {
+        return Some(format!("{NAMED}: no `target` marker (cut {stated})"));
+    }
+    let mut found: Vec<Version> = Vec::new();
+    for phrase in &phrases {
+        for version in versions_in(phrase) {
+            if !found.iter().any(|seen| order(seen, &version).is_eq()) {
+                found.push(version);
+            }
+        }
+    }
+    if found.is_empty() {
+        return Some(format!(
+            "{NAMED}: the target phrase {:?} carries no full MAJOR.MINOR.PATCH \
+             (cut {stated})",
+            phrases[0]
+        ));
+    }
+    if found.len() > 1 {
+        let list = found.iter().map(label).collect::<Vec<_>>().join(", ");
+        return Some(format!(
+            "{NAMED}: the target phrase names {list}; one unambiguous identity is \
+             ordered and a guess is refused (cut {stated})"
+        ));
+    }
+    let target = &found[0];
+    match order(target, &cut.version) {
+        Ordering::Greater => None,
+        side => Some(format!(
+            "{NAMED}: target {} is {} the cut {stated}; a deferred row names a \
+             release strictly later, ordered on raw version cores — build metadata \
+             ignored, pre-release identifiers numeric, and the retired 1.0.x numbers \
+             in release.rs are note-file stems, never targets",
+            label(target),
+            if side == Ordering::Equal {
+                "equal to"
+            } else {
+                "earlier than"
+            }
+        )),
+    }
+}
+
+/// Validates ledger markdown; returns all violations (empty = valid). `cut` is
+/// the release identity every `deferred` row must name a successor to.
+pub fn validate(md: &str, cut: &Cut) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut header_seen = false;
@@ -427,17 +716,11 @@ pub fn validate(md: &str) -> Vec<Violation> {
             }
             // A deferred row is knowingly out of the current release: it must
             // say why and which release picks it up, so "deferred" can never
-            // become a quiet synonym for "forgotten".
+            // become a quiet synonym for "forgotten". Arm ② orders that target
+            // against the tree's own release identity.
             "deferred" => {
-                if evidence_missing || !evidence.contains("target ") {
-                    violations.push((
-                        line_no,
-                        format!(
-                            "deferred row {} needs a reason and a target release \
-                             (\"target <version>\") in Evidence",
-                            row.id()
-                        ),
-                    ));
+                if let Some(problem) = deferred_problem(evidence, evidence_missing, cut) {
+                    violations.push((line_no, format!("deferred row {} {problem}", row.id())));
                 }
             }
             "intentional-break" => {
@@ -514,6 +797,13 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     let root = repo_root();
+    let cut = match studio_cut(&root) {
+        Ok(cut) => cut,
+        Err(err) => {
+            eprintln!("xtask parity: cannot read the deferred target cut: {err}");
+            return ExitCode::from(2);
+        }
+    };
     let tracked = match tracked_paths(&root) {
         Ok(tracked) => tracked,
         Err(err) => {
@@ -529,7 +819,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     let mut line_cache: BTreeMap<String, Option<usize>> = BTreeMap::new();
-    let mut violations = validate(&md);
+    let mut violations = validate(&md, &cut);
     let (anchor_violations, reclaimable) = check_anchors(&md, &tracked, &baseline, &mut |file| {
         if let Some(seen) = line_cache.get(file) {
             return *seen;
@@ -562,6 +852,11 @@ pub fn run(args: &[String]) -> ExitCode {
         .join(", ");
     if violations.is_empty() {
         println!("xtask parity: OK ({total} rows; {summary})");
+        println!(
+            "xtask parity: deferred targets ordered against {cut_source} = {cut_text}",
+            cut_source = cut.source,
+            cut_text = cut.text
+        );
         if !baseline.is_empty() {
             let recorded: usize = baseline.values().sum();
             println!(
@@ -586,6 +881,32 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cut the shape-rule fixtures are ordered against. The arm-② cases
+    /// below name their own through `deferred_against`.
+    const CUT: &str = "1.0.0-alpha.9";
+
+    fn cut(text: &str) -> Cut {
+        Cut {
+            version: Version::parse(text).expect("fixture cut is a full version"),
+            text: text.to_owned(),
+            source: CUT_SOURCE,
+        }
+    }
+
+    /// The shape rules at `CUT`, so the pre-existing fixtures below keep reading
+    /// as one-argument checks.
+    fn validate(md: &str) -> Vec<Violation> {
+        super::validate(md, &cut(CUT))
+    }
+
+    fn deferred_against(cut_text: &str, evidence: &str) -> Vec<Violation> {
+        super::validate(&status_row("deferred", evidence), &cut(cut_text))
+    }
+
+    fn deferred(evidence: &str) -> Vec<Violation> {
+        deferred_against(CUT, evidence)
+    }
 
     const VALID: &str = concat!(
         "| ID | Area | Reference | Rust | Status | Evidence |\n",
@@ -660,12 +981,160 @@ mod tests {
         assert!(
             validate(&no_target)
                 .iter()
-                .any(|(_, msg)| msg.contains("target release"))
+                .any(|(_, msg)| msg.contains("no `target` marker"))
         );
-        let complete = format!(
+        // The arm-② change, stated on the fixture that used to pass: the old
+        // gate read the literal substring "target ", so 0.11.0 was enough.
+        let earlier = format!(
             "{header}| X-001 | X | a | b | deferred | the platform update slice is absent; target 0.11.0 |\n"
         );
+        assert!(
+            validate(&earlier)
+                .iter()
+                .any(|(_, msg)| msg.contains("earlier than the cut 1.0.0-alpha.9"))
+        );
+        let complete = format!(
+            "{header}| X-001 | X | a | b | deferred | the platform update slice is absent; target 1.1.0 |\n"
+        );
         assert!(validate(&complete).is_empty());
+    }
+
+    #[test]
+    fn a_target_must_be_strictly_later_than_the_cut() {
+        assert!(deferred("the slice is absent; target 1.1.0").is_empty());
+        let equal = deferred("the slice is absent; target 1.0.0-alpha.9");
+        assert!(
+            equal
+                .iter()
+                .any(|(_, msg)| msg.contains("is equal to the cut 1.0.0-alpha.9")),
+            "{equal:?}"
+        );
+        let earlier = deferred("the slice is absent; target 0.9.0");
+        assert!(
+            earlier
+                .iter()
+                .any(|(_, msg)| msg.contains("is earlier than the cut")),
+            "{earlier:?}"
+        );
+    }
+
+    /// The whole reason the arm is written as precedence and not as text: a
+    /// string compare puts `alpha.10` under `alpha.9`.
+    #[test]
+    fn pre_release_identifiers_order_numerically() {
+        assert!("1.0.0-alpha.10" < "1.0.0-alpha.9");
+        assert_eq!(
+            order(
+                &Version::parse("1.0.0-alpha.10").unwrap(),
+                &Version::parse("1.0.0-alpha.9").unwrap(),
+            ),
+            Ordering::Greater
+        );
+        assert!(deferred("the slice is absent; target 1.0.0-alpha.10").is_empty());
+        let earlier = deferred_against(
+            "1.0.0-alpha.10",
+            "the slice is absent; target 1.0.0-alpha.9",
+        );
+        assert!(
+            earlier
+                .iter()
+                .any(|(_, msg)| msg.contains("is earlier than the cut")),
+            "{earlier:?}"
+        );
+        // Running out of identifiers first is the lower one, and a version with
+        // a pre-release sorts below the same version without one.
+        assert!(deferred_against("1.0.0-alpha", "absent; target 1.0.0-alpha.1").is_empty());
+        let stable = deferred_against("1.0.0", "absent; target 1.0.0-alpha.1");
+        assert!(
+            stable
+                .iter()
+                .any(|(_, msg)| msg.contains("is earlier than the cut")),
+            "{stable:?}"
+        );
+    }
+
+    #[test]
+    fn an_unorderable_target_phrase_is_refused_not_guessed() {
+        for evidence in [
+            "absent; target next GA",
+            "absent; target #703",
+            "absent; target 2026-11-13",
+            "absent; target 1.0",
+            "absent; target 1.2.3.4",
+        ] {
+            let violations = deferred(evidence);
+            assert!(
+                violations
+                    .iter()
+                    .any(|(_, msg)| msg.contains("no full MAJOR.MINOR.PATCH")),
+                "{evidence}: {violations:?}"
+            );
+        }
+        let several = deferred("absent; target 1.0.0-alpha.10 or 1.2.0");
+        assert!(
+            several
+                .iter()
+                .any(|(_, msg)| msg.contains("names 1.0.0-alpha.10, 1.2.0")),
+            "{several:?}"
+        );
+        let markers = deferred("absent; target 1.0.0-alpha.10, target 1.2.0");
+        assert!(
+            markers
+                .iter()
+                .any(|(_, msg)| msg.contains("names 1.0.0-alpha.10, 1.2.0")),
+            "{markers:?}"
+        );
+    }
+
+    #[test]
+    fn the_target_marker_is_a_whole_word_in_any_case() {
+        assert!(deferred("absent; Target 1.1.0").is_empty());
+        assert!(deferred("absent; target\t1.1.0").is_empty());
+        for evidence in ["absent; targets 1.1.0", "absent; mytarget 1.1.0"] {
+            let violations = deferred(evidence);
+            assert!(
+                violations
+                    .iter()
+                    .any(|(_, msg)| msg.contains("no `target` marker")),
+                "{evidence}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_metadata_is_read_and_ignored_for_ordering() {
+        assert!(deferred_against("1.0.0", "absent; target 1.0.1+build.7").is_empty());
+        let equal = deferred_against("1.0.0", "absent; target 1.0.0+build.7");
+        assert!(
+            equal
+                .iter()
+                .any(|(_, msg)| msg.contains("is equal to the cut")),
+            "{equal:?}"
+        );
+    }
+
+    #[test]
+    fn a_retired_number_in_a_target_is_ordered_as_written() {
+        // `release.rs::RETIRED_NUMBERS` renumbers the 1.0.x NOTE STEMS to their
+        // alpha twins. A ledger target names a release still to come, so the raw
+        // core orders it; reading 1.0.0 as alpha.1 is the mistake the table's own
+        // comment warns about.
+        assert!(deferred("absent; target 1.0.1").is_empty());
+        assert!(deferred("absent; target the studio 1.0.0 stable").is_empty());
+        let named = deferred("absent; target 1.0.0-alpha.2");
+        assert!(
+            named
+                .iter()
+                .any(|(_, msg)| msg.contains("note-file stems, never targets")),
+            "{named:?}"
+        );
+    }
+
+    #[test]
+    fn the_cut_is_read_from_the_tree_not_hand_typed() {
+        let studio = studio_cut(&repo_root()).expect("Cargo.toml carries the studio line");
+        assert_eq!(studio.text, env!("CARGO_PKG_VERSION"));
+        assert_eq!(studio.source, CUT_SOURCE);
     }
 
     #[test]
