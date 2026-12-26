@@ -2307,7 +2307,6 @@ button, input, textarea { font-size: var(--fs-ui); }
 .btn.send:not(:disabled):focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(120 139 188 / .22); }
 .btn.send:disabled { opacity: 1; }
 
-:root[data-theme="light"] .flow .call[data-call] > .c:hover { border-color: var(--border) !important; background: var(--surface) !important; }
 :root[data-theme="light"] .flow .call[data-call] .tool-disclosure > summary.hl:hover { background: var(--overlay); }
 :root[data-theme="light"] .flow .call[data-call] .txt.bad { background: var(--page); color: #8b4e47; border-color: var(--border); }
 
@@ -2316,11 +2315,6 @@ button, input, textarea { font-size: var(--fs-ui); }
 :root[data-theme="light"] .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"])[data-lvl="warn"] > .g .sym { color: var(--warn); }
 :root[data-theme="light"] .flow .call:is([data-k="host"], [data-k="mem"], [data-k="extension"]):not([data-k="me"]):not([data-k="say"])[data-lvl="err"] > .g .sym { color: var(--err); }
 :root[data-theme="light"] .flow .call[data-prompt="pending"]:not([data-k="me"]):not([data-k="say"]) > .g .sym { color: var(--warn); }
-:root[data-theme="light"] .flow .call[data-prompt] > .c,
-:root[data-theme="light"] .flow .call[data-prompt] > .c:has(.apv:not([data-sealed])) {
-  border-color: var(--border) !important;
-  background: var(--surface) !important;
-}
 :root[data-theme="light"] .flow .call[data-prompt] > .c > .hl {
   border-bottom-color: var(--hair);
 }

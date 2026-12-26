@@ -1919,7 +1919,6 @@
     .compose .row:has([data-pending])::after { animation: none; background: var(--net); opacity: .5 }
     .scroll { scroll-behavior: auto }
     .btn:active, .navbtn:active, .tab:active, .copy:active, .act:active, .chip:active, .scope button:active { transform: none !important }
-    * { transition-duration: .01ms !important }
   }
 
   [data-fold~="side"] .cols {
@@ -3322,7 +3321,7 @@
     .onb-card, .onb-field, .onb-go, .onb-note, .prefs, .prefs-col { animation: none !important }
     .app[data-prefs] > .chrome, .app[data-prefs] > .cols { transform: none }
 
-    .vrow, .vnow .lb { animation: none !important; animation-delay: 0s !important }
+    .vrow, .vnow .lb { animation: none !important }
 
     .queue, .qi, .ovf, .tabconfirm, .grp[data-landed] { animation: none !important }
   }
