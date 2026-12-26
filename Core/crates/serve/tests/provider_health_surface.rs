@@ -237,6 +237,18 @@ async fn the_probe_refuses_the_ungranted_window_and_the_paired_device() {
     .await;
     assert_eq!(status, 403, "a paired device holds the grant: {body}");
     assert_eq!(body["code"], PROVIDER_EDITING_DISABLED, "{body}");
+    // The pane face carries the same gate: the middleware normalizes the
+    // `/rt/{id}/` prefix, so a verb reached through a pane refuses identically.
+    let (prefixed, body) = ask(
+        &closed.app,
+        Method::POST,
+        "/rt/r1/providers/health",
+        r#"{"name":"relay"}"#,
+        false,
+    )
+    .await;
+    assert_eq!(prefixed, 403, "the runtime-prefixed twin answered: {body}");
+    assert_eq!(body["code"], PROVIDER_EDITING_DISABLED, "{body}");
 }
 
 /// A body beyond the one declared field is not a probe with an extra hint: Go
