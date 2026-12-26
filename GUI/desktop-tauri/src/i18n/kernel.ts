@@ -885,6 +885,7 @@ const SAID: Record<string, string> = {
   "rewind.file_conflicts": "kernel.the_rewind_found_file_conflicts",
   "rewind.plan_disabled": "kernel.the_rewind_plan_is_disabled",
   "rewind.revision_mismatch": "kernel.the_session_changed_after_the",
+  "rewind.undo_recovery_pending": "kernel.an_unfinished_rewind_undo_is",
   "rewind.unknown_plan": "kernel.the_rewind_plan_is_unknown",
   "rewind.workspace_token_mismatch": "kernel.the_workspace_changed_after_the",
   "session.import_exists": "kernel.the_destination_already_holds_this",
