@@ -7,6 +7,7 @@ pub mod discover;
 pub mod endpoint;
 pub mod engine;
 pub mod fail;
+pub mod pool;
 pub mod transport;
 
 pub use conn::{Conn, Event, Subscription};
@@ -17,4 +18,5 @@ pub use engine::{
     read_active_port,
 };
 pub use fail::{BrowserError, LaunchCause};
+pub use pool::Pool;
 pub use transport::{MAX_CDP_MESSAGE_BYTES, StreamTransport, Transport, WsTransport};
