@@ -4,7 +4,7 @@
 //! one interface — a WebSocket to a debugging port, a NUL-framed pipe on child
 //! descriptors, and an endpoint the host supplies. They differ only in framing,
 //! so this module keeps the interface and the two framings that need no
-//! descriptor placement; the pipe variant arrives with the launch lane.
+//! descriptor placement; the pipe arm stays unported, which is why `engine::USE_PIPE` is false.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
