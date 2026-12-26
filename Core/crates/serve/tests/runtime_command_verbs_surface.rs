@@ -453,3 +453,79 @@ fn resume_is_a_tree_write_and_the_file_revert_pair_is_not() {
         "/rt/r1/rewind/file/commit"
     ));
 }
+
+/// `session_tail.go:18-21` decodes one field: a blank or unparseable body is the
+/// missing field, never a copy of whatever happens to be open.
+#[tokio::test]
+async fn tail_refuses_a_blank_path_and_an_unparseable_body() {
+    let fix = surface("n1-tail-blank");
+    for body in [r#"{"path":""}"#, r#"{"path":"   "}"#, "{"] {
+        let (status, json) = send(&fix.app, Method::POST, "/rt/r1/session/tail", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
+        assert_eq!(json["code"], MISSING_FIELD, "{body}: {json}");
+        assert_eq!(json["params"]["field"], "path", "{body}: {json}");
+    }
+}
+
+/// The copy shares `sessionFileInDir` with the swap, so the same two identities
+/// answer: an untranscript-like name is 400 `session.bad_path`, a real transcript
+/// under another folder is 403 `session.outside`.
+#[tokio::test]
+async fn tail_refuses_a_path_it_may_not_read() {
+    let fix = surface("n1-tail-names");
+    let dir = fix.open.parent().expect("the open has a dir");
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "x").expect("seed a non-transcript");
+    let body = serde_json::json!({ "path": notes.to_string_lossy() });
+    let (status, json) = send(
+        &fix.app,
+        Method::POST,
+        "/rt/r1/session/tail",
+        &json_body(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], SESSION_BAD_PATH, "{json}");
+
+    let elsewhere = fix.workspace.join("20261115-080000.000000000-there.jsonl");
+    std::fs::write(&elsewhere, "{\"role\":\"user\",\"content\":\"there\"}\n").expect("seed");
+    let body = serde_json::json!({ "path": elsewhere.to_string_lossy() });
+    let (status, json) = send(
+        &fix.app,
+        Method::POST,
+        "/rt/r1/session/tail",
+        &json_body(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], SESSION_OUTSIDE, "{json}");
+}
+
+/// A transcript the list offered before the erase is `session.unknown`, not a fork
+/// failure: the caller's next move is to re-list, not to retry.
+#[tokio::test]
+async fn tail_refuses_a_transcript_that_is_not_there() {
+    let fix = surface("n1-tail-gone");
+    let dir = fix.open.parent().expect("the open has a dir");
+    let gone = dir.join("20261114-070000.000000000-erased.jsonl");
+    let body = serde_json::json!({ "path": gone.to_string_lossy() });
+    let (status, json) = send(
+        &fix.app,
+        Method::POST,
+        "/rt/r1/session/tail",
+        &json_body(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
+    assert_eq!(json["code"], SESSION_UNKNOWN, "{json}");
+}
+
+/// The verb gate is the route's, not the path validator's: a GET is the method
+/// envelope before any body is read.
+#[tokio::test]
+async fn tail_refuses_the_wrong_verb_with_the_envelope() {
+    let fix = surface("n1-tail-verb");
+    let (status, json) = send(&fix.app, Method::GET, "/rt/r1/session/tail", "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{json}");
+}
