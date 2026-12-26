@@ -2705,6 +2705,39 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/history/search"),
     },
+    ReadyPair {
+        go_file: "internal/session/control/peer_settings.go",
+        go_type: "PeersSettings",
+        ts_file: BOUNDARY,
+        ts_type: "PeersSettings",
+        rust_file: BOUNDARY_RS,
+        rust_type: "PeersSettingsView",
+        reason: "the session-messaging pane's whole row, snake_case on the wire (GET /peers/settings)",
+        fields: None,
+        emitter: route("/peers/settings"),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/peer_settings.go",
+        go_type: "PeerReleased",
+        ts_file: BOUNDARY,
+        ts_type: "PeerProject",
+        rust_file: BOUNDARY_RS,
+        rust_type: "PeerProjectView",
+        reason: "one released project the peers pane lists (GET /peers/settings)",
+        fields: None,
+        emitter: route("/peers/settings"),
+    },
+    ReadyPair {
+        go_file: "internal/platform/gitpush/push.go",
+        go_type: "Result",
+        ts_file: WORKSPACE,
+        ts_type: "PushResult",
+        rust_file: "Core/crates/platform/src/git/gitpush.rs",
+        rust_type: "PushOutcome",
+        reason: "the push a branch send made, and whether it opened the remote ref (POST /git/push)",
+        fields: None,
+        emitter: route("/git/push"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -2773,8 +2806,9 @@ pub(crate) const RETIRED: &[RetiredRow] = &[
 /// declared so the gate can say so explicitly; flip the row to [`READY`] when
 /// the Rust struct lands.
 pub(crate) const PENDING: &[PendingRow] = &[
-    // The shell drives `/peers*` through sse_boundary.ts, which serve does not
-    // mount, and no mounted body or frame answers with these shapes.
+    // The shell drives `/peers`, `/peers/send` and `/peers/held/:param` through
+    // sse_boundary.ts; serve still leaves those three patterns unmounted, so no
+    // mounted body or frame answers with these shapes.
     PendingRow {
         go_file: "internal/session/control/peer_mail_send.go",
         go_type: "PeerView",
@@ -2950,18 +2984,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "SandboxSettings",
         ts_file: BOUNDARY,
         ts_type: "SandboxSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/peer_settings.go",
-        go_type: "PeersSettings",
-        ts_file: BOUNDARY,
-        ts_type: "PeersSettings",
-    },
-    PendingRow {
-        go_file: "internal/session/control/peer_settings.go",
-        go_type: "PeerReleased",
-        ts_file: BOUNDARY,
-        ts_type: "PeerProject",
     },
     PendingRow {
         go_file: "internal/session/control/mods.go",
@@ -3145,12 +3167,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "File",
         ts_file: WORKSPACE,
         ts_type: "CommitFile",
-    },
-    PendingRow {
-        go_file: "internal/platform/gitpush/push.go",
-        go_type: "Result",
-        ts_file: WORKSPACE,
-        ts_type: "PushResult",
     },
     PendingRow {
         go_file: "internal/frontend/serve/themes.go",
