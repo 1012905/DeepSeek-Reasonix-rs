@@ -24,6 +24,7 @@ pub mod apikey_env;
 pub mod attachments;
 pub mod auto_archive;
 pub mod background_jobs;
+pub mod backup;
 pub mod browser;
 pub mod capability_activation;
 pub mod ccswitch;
