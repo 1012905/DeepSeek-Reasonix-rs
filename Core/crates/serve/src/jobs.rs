@@ -68,7 +68,7 @@ async fn cancel_job(
     State(ctrl): State<Option<Arc<TurnController>>>,
     PathArg(target): PathArg<JobPath>,
 ) -> Response {
-    let Some(table) = ctrl.as_ref().and_then(TurnController::job_table) else {
+    let Some(table) = ctrl.as_deref().and_then(TurnController::job_table) else {
         return no_runtime();
     };
     let id = target.job;
@@ -99,7 +99,7 @@ async fn read_output(
     PathArg(target): PathArg<JobPath>,
     query: Query<OutputQuery>,
 ) -> Response {
-    let Some(table) = ctrl.as_ref().and_then(TurnController::job_table) else {
+    let Some(table) = ctrl.as_deref().and_then(TurnController::job_table) else {
         return no_runtime();
     };
     let limit = output_limit(query.max.as_deref());

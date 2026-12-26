@@ -190,8 +190,7 @@ async fn save_rules(State(target): State<PermissionsTarget>, request: Request) -
     };
     let outcome = tokio::task::spawn_blocking(move || apply_rules(&target, &body)).await;
     match outcome {
-        Ok(Ok(view)) => write_json(&view),
-        Ok(Err(response)) => response,
+        Ok(Ok(response)) | Ok(Err(response)) => response,
         Err(err) => {
             tracing::warn!("serve: permission rules save task ended: {err}");
             read_failed()

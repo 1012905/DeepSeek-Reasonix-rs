@@ -161,7 +161,8 @@ async fn assign_role(State(target): State<RolesTarget>, request: Request) -> Res
         return unknown_role(&body.role);
     };
     let effort = body.effort.as_deref().map(str::trim).map(str::to_owned);
-    let outcome = tokio::task::spawn_blocking(move || apply_assign(&target, role, &body, effort));
+    let outcome =
+        tokio::task::spawn_blocking(move || apply_assign(&target, role, &body, effort)).await;
     match outcome {
         Ok(response) => response,
         Err(err) => {
