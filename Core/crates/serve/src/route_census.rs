@@ -127,7 +127,8 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         path: "/studio/logs",
     },
     // plugin packages: the registry, the dry-run plan, apply, the enabled
-    // flip, removal, and the export stub (docs/PLUGIN_PACKAGES.md).
+    // flip, removal, the export stub, and the reload a mutation's note names
+    // (docs/PLUGIN_PACKAGES.md; routes.go:88).
     CensusEntry {
         family: "plugins",
         methods: &["GET"],
@@ -157,6 +158,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "plugins",
         methods: &["GET"],
         path: "/plugins/{name}/export",
+    },
+    CensusEntry {
+        family: "plugins",
+        methods: &["POST"],
+        path: "/extensions/reload",
     },
     // model sources: catalog, list, save, probe (providers.go:42-44, 47-48)
     CensusEntry {
@@ -573,9 +579,9 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/workspace/roots/remove",
     },
-    // the approval boundary (boundary.go:16-18 on the runtime mux): the read and
-    // the grant-gated save share one registration, and the session-grant revoke
-    // is its own path.
+    // the approval boundary (boundary.go:16-19 on the runtime mux): the read and
+    // the grant-gated save share one registration, and each revoke is its own
+    // path — the session grant's and the remembered record's.
     CensusEntry {
         family: "permissions",
         methods: &["GET", "POST"],
@@ -585,6 +591,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "permissions",
         methods: &["POST"],
         path: "/permissions/revoke",
+    },
+    CensusEntry {
+        family: "permissions",
+        methods: &["POST"],
+        path: "/permissions/remembered/revoke",
     },
     // the role table (roles.go:47-52): the read and the assignment are one
     // registration, the override list and its clear are each their own.
@@ -1529,7 +1540,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty families, two hundred fifty-seven
+        // The matrix this wave freezes: forty families, two hundred fifty-nine
         // mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
@@ -1550,8 +1561,8 @@ mod tests {
                 ("mcp", 11),
                 ("memory", 10),
                 ("network", 1),
-                ("permissions", 2),
-                ("plugins", 6),
+                ("permissions", 3),
+                ("plugins", 7),
                 ("presets", 3),
                 ("providers", 10),
                 ("readmodels", 9),

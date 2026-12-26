@@ -1,5 +1,6 @@
-//! The conveyor batch's seven routes against the production router (Go
-//! `serve/boundary.go:16-19`, `serve/roles.go:47-52`, `serve/jobs.go:8-11`).
+//! Nine mounted verbs against the production router (Go
+//! `serve/boundary.go:16-19`, `serve/roles.go:47-52`, `serve/jobs.go:8-11`,
+//! `serve/routes.go:88`).
 //!
 //! Two things are pinned per path beyond "it answers": the field names the Studio
 //! port driver reads, and which writes ride the provider-edit grant. A mount that
@@ -17,15 +18,18 @@ use axum::http::Method;
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
 use reasonix_agent::sink::Sink;
-use reasonix_config::RootEnv;
 use reasonix_config::paths::DirEnv;
+use reasonix_config::project_grants::ProjectGrantStore;
+use reasonix_config::{RootEnv, RootId};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_serve::census_mounts;
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
+use reasonix_serve::plugin_store::{ExtensionsReload, ExtensionsReloadError};
 use reasonix_serve::refuse::{
-    METHOD_NOT_ALLOWED, PERMISSIONS_EDITING_DISABLED, ROLES_EDITING_DISABLED,
+    BUSY_RELOAD_EXTENSIONS, METHOD_NOT_ALLOWED, PERMISSIONS_EDITING_DISABLED,
+    PERMISSIONS_RULE_REQUIRED, ROLES_EDITING_DISABLED,
 };
 use reasonix_serve::router::{RouterConfig, build_router};
 use reasonix_session::fanout::{BroadcasterHandle, Subscription, SubscriptionMode};
@@ -87,6 +91,10 @@ fn binding(home: &Path) -> RootEnv {
 struct Surface {
     app: Router,
     config: PathBuf,
+    /// The home the router resolved, which is where the grant record lives.
+    home: PathBuf,
+    /// The workspace root the fixture's runtime opened.
+    root: PathBuf,
     _scratch: TempDir,
 }
 
@@ -124,11 +132,30 @@ impl RuntimeKitFactory for TestKit {
     }
 }
 
-/// A launch that opened the provider-edit surface, or one that opened nothing.
+/// A launch that opened the provider-edit surface and bound no reload seam.
+fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
+    build_surface(name, seed, grants, None)
+}
+
+/// The same launch with an extension-reload seam bound, which is what the
+/// production host does and what `POST /extensions/reload` answers on.
+fn surface_with_reload(
+    name: &str,
+    grants: HostGrants,
+    reload: Option<Arc<dyn ExtensionsReload>>,
+) -> Surface {
+    build_surface(name, "", grants, reload)
+}
+
 /// Every path here is runtime-scoped, so the fixture opens one: a hub with no
 /// runtime answers `hub.no_runtime_open` before any handler runs, and a hub with
 /// no kit cannot open one at all.
-fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
+fn build_surface(
+    name: &str,
+    seed: &str,
+    grants: HostGrants,
+    extensions_reload: Option<Arc<dyn ExtensionsReload>>,
+) -> Surface {
     let scratch = scratch(name);
     let home = scratch.path().join("home");
     std::fs::create_dir_all(&home).expect("create home");
@@ -167,6 +194,7 @@ fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
         ..OpenRuntimeRequest::default()
     })
     .expect("open the fixture runtime");
+    let resolved_home = binding.dir(RootId::Home);
     let app = build_router(
         hub,
         RouterConfig {
@@ -174,12 +202,15 @@ fn surface(name: &str, seed: &str, grants: HostGrants) -> Surface {
             config_binding: Some(binding),
             config_path: Some(config.clone()),
             grants,
+            extensions_reload,
             ..RouterConfig::default()
         },
     );
     Surface {
         app,
         config,
+        home: resolved_home,
+        root,
         _scratch: scratch,
     }
 }
@@ -203,7 +234,7 @@ async fn call(app: &Router, method: Method, path: &str, body: &str) -> (StatusCo
     )
 }
 
-/// The seven registrations are in the census the `ports` gate reads, and each
+/// The nine registrations are in the census the `ports` gate reads, and each
 /// carries exactly the verbs Go registers — no verb this build answers alone.
 #[test]
 fn the_census_carries_every_path_with_gos_method_arms() {
@@ -211,6 +242,8 @@ fn the_census_carries_every_path_with_gos_method_arms() {
     assert!(census_mounts("POST", "/permissions"));
     assert!(census_mounts("POST", "/permissions/revoke"));
     assert!(!census_mounts("GET", "/permissions/revoke"));
+    assert!(census_mounts("POST", "/permissions/remembered/revoke"));
+    assert!(!census_mounts("GET", "/permissions/remembered/revoke"));
     assert!(census_mounts("GET", "/roles"));
     assert!(census_mounts("POST", "/roles"));
     assert!(census_mounts("GET", "/roles/overrides"));
@@ -220,12 +253,86 @@ fn the_census_carries_every_path_with_gos_method_arms() {
     assert!(!census_mounts("GET", "/jobs/{job}/cancel"));
     assert!(census_mounts("GET", "/jobs/{job}/output"));
     assert!(!census_mounts("POST", "/jobs/{job}/output"));
-    // The arm this batch does not land: no assembly-side bind exists.
-    assert!(!census_mounts("POST", "/permissions/remembered/revoke"));
+    assert!(census_mounts("POST", "/extensions/reload"));
+    assert!(!census_mounts("GET", "/extensions/reload"));
 }
 
-/// Go `permissions` (boundary.go:38-56) answers `control.PermissionRules`, which
-/// `port/boundary.ts:26-38` reads as the lists plus `path`. `shadowedBy` and
+/// The remembered revoke (Go `boundary.go:97-130`) on the mounted verb: the
+/// workspace record loses exactly the named rule, and the answer is the read
+/// arm's own shape, so a pane cannot disagree with the file it just wrote.
+#[tokio::test]
+async fn remembered_revoke_drops_the_rule_and_answers_the_read_shape() {
+    let host = surface(
+        "perm-rem-revoke",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let store = ProjectGrantStore::new(&host.home);
+    let root = host.root.to_string_lossy().into_owned();
+    store
+        .update(&root, |mut grant| {
+            grant.allow = vec!["Edit".to_owned(), "Bash(go test:*)".to_owned()];
+            grant
+        })
+        .expect("the record seeds");
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/permissions/remembered/revoke",
+        r#"{"rule":"Edit"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(
+        json["remembered"],
+        Value::Array(vec!["Bash(go test:*)".into()]),
+        "{json}"
+    );
+    assert_eq!(json["rememberedPath"], store.path().display().to_string());
+    assert_eq!(
+        store.grant(&root).expect("record").allow,
+        vec!["Bash(go test:*)".to_owned()],
+        "the other remembered rule survives"
+    );
+}
+
+/// The two arms this build states: a blank rule is the caller's fix (400, typed),
+/// and a wrong method is the family's 405. A refusal writes nothing.
+#[tokio::test]
+async fn remembered_revoke_refuses_an_unnamed_rule_by_identity() {
+    let host = surface(
+        "perm-rem-refuse",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let store = ProjectGrantStore::new(&host.home);
+    let root = host.root.to_string_lossy().into_owned();
+    store
+        .update(&root, |mut grant| {
+            grant.allow = vec!["Edit".to_owned()];
+            grant
+        })
+        .expect("the record seeds");
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/permissions/remembered/revoke",
+        r#"{"rule":"   "}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], PERMISSIONS_RULE_REQUIRED, "{json}");
+    assert_eq!(
+        store.grant(&root).expect("record").allow,
+        vec!["Edit".to_owned()],
+        "the refused revoke left the record alone"
+    );
+    let (status, json) = call(&host.app, Method::GET, "/permissions/remembered/revoke", "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{json}");
+}
+
+/// Go `permissions` (boundary.go:38-56) answers `control.PermissionRules`, which/// `port/boundary.ts:26-38` reads as the lists plus `path`. `shadowedBy` and
 /// `effective` are the two this build states it cannot compute, so they are
 /// absent rather than empty: an editor that renders a blank layer outranking the
 /// file would read it as a real one.
@@ -340,6 +447,18 @@ async fn permissions_revoke_is_not_behind_the_edit_grant() {
     let (status, json) = call(&host.app, Method::GET, "/permissions/revoke", "").await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
     assert_eq!(json["code"], METHOD_NOT_ALLOWED);
+
+    // The grant table matches a row's path exactly, so the remembered revoke is
+    // ungated the same way — whatever the handler then says about its runtime.
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/permissions/remembered/revoke",
+        r#"{"rule":"Edit"}"#,
+    )
+    .await;
+    assert_ne!(json["code"], PERMISSIONS_EDITING_DISABLED, "{json}");
+    assert_ne!(status, StatusCode::FORBIDDEN, "{json}");
 }
 
 /// Go `roles` (roles.go:20-27) is `rolesResponse`, and `port/model.ts:107-114`
@@ -517,4 +636,47 @@ async fn job_routes_answer_instead_of_falling_through_to_the_shell() {
     let (status, json) = call(&host.app, Method::DELETE, "/jobs/7/cancel", "").await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
     assert_eq!(json["code"], METHOD_NOT_ALLOWED);
+}
+
+/// The reload verb (Go `serve.go:354-360`) at its final boundary: a launch whose
+/// reloader lands answers 204 with nothing to read back, and a wrong method keeps
+/// the family's 405.
+#[tokio::test]
+async fn extensions_reload_answers_no_content_when_the_seam_lands() {
+    let host = surface_with_reload(
+        "ext-reload-landed",
+        HostGrants::NONE,
+        Some(Arc::new(|| Ok(()))),
+    );
+    let (status, json) = call(&host.app, Method::POST, "/extensions/reload", "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+
+    let (status, json) = call(&host.app, Method::GET, "/extensions/reload", "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{json}");
+    assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{json}");
+}
+
+/// A busy runtime is the caller's retry and carries its identity: 409 with the
+/// code `kernel.ts` words, never a sentence a pane would have to read.
+#[tokio::test]
+async fn extensions_reload_refuses_a_busy_runtime_by_identity() {
+    let host = surface_with_reload(
+        "ext-reload-busy",
+        HostGrants::NONE,
+        Some(Arc::new(|| Err(ExtensionsReloadError::Busy))),
+    );
+    let (status, json) = call(&host.app, Method::POST, "/extensions/reload", "").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], BUSY_RELOAD_EXTENSIONS, "{json}");
+}
+
+/// The arm no production launch reaches — `assembly::host` binds a reloader for
+/// every boot — kept honest: a host that wired none names a server fault rather
+/// than the 404 a shell would read as an unmounted verb.
+#[tokio::test]
+async fn an_unwired_reload_names_itself_a_server_fault() {
+    let host = surface("ext-reload-unwired", "", HostGrants::NONE);
+    let (status, json) = call(&host.app, Method::POST, "/extensions/reload", "").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    assert_ne!(json["code"], BUSY_RELOAD_EXTENSIONS, "{json}");
 }

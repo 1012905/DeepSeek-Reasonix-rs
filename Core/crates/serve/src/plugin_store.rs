@@ -45,21 +45,47 @@ const PACKAGE_BUDGET_BYTES: u64 = 256 << 20;
 /// How deep a package tree may nest before it is refused as malformed.
 const MAX_PACKAGE_DEPTH: usize = 64;
 
-/// The extension reload a package mutation triggers. The production binding is
-/// the same seam `POST /extensions/reload` will call; until a host names one,
-/// a mutation reports that the running session was not rebuilt instead of
-/// pretending it was.
+/// The extension reload a package mutation triggers. `POST /extensions/reload`
+/// calls the same seam, so a mutation's note and the verb's refusal cannot
+/// disagree; until a host names one, a mutation reports that the running session
+/// was not rebuilt instead of pretending it was.
 pub trait ExtensionsReload: Send + Sync {
     /// Rebuilds the extension runtime from what is on disk now.
-    fn reload(&self) -> Result<(), String>;
+    fn reload(&self) -> Result<(), ExtensionsReloadError>;
 }
 
 impl<F> ExtensionsReload for F
 where
-    F: Fn() -> Result<(), String> + Send + Sync,
+    F: Fn() -> Result<(), ExtensionsReloadError> + Send + Sync,
 {
-    fn reload(&self) -> Result<(), String> {
+    fn reload(&self) -> Result<(), ExtensionsReloadError> {
         self()
+    }
+}
+
+/// Why a reload refused, as the boundary states it: a variant the caller can act
+/// on, never a sentence it has to read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExtensionsReloadError {
+    /// Active work or a background job holds the runtime (Go `busyErr`).
+    Busy,
+    /// The installed state would not read back, so nothing was reloaded.
+    Unreadable,
+    /// This host named no reloader, so no reload is answerable.
+    Unwired,
+}
+
+impl ExtensionsReloadError {
+    /// What the plugin mutation routes report in `reloadError` — the same bytes
+    /// the seam carried before the identity was typed.
+    pub fn note(&self) -> &'static str {
+        match self {
+            Self::Busy => crate::refuse::BUSY_RELOAD_EXTENSIONS,
+            Self::Unreadable => crate::refuse::PLUGIN_STATE_UNREADABLE,
+            Self::Unwired => {
+                "the extension reload seam is not wired in this build; restart the app to load the change"
+            }
+        }
     }
 }
 
@@ -337,14 +363,18 @@ impl PluginRuntime {
             .unwrap_or_else(|err| err.into_inner())
     }
 
-    fn reload_note(&self) -> Option<String> {
+    /// The reload the explicit verb spends: the bound seam's own outcome, typed.
+    pub fn reload_extensions(&self) -> Result<(), ExtensionsReloadError> {
         match &self.reload {
-            Some(seam) => seam.reload().err(),
-            None => Some(
-                "the extension reload seam is not wired in this build; restart the app to load the change"
-                    .to_owned(),
-            ),
+            Some(seam) => seam.reload(),
+            None => Err(ExtensionsReloadError::Unwired),
         }
+    }
+
+    fn reload_note(&self) -> Option<String> {
+        self.reload_extensions()
+            .err()
+            .map(|err| err.note().to_owned())
     }
 
     /// The installed packages, sorted by name then root.

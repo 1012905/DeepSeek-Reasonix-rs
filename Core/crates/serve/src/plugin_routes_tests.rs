@@ -2,7 +2,7 @@
 //! `PluginPlan` shape, and the reload seam's report are all exercised through
 //! `oneshot`, so the wire is what the window would see.
 
-use crate::plugin_store::ExtensionsReload;
+use crate::plugin_store::{ExtensionsReload, ExtensionsReloadError};
 use crate::router::{RouterConfig, build_router};
 use crate::test_support::tempdir;
 use axum::body::Body;
@@ -206,9 +206,7 @@ async fn an_enable_flip_reports_the_reload_error_from_the_seam() {
     assert_eq!(done["applied"], true);
 
     let failing: Option<Arc<dyn ExtensionsReload>> =
-        Some(Arc::new(
-            || Err("the runtime refused the reload".to_owned()),
-        ));
+        Some(Arc::new(|| Err(ExtensionsReloadError::Unreadable)));
     let (status, view, _) = call(
         router(home, failing),
         mutation(
@@ -219,7 +217,10 @@ async fn an_enable_flip_reports_the_reload_error_from_the_seam() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(view["reloadError"], "the runtime refused the reload");
+    assert_eq!(
+        view["reloadError"],
+        ExtensionsReloadError::Unreadable.note()
+    );
 
     let (_, packages, _) = call(router(home, None), get("/plugins")).await;
     assert_eq!(packages[0]["enabled"], false);

@@ -600,6 +600,9 @@ pub const PLUGIN_EXPORT_UNAVAILABLE: &str = "plugin.export_unavailable";
 pub const PLUGIN_NAME_EXISTS: &str = "plugin.name_exists";
 /// A plan conflict: the target directory is already occupied.
 pub const PLUGIN_TARGET_EXISTS: &str = "plugin.target_exists";
+/// `POST /extensions/reload` while this launch still admits work
+/// (`serve.go:276-281`, Go's `busyErr("busy.reload_extensions", …)`).
+pub const BUSY_RELOAD_EXTENSIONS: &str = "busy.reload_extensions";
 
 // The MCP family (mcp.go). Six verbs have a machine behind them; the rest name
 // the machine this build does not have.
@@ -640,11 +643,13 @@ pub const TERMINAL_UNSUPPORTED: &str = "terminal.unsupported";
 pub const TERMINAL_EXITED: &str = "terminal.exited";
 pub const TERMINAL_LIMIT: &str = "terminal.limit";
 
-/// The approval-boundary editor (`boundary.go:55`, `:70`, `:66`): the grant, a
-/// rule naming no registered tool, and a write the caller can still fix.
+/// The approval-boundary editor (`boundary.go:55`, `:70`, `:66`, `:105`): the
+/// grant, a rule naming no registered tool, a write the caller can still fix,
+/// and the remembered revoke's unnamed rule.
 pub const PERMISSIONS_EDITING_DISABLED: &str = "permissions.editing_disabled";
 pub const PERMISSIONS_RULE_UNKNOWN_TOOL: &str = "permissions.rule_unknown_tool";
 pub const PERMISSIONS_REJECTED: &str = "permissions.rejected";
+pub const PERMISSIONS_RULE_REQUIRED: &str = "permissions.rule_required";
 
 /// The role table (`roles.go:91`, `:99`, `:115`, `:184`, `:196`): which name is
 /// not a role, which reference matches nothing, which entry the user file lacks.
