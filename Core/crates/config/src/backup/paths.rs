@@ -297,13 +297,30 @@ mod tests {
 
     #[test]
     fn a_command_reports_only_the_paths_it_names() {
+        // Recognition of the other family's spelling is the claim here; its
+        // existence is not, because only one family has that file.
         let rows = command_paths("cat C:/Windows/System32/drivers/etc/hosts | wc -l");
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].path, "C:/Windows/System32/drivers/etc/hosts");
-        assert!(rows[0].exists, "every Windows box has a hosts file");
+        assert!(
+            statable(&rows[0].path),
+            "a drive-rooted word is asked about"
+        );
         assert!(command_paths("echo hi there").is_empty());
         assert!(command_paths("cargo fmt --all").is_empty());
         assert!(!statable("C:/a/../b"));
         assert!(!statable(&"x".repeat(1025)));
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let here = dir.path().join("hosts");
+        fs::write(&here, b"127.0.0.1 localhost").expect("write");
+        let here_text = here.to_string_lossy().into_owned();
+        let gone_text = dir.path().join("gone").to_string_lossy().into_owned();
+        let rows = command_paths(&format!("cat '{here_text}' '{gone_text}' | wc -l"));
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].path, here_text, "quotes are not part of the word");
+        assert_eq!(rows[1].path, gone_text);
+        assert!(rows[0].exists, "{here_text} is on disk");
+        assert!(!rows[1].exists, "{gone_text} is not");
     }
 }
