@@ -75,12 +75,13 @@ pub fn market_face(
                      registry direct"
                 ));
             }
-            let direct = market_transport(None)
-                .map_err(|failure| {
+            match market_transport(None) {
+                Ok(transport) => transport,
+                Err(failure) => {
                     on_log(&format!("market: no transport ({failure})"));
-                })
-                .ok()?;
-            direct
+                    return None;
+                }
+            }
         }
     };
     Some(Arc::new(MarketFace::new(transport, cache_root)))
