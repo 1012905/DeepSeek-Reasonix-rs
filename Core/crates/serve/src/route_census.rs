@@ -286,7 +286,7 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/present-files",
     },
-    // shell.go:10-11: the same one-user-file write shape, gated on the same
+    // frontend/serve/shell.go:10-11: the same one-user-file write shape, gated on the same
     // surface, with a read that stays open.
     CensusEntry {
         family: "boundary",

@@ -414,8 +414,8 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         STORAGE_MOVING_DISABLED,
         STORAGE_MOVE_DISABLED,
     ),
-    // shell.go:24-25: which program the agent's commands are handed to is the
-    // machine's own config; the read half (shell.go:14) is ungated on both sides.
+    // frontend/serve/shell.go:24-25: which program the agent's commands are handed to is the
+    // machine's own config; the read half (frontend/serve/shell.go:14) is ungated on both sides.
     gated(
         "/shell",
         GrantField::ProviderEdit,

@@ -41,7 +41,7 @@ use reasonix_serve::sink;
 use reasonix_session::fanout::{BroadcasterHandle, SubscriptionMode};
 use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, MemoryProactiveMode, MemoryRuntimeOptions, ProviderPosture,
-    RuntimeKit, RuntimeKitFactory, RuntimeSpec,
+    RuntimeKit, RuntimeKitFactory, RuntimeSpec, declared_shell_pin,
 };
 use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, RuntimeId};
 use reasonix_session::permission_vocabulary::SavedRules;
@@ -519,10 +519,11 @@ pub fn boot_spec(
 
 /// The construction spec one runtime opens from (the same projection
 /// `assembly::host::runtime_spec_for` makes, composed here because the CLI may
-/// not link the composition root): the config's policy, memory, limits, prompt
-/// and fold bounds, plus the provider the model reference resolves to. A config
-/// with no source opens the unconfigured placeholder; the first turn is refused
-/// with `provider.none_configured` rather than answered by a fake.
+/// not link the composition root): the config's policy, memory, limits, prompt,
+/// fold bounds and `[tools.shell]` pin, plus the provider the model reference
+/// resolves to. A config with no source opens the unconfigured placeholder; the
+/// first turn is refused with `provider.none_configured` rather than answered
+/// by a fake.
 fn build_spec(
     config: &Config,
     root: &str,
@@ -604,6 +605,13 @@ fn build_spec(
         spec.model = UNCONFIGURED_MODEL.to_owned();
         spec.provider_ref = unconfigured_ref();
     }
+    let shell = &config.tools.shell;
+    spec.shell_pin = declared_shell_pin(
+        &shell.prefer,
+        &shell.path,
+        &shell.args,
+        config.sandbox.bash_mode(),
+    );
     spec
 }
 

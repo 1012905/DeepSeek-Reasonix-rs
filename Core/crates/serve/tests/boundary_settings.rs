@@ -1201,10 +1201,10 @@ async fn a_verb_the_display_panes_do_not_drive_answers_the_typed_method_refusal(
 }
 
 // ---------------------------------------------------------------------------
-// /shell (Go shell.go:10-11)
+// /shell (Go frontend/serve/shell.go:10-11)
 // ---------------------------------------------------------------------------
 
-/// Go `shellSettings` (shell.go:14-16) is the read half, and Go gates only the
+/// Go `shellSettings` (frontend/serve/shell.go:14-16) is the read half, and Go gates only the
 /// write: an ungranted host still sees what the machine runs.
 #[tokio::test]
 async fn the_shell_read_answers_the_pin_and_the_resolved_interpreter() {
@@ -1221,9 +1221,9 @@ async fn the_shell_read_answers_the_pin_and_the_resolved_interpreter() {
     for key in ["effective", "auto", "platform"] {
         assert!(json.get(key).is_some(), "/shell must carry {key}: {json}");
     }
-    // Nothing in this build binds a `[tools.shell]` pin (`confine_bash` reads
-    // `Spec::shell`, which no assembly path fills), so the live interpreter
-    // stays the detected one even beside a stored path.
+    // A launcher line this machine cannot place binds nothing
+    // (`shell_launcher.go:117`): Windows-only, absolute local path. The pane
+    // echoes the stored declaration and keeps the detected interpreter.
     assert_eq!(json["effective"], json["auto"], "{json}");
     assert!(
         json["platform"].as_str().is_some_and(|p| !p.is_empty()),
@@ -1240,8 +1240,37 @@ async fn the_shell_read_answers_the_pin_and_the_resolved_interpreter() {
     }
 }
 
-/// Go's default read (`shell.go:52-56`): an unset `prefer` answers `"auto"`, and
-/// an absent pin is omitted rather than sent as the empty string.
+/// Go `ShellSettings()` (`session/control/shell.go:61-65`): `effective` is what a command is
+/// handed to, and a declaration that resolves away from detection changes it.
+/// The pinned file is this test binary — a real absolute local path no
+/// detection can produce — so the pane cannot answer the detected row.
+#[tokio::test]
+async fn the_shell_read_reports_a_declared_pin_as_the_interpreter_in_force() {
+    let exe = std::env::current_exe()
+        .expect("the test binary is a real absolute local file")
+        .to_string_lossy()
+        .into_owned();
+    let escaped = exe.replace('\\', "\\\\");
+    let host = surface(
+        "shell-read-pinned",
+        &format!("[tools.shell]\nprefer = \"powershell\"\npath = \"{escaped}\"\n"),
+        HostGrants::NONE,
+    );
+    let (status, json) = call(&host.app, Method::GET, "/shell", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["prefer"], "powershell", "{json}");
+    assert_eq!(
+        json["effective"]["path"], exe,
+        "the declared pin is not what the pane calls in force: {json}"
+    );
+    assert_ne!(
+        json["effective"], json["auto"],
+        "a pin that resolves is not the detected interpreter: {json}"
+    );
+}
+
+/// Go's default read (`session/control/shell.go:50-56`): an unset `prefer` answers
+/// `"auto"`, and an absent pin is omitted rather than sent as the empty string.
 #[tokio::test]
 async fn the_shell_read_answers_auto_when_the_file_pins_nothing() {
     let host = surface("shell-read-default", "", HostGrants::NONE);
@@ -1262,22 +1291,23 @@ async fn the_shell_read_answers_auto_when_the_file_pins_nothing() {
     );
 }
 
-/// Go `saveShellSettings` (shell.go:33-46) persists the choice and rebuilds in
+/// Go `saveShellSettings` (frontend/serve/shell.go:33-46) persists the choice and rebuilds in
 /// place, because boot binds the interpreter into the shell tool. This build has
-/// no in-place rebuild, so the write says so instead of answering the fresh read
-/// as though the running session had adopted it — the shape `/context/window`
-/// chose for the same missing rebuild.
+/// no in-place rebuild: the write refuses with the code that names it, while the
+/// read answers the file — what the next launch binds — so the running session
+/// keeps its card. `/context/window` chose the same split for the same gap.
 #[tokio::test]
 async fn a_shell_write_lands_in_the_user_file_and_names_the_rebinding_it_cannot_do() {
+    let exe = std::env::current_exe()
+        .expect("the test binary is a real absolute local file")
+        .to_string_lossy()
+        .into_owned();
+    let body = format!(
+        r#"{{"prefer":"powershell","path":"{}"}}"#,
+        exe.replace('\\', "\\\\")
+    );
     let host = surface("shell-save", "", HostGrants::NONE.allow_provider_edit());
-    let (status, json) = call(
-        &host.app,
-        Method::POST,
-        "/shell",
-        r#"{"prefer":"powershell","path":"C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"}"#,
-        false,
-    )
-    .await;
+    let (status, json) = call(&host.app, Method::POST, "/shell", &body, false).await;
     assert_eq!(status, StatusCode::CONFLICT, "{json}");
     assert_eq!(json["code"], SHELL_REBUILD_UNAVAILABLE, "{json}");
     let on_disk = written(&host.config);
@@ -1288,9 +1318,10 @@ async fn a_shell_write_lands_in_the_user_file_and_names_the_rebinding_it_cannot_
     let (status, reread) = call(&host.app, Method::GET, "/shell", "", false).await;
     assert_eq!(status, StatusCode::OK, "{reread}");
     assert_eq!(reread["prefer"], "powershell", "{reread}");
-    // The declaration is on disk; the interpreter commands are handed to is
-    // still the detected one, and the pane must not blur the two.
-    assert_eq!(reread["effective"], reread["auto"], "{reread}");
+    // The saved declaration is what a launch binds, so it answers as in force;
+    // that the running session never rebound is the refusal's own fact.
+    assert_eq!(reread["effective"]["path"], exe, "{reread}");
+    assert_ne!(reread["effective"], reread["auto"], "{reread}");
 }
 
 /// Go's `prefer` table (`edit_shell.go:13-29`, mirrored by
@@ -1318,7 +1349,7 @@ async fn a_shell_body_naming_an_unknown_prefer_is_refused_and_writes_nothing() {
     assert_eq!(written(&host.config), before, "a refused save wrote");
 }
 
-/// Go `shell.go:24-26` shares the provider-edit grant with every other route
+/// Go `frontend/serve/shell.go:24-26` shares the provider-edit grant with every other route
 /// that writes the machine's own config: a networked client must not pick which
 /// program the agent's commands are handed to.
 #[tokio::test]
