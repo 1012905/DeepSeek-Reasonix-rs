@@ -451,6 +451,7 @@ impl Hub {
         // binds after assembly (Go `NewRunner` inside `NewController`).
         let runs = spec.subagent_runs.clone();
         let delegation = HubDelegation::new(&root, &model, &spec.system_prompt, runs);
+        let peers = peer_cards(spec, session_path, &root);
         let assembled = open_registry(
             memory.clone(),
             &root,
@@ -466,7 +467,7 @@ impl Hub {
             &spec.extension_runtimes,
             &spec.extension_runtime,
             delegation.clone(),
-            &peer_cards(spec, session_path, &root),
+            &peers.as_ref().map(|hub| hub.tools()).unwrap_or_default(),
             &spec.web,
         );
         let ctrl = TurnController::new(TurnControllerParts {
@@ -542,6 +543,11 @@ impl Hub {
         }
         ctrl.bind_job_table(spec.jobs.clone());
         ctrl.bind_subagent_runs(crate::seams::SubagentRunPort::new(delegation));
+        // Go keeps the peer directory on the controller (`c.peers`), which is what
+        // lets a panel and the message cards read one spool instead of two.
+        if let Some(hub) = peers {
+            ctrl.bind_peers(hub);
+        }
         // Go `build.go:471`: the configured rules are judged against the
         // registry this open assembled, so a rule that matches nothing is
         // named once per runtime rather than silently never matching.
@@ -576,6 +582,7 @@ impl Hub {
             runtimes.remove(index)
         };
         if let Some(turn) = &slot.turn {
+            turn.stop_peers();
             turn.cancel();
             if let Err(err) = turn.snapshot() {
                 tracing::warn!("hub: snapshot before closing runtime {id}: {err}");
@@ -760,22 +767,24 @@ fn first_non_empty<'a>(values: &[&'a str]) -> Option<&'a str> {
 /// two message cards bind to that directory. A spool that will not open costs the
 /// cards, never the open — Go logs the same warning and leaves the session
 /// unreachable. A standby session publishes nothing and keeps its refusals.
-fn peer_cards(spec: &RuntimeSpec, session_path: &str, root: &str) -> Vec<Arc<dyn Tool>> {
-    let Some(host) = &spec.peers else {
-        return Vec::new();
-    };
+/// The hub is returned, not consumed: the panel and the cards read one directory.
+fn peer_cards(
+    spec: &RuntimeSpec,
+    session_path: &str,
+    root: &str,
+) -> Option<Arc<crate::peers::PeerHub>> {
+    let host = spec.peers.as_ref()?;
     // Go `peerTools`' `set`: a switch the user left off withdraws the cards rather
     // than leaving ones that only refuse, so no other session pays for them.
     if host.standby() {
-        return Vec::new();
+        return None;
     }
     host.open_hub(
         session_path,
         &reasonix_state::sessionstore::branch::branch_id(session_path),
         &crate::peers::views::base_name(root),
     )
-    .map(|hub| hub.tools())
-    .unwrap_or_default()
+    .ok()
 }
 
 #[allow(clippy::too_many_arguments)]
