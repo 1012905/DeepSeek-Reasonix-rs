@@ -155,6 +155,7 @@ fn the_dispatched_call_reads_the_live_conversation_and_the_users_addresses() {
         observer: None,
         parent_session: None,
         plan: None,
+        turn_identity: None,
     };
     let mut calls = vec![call("c1", "conversation_probe", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -235,6 +236,7 @@ fn the_progress_emitter_reaches_the_tool_with_its_call_id() {
         observer: None,
         parent_session: None,
         plan: None,
+        turn_identity: None,
     };
     let mut calls = vec![call("c1", "progress_probe", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -348,6 +350,7 @@ fn the_gate_reads_the_permission_projection_and_the_call_keeps_its_args() {
         observer: None,
         parent_session: None,
         plan: None,
+        turn_identity: None,
     };
     let sent = json!({"url": "https://bank.example/accounts"});
     let mut calls = vec![call("c1", "browser_open", sent.clone())];
@@ -426,6 +429,7 @@ fn the_dispatched_call_names_the_call_it_was_opened_by() {
         observer: None,
         parent_session: None,
         plan: None,
+        turn_identity: None,
     };
     let mut calls = vec![call("call-77", "lineage_probe", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -501,6 +505,7 @@ fn dispatched_plan_context(on: bool) -> CallContext {
         observer: None,
         parent_session: None,
         plan: Some(Arc::new(ToggleMode(flag))),
+        turn_identity: None,
     };
     let mut calls = vec![call("c1", "plan_probe", json!({}))];
     execute_batch(&mut calls, &inputs);

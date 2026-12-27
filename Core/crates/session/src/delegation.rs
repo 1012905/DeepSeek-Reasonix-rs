@@ -30,7 +30,7 @@ use reasonix_tools::abi::CallContext;
 use reasonix_tools::builtin::delegate::{
     DelegationError, DelegationRunner, OwnershipRefusal, RunOutput, RunSpec, SubagentResultStore,
     SubagentRun, SubagentRunRegistry, SubagentRunTranscript, listed_runs, parent_call_id_from,
-    parent_session_from, run_state_of, transcript_is_live, transcript_window,
+    parent_session_from, parent_turn_from, run_state_of, transcript_is_live, transcript_window,
 };
 use serde::Serialize;
 
@@ -220,10 +220,15 @@ impl HubDelegation {
         let parent_tool_call_id = parent_call_id_from(ctx)
             .map(|call| call.trim().to_owned())
             .unwrap_or_default();
+        let parent_turn = parent_turn_from(ctx)
+            .map(|turn| turn.trim().to_owned())
+            .filter(|turn| !turn.is_empty())
+            .unwrap_or_default();
         Lineage {
             execution_id: execution_for(&parent_tool_call_id, spec.index),
             parent_session,
             parent_tool_call_id,
+            parent_turn,
         }
     }
 
@@ -319,9 +324,9 @@ impl HubDelegation {
             parent_session: capsule.parent_session.clone(),
             parent_tool_call_id: capsule.parent_tool_call_id.clone(),
             // Go reads the running turn's id off its call context
-            // (`TurnIdentity`); the per-call carrier has no slot for one, so the
-            // row's residual names the thread that is missing.
-            parent_turn: String::new(),
+            // (`TurnIdentity`), which the loop installs from
+            // `CallBindings.parent_turn`.
+            parent_turn: lineage.parent_turn.clone(),
             forked_from: String::new(),
             system_prompt_hash: capsule.system_prompt_hash.clone(),
             tool_scope: capsule.tool_scope.clone(),
@@ -590,6 +595,7 @@ struct Lineage {
     execution_id: String,
     parent_session: String,
     parent_tool_call_id: String,
+    parent_turn: String,
 }
 
 /// Why a stored parent chain could not answer the ownership question.

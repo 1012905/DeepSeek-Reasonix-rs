@@ -1804,8 +1804,14 @@ impl TurnController {
         }
         self.ensure_session_path();
         let marker = self.mark_in_flight_turn(i64::try_from(self.session.len()).unwrap_or(0));
+        // The marker is the only name a delegation opened mid-turn can be filed
+        // under, and the transcript has no position for a turn that has not
+        // ended (Go `beginTurn`'s `delegation.WithTurnIdentity`).
+        self.agent
+            .set_turn_identity(marker.as_ref().map(|m| m.id.clone()));
         self.open_checkpoint_turn(input);
         let result = self.agent.run(input).await;
+        self.agent.set_turn_identity(None);
         let cancelled = self.begin_finish();
         if let Some(memory) = &self.memory {
             memory.clear_auto_memory_writes();

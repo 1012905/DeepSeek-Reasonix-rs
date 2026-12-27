@@ -119,6 +119,7 @@ impl Harness {
                 observer: None,
                 parent_session: None,
                 plan: None,
+                turn_identity: None,
             },
         )
     }
