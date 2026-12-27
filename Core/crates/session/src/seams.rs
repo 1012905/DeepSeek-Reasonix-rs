@@ -510,48 +510,15 @@ mod port_tests {
 
     struct NoPeers;
 
-    struct NoRuns;
-
-    impl reasonix_tools::builtin::delegate::SubagentRunRegistry for NoRuns {
-        fn runs(
-            &self,
-            _parent_session: &str,
-            _workspace_root: &str,
-        ) -> Result<
-            Vec<reasonix_tools::builtin::delegate::SubagentRun>,
-            reasonix_tools::builtin::delegate::DelegationError,
-        > {
-            Ok(Vec::new())
-        }
-
-        fn live_runs(
-            &self,
-            parent_session: &str,
-            workspace_root: &str,
-        ) -> Result<
-            Vec<reasonix_tools::builtin::delegate::SubagentRun>,
-            reasonix_tools::builtin::delegate::DelegationError,
-        > {
-            self.runs(parent_session, workspace_root)
-        }
-
-        fn transcript(
-            &self,
-            reference: &str,
-            _parent_session: &str,
-            _workspace_root: &str,
-            _after: i64,
-            _limit: i64,
-        ) -> Result<
-            reasonix_tools::builtin::delegate::SubagentRunTranscript,
-            reasonix_tools::builtin::delegate::DelegationError,
-        > {
-            Err(
-                reasonix_tools::builtin::delegate::DelegationError::NotFound {
-                    reference: reference.to_owned(),
-                },
-            )
-        }
+    /// The port is bound by the hub itself, so the round-trip test drives the one
+    /// registry the kernel has: unbound, it says no rows and no such run.
+    fn host_registry() -> Arc<dyn reasonix_tools::builtin::delegate::SubagentRunRegistry> {
+        crate::delegation::HubDelegation::new(
+            "",
+            "",
+            "",
+            Arc::new(crate::delegation::SubagentRunTable::default()),
+        )
     }
 
     impl PeerDirectory for NoPeers {
@@ -587,7 +554,7 @@ mod port_tests {
         let runs = SubagentRunPort::default();
         assert!(runs.get().is_none(), "no registry is not an empty one");
         let registry: Arc<dyn reasonix_tools::builtin::delegate::SubagentRunRegistry> =
-            Arc::new(NoRuns);
+            host_registry();
         let bound = SubagentRunPort::new(registry.clone());
         assert!(Arc::ptr_eq(&bound.get().unwrap(), &registry));
     }
@@ -604,7 +571,7 @@ mod port_tests {
             format!("{:?}", SubagentRunPort::default()),
             "SubagentRunPort(None)"
         );
-        let bound = SubagentRunPort::new(Arc::new(NoRuns));
+        let bound = SubagentRunPort::new(host_registry());
         assert_eq!(format!("{bound:?}"), "SubagentRunPort(Some(\"bound\"))");
     }
 }
