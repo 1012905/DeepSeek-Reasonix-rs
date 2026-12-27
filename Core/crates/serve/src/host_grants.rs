@@ -247,6 +247,12 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         PROVIDER_DISABLED,
     ),
     gated(
+        "/providers/health",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
+    gated(
         "/providers/health/settings",
         GrantField::ProviderEdit,
         PROVIDER_EDITING_DISABLED,

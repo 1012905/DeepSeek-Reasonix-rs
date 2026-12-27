@@ -17,6 +17,7 @@ use crate::router::RouterState;
 
 pub(crate) mod check;
 pub(crate) mod edit;
+pub(crate) mod health;
 pub(crate) mod listing;
 pub(crate) mod presets;
 pub(crate) mod probe;
@@ -37,6 +38,7 @@ pub(crate) fn providers_routes() -> Router<RouterState> {
         .merge(presets::routes())
         .merge(edit::routes())
         .merge(check::routes())
+        .merge(health::routes())
 }
 
 /// The ref a freshly saved source is selected by: its default model, or its

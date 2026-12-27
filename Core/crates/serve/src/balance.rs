@@ -209,7 +209,7 @@ struct CacheState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WalletFailure {
+pub(crate) enum WalletFailure {
     Unauthorized,
     Unreachable,
     Unreadable,
@@ -334,7 +334,10 @@ fn rfc3339_now() -> String {
 
 // ---- the transport and decoders ----
 
-async fn fetch(
+/// One wallet endpoint, read once. The `/balance` pane reaches it through the
+/// cache above; the provider health probe asks about a saved source that is not
+/// the active runtime, so it reads directly and answers its own finding.
+pub(crate) async fn fetch(
     url: &str,
     format: &str,
     key: &str,

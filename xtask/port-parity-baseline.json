@@ -45,7 +45,6 @@
     "/processes",
     "/prompt/refine",
     "/providers/check/model",
-    "/providers/health",
     "/remotes/:param/tree",
     "/remotes/wsl",
     "/sandbox",
