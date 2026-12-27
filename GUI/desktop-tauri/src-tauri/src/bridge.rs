@@ -120,6 +120,8 @@ const TEMPLATE: &str = r#"(() => {
     graphics: () => invoke("shell_graphics"),
     globalShortcut: () => invoke("shell_global_shortcut"),
     setGlobalShortcut: (binding) => invoke("shell_set_global_shortcut", { binding: text(binding) }),
+    tuiPath: () => invoke("shell_tui_path"),
+    setTuiPath: (enabled) => invoke("shell_set_tui_path", { enabled: enabled === true }),
     processMemory: () => invoke("shell_process_memory"),
     showTextContextMenu: (request) => invoke("text_context_menu", { request }),
     onDropPaths: (listener) => {

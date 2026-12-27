@@ -1,0 +1,24 @@
+.tui-feats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 2px 0 12px; }
+.tui-feat { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--surface); }
+.tui-feat-mark { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--brand-wash); color: var(--brand); }
+.tui-feat-mark .studio-icon { width: 15px; height: 15px; }
+.tui-feat-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tui-feat-text b { color: var(--text); font: var(--w-med) var(--fs-ui)/1.4 var(--ui); }
+.tui-feat-text > span { color: var(--faint); font: var(--w-reg) var(--fs-meta)/1.55 var(--ui); }
+
+.tui-cmd { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: 0 0 8px; border: 1px solid color-mix(in srgb, var(--brand) 20%, var(--border)); border-radius: var(--r-md); background: linear-gradient(135deg, var(--brand-wash), color-mix(in srgb, var(--brand-wash) 50%, var(--surface))); }
+.tui-cmd-mark { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid color-mix(in srgb, var(--brand) 22%, transparent); border-radius: var(--r-sm); background: var(--surface); color: var(--brand); }
+.tui-cmd-mark .studio-icon { width: 15px; height: 15px; }
+.tui-cmd-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--muted); font: var(--w-reg) var(--fs-meta)/1.6 var(--ui); }
+.tui-cmd-text kbd { display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid color-mix(in srgb, var(--text) 16%, var(--border)); border-bottom-width: 2px; border-radius: var(--r-xs); background: var(--surface); color: var(--text); font: var(--w-med) var(--fs-micro)/1.2 var(--mono); }
+.tui-cmd .tui-copy { flex: none; min-height: 26px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--brand) 18%, var(--border)); border-radius: var(--r-sm); background: var(--surface); color: var(--muted); letter-spacing: 0; }
+.tui-cmd .tui-copy:hover { background: var(--surface); color: var(--text); }
+
+.tui-pathrow { display: flex; align-items: center; gap: 16px; margin-top: 8px; }
+.tui-dirline { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.tui-dirline code { min-width: 0; color: var(--muted); font: var(--w-reg) var(--fs-meta)/1.5 var(--mono); overflow-wrap: anywhere; }
+.tui-dirline .copy { flex: none; min-height: 24px; padding: 2px; }
+.tui-state { display: inline-flex; align-items: center; gap: 6px; }
+.tui-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ghost); }
+.tui-dot[data-on] { background: var(--ok); }
+.tui-failed { color: var(--warn-ink); }

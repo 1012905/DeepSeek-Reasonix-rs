@@ -21,14 +21,20 @@ fn host_name() -> String {
     }
 }
 
+/// Where the shell's own files sit: the working tree in a dev run, the
+/// resources a packaged build shipped.
+pub fn resources<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<PathBuf> {
+    if tauri::is_dev() {
+        Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+    } else {
+        app.path().resource_dir()
+    }
+}
+
 pub fn resolve<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Layout> {
     let dev = tauri::is_dev();
     let tree = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let resources = if dev {
-        tree.clone()
-    } else {
-        app.path().resource_dir()?
-    };
+    let resources = resources(app)?;
     let host = std::env::var_os("REASONIX_STUDIO_HOST")
         .map(PathBuf::from)
         .unwrap_or_else(|| resources.join("bin").join(host_name()));

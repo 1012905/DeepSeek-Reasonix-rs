@@ -8,7 +8,7 @@ import { rankTerms, type SettingTerms } from "./settingRank";
 /** The settings table of contents: which sections exist, what each is called,
  *  what mark it carries and which question it answers. Kept out of Settings
  *  itself because it is a table, not a screen — the screen reads it. */
-export type Section = "common" | "display" | "controls" | "session" | "persona" | "model" | "providers" | "tools" | "peers" | "hooks" | "ext" | "network" | "remote" | "memory" | "usage" | "storage" | "account" | "versions" | "appearance" | "advanced";
+export type Section = "common" | "display" | "controls" | "session" | "persona" | "model" | "providers" | "tools" | "peers" | "hooks" | "ext" | "network" | "remote" | "memory" | "usage" | "storage" | "account" | "versions" | "appearance" | "terminal" | "advanced";
 
 export const ICON: Record<Section, FunctionalComponent> = {
   display: () => h(StudioIcon, { name: "monitor" }),
@@ -30,6 +30,7 @@ export const ICON: Record<Section, FunctionalComponent> = {
   account: () => h(StudioIcon, { name: "user" }),
   versions: () => h(StudioIcon, { name: "download" }),
   appearance: () => h(StudioIcon, { name: "palette" }),
+  terminal: () => h(StudioIcon, { name: "terminal" }),
   advanced: () => h(StudioIcon, { name: "sliders" }),
 };
 
@@ -49,6 +50,7 @@ export const NAV: [string, [Section, string][]][] = [
       ["display", "settings.conversation_display"],
       ["controls", "settings.controls_and_performance"],
       ["appearance", "settings.appearance"],
+      ["terminal", "terminal.name"],
       ["storage", "settings.data"],
       ["network", "usage.connections"],
       ["account", "settings.account_and_about"],
@@ -75,6 +77,7 @@ export const SECTION_DESC: Partial<Record<Section, string>> = {
   display: "settings.what_the_conversation_shows_and",
   controls: "settings.shortcuts_tabs_sending_while_running",
   appearance: "settings.light_or_dark_colours_fonts",
+  terminal: "terminal.page_desc",
   storage: "settings.memory_usage_storage_backup",
   network: "settings.network_remote_machines_phone",
   account: "settings.account_version_logs_community",
@@ -280,6 +283,10 @@ export const SETTINGS: SettingEntry[] = [
   { section: "appearance", anchor: "effects", title: "look.visual_effects", scope: "machine", apply: "immediate", keywords: ["磨砂", "模糊", "动画", "显卡", "gpu", "性能", "省电", "blur"] },
   { section: "common", anchor: "mode", title: "settings.light_and_dark", scope: "machine", apply: "immediate", keywords: ["深色", "浅色", "跟随系统", "定时", "时间段", "schedule", "dark", "light", "夜间", "夜晚", "暗色", "亮色", "黑色模式", "夜间模式", "深色模式", "浅色模式", "暗色模式"] },
   { section: "appearance", anchor: "scheme", title: "settings.palette", scope: "machine", apply: "immediate", keywords: ["主题", "theme", "色板", "高级外观", "导入主题", "自定义颜色", "colours"] },
+  { section: "terminal", anchor: "rikkatui", title: "terminal.intro_card", scope: "machine", apply: "none", keywords: ["RikkaTUI", "终端版本", "TUI", "rstui", "命令行", "terminal", "cli"] },
+  // PATH is this machine's, written by the shell itself: the row reads and
+  // edits the Windows environment, not Studio's own settings file.
+  { section: "terminal", anchor: "rikkatui-path", title: "terminal.path_title", scope: "machine", apply: "immediate", keywords: ["PATH", "rikkatui", "rstui", "环境变量", "命令行", "终端", "terminal", "环境"] },
 ];
 
 export const SETTING_AT = (anchor: string) => SETTINGS.find((s) => s.anchor === anchor);

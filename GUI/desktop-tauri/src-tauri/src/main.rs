@@ -27,6 +27,7 @@ mod reveal;
 mod shortcut;
 mod textmenu;
 mod theme;
+mod tuipath;
 
 /// A per-test directory under target/, which every runner can write to.
 #[cfg(test)]
@@ -82,6 +83,8 @@ fn main() {
             graphics::shell_graphics,
             shortcut::shell_global_shortcut,
             shortcut::shell_set_global_shortcut,
+            tuipath::shell_tui_path,
+            tuipath::shell_set_tui_path,
             procmem::shell_process_memory,
             textmenu::text_context_menu,
             browser::browser_show,
