@@ -35,6 +35,9 @@ pub struct CallBindings {
     /// `agent.CallContext(ctx)`), which is how a child record is paired back to
     /// the call that opened it.
     pub parent_tool_call_id: Option<String>,
+    /// The running turn's host-owned id (Go `delegation.TurnIdentity(ctx)`),
+    /// which is what a mid-turn delegation is filed under.
+    pub parent_turn: Option<String>,
 }
 
 impl CallBindings {
@@ -51,6 +54,7 @@ impl CallBindings {
             && self.plan_mode.is_none()
             && self.parent_session.is_none()
             && self.parent_tool_call_id.is_none()
+            && self.parent_turn.is_none()
         {
             return CallContext::new();
         }

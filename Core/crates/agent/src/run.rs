@@ -91,6 +91,10 @@ struct Seams {
     host_context: Option<Arc<dyn HostContext>>,
     parent_session: Option<Arc<dyn ParentSessionSource>>,
     plan: Option<Arc<dyn reasonix_tools::builtin::PlanModeReader>>,
+    /// The id of the turn now running, installed by whoever started it and
+    /// cleared when it ends (Go `delegation.WithTurnIdentity`). `None` means no
+    /// turn of this agent is in flight.
+    turn_identity: Option<String>,
 }
 
 /// The collaborator bundle one agent drives (Go: `agentServices` +
@@ -209,6 +213,13 @@ impl Agent {
     /// owned by (Go: the value `agent.ParentSession` reads off the context).
     pub fn set_parent_session_source(&self, source: Arc<dyn ParentSessionSource>) {
         self.seams.lock().expect("seams lock").parent_session = Some(source);
+    }
+
+    /// Installs the durable id of the turn now running so a delegation opened
+    /// mid-turn records against it (Go `delegation.WithTurnIdentity`). `None` is
+    /// the state between turns, so a child never names a stale turn.
+    pub fn set_turn_identity(&self, id: Option<String>) {
+        self.seams.lock().expect("seams lock").turn_identity = id;
     }
 
     /// Shares the controller's plan lifecycle instead of setting a flag: an
@@ -879,7 +890,7 @@ impl Agent {
             return ToolRound::Err(TurnError::ContextToolLoop { tools: unavailable });
         }
 
-        let (gate, asker, memory, observer, target_access, parent_session, plan) = {
+        let (gate, asker, memory, observer, target_access, parent_session, plan, turn_identity) = {
             let seams = self.seams.lock().expect("seams lock");
             (
                 seams.gate.clone(),
@@ -889,6 +900,7 @@ impl Agent {
                 seams.target_access.clone(),
                 seams.parent_session.clone(),
                 seams.plan.clone(),
+                seams.turn_identity.clone(),
             )
         };
         let inputs = BatchInputs {
@@ -905,6 +917,7 @@ impl Agent {
             observer,
             parent_session,
             plan,
+            turn_identity,
         };
         let batch = execute::execute_batch(calls, &inputs);
 

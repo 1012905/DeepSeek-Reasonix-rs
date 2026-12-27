@@ -825,6 +825,15 @@ pub fn parent_call_id_from(ctx: &CallContext) -> Option<String> {
         .and_then(|bindings| bindings.parent_tool_call_id.clone())
 }
 
+/// The id of the turn the call runs inside (Go `delegation.TurnIdentity(ctx)`),
+/// read off the composite bindings the loop installs. A standalone
+/// `ParentSessionBinding` names no turn, so it carries none.
+pub fn parent_turn_from(ctx: &CallContext) -> Option<String> {
+    ctx.value()?
+        .downcast_ref::<crate::CallBindings>()
+        .and_then(|bindings| bindings.parent_turn.clone())
+}
+
 /// A capability marker for byte-offset paged readers (Go `tool.Paged`).
 pub trait PagedTool: Capability {
     fn paged(&self) -> bool;

@@ -105,6 +105,10 @@ pub struct BatchInputs<'a> {
     /// The plan lifecycle the call runs under (Go: `planmode.WithActive`).
     /// `None` leaves the phase unread, which the plan tools read as inactive.
     pub plan: Option<Arc<dyn reasonix_tools::builtin::PlanModeReader>>,
+    /// The durable id of the turn this batch executes inside, minted by whoever
+    /// started it (Go: `delegation.WithTurnIdentity`). `None` leaves a delegated
+    /// record without a parent turn.
+    pub turn_identity: Option<String>,
 }
 
 /// The per-call context: every binding the loop installs for one call.
@@ -132,6 +136,7 @@ fn call_context(inputs: &BatchInputs<'_>, call_id: &str) -> CallContext {
         bindings.parent_session = source.parent_session();
     }
     bindings.parent_tool_call_id = Some(call_id.to_owned());
+    bindings.parent_turn = inputs.turn_identity.clone();
     bindings.into_context()
 }
 

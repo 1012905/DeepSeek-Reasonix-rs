@@ -156,6 +156,7 @@ fn one_writer_call_records_one_before_and_one_after_in_order() {
         observer: Some(observer.clone()),
         parent_session: None,
         plan: None,
+        turn_identity: None,
     };
     let mut calls = vec![call("c1", "preview_writer", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -198,6 +199,7 @@ fn a_read_only_call_produces_no_mutation_record() {
         observer: Some(observer.clone()),
         parent_session: None,
         plan: None,
+        turn_identity: None,
     };
     let mut calls = vec![call("c1", "read_only_probe", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -228,6 +230,7 @@ fn only_the_writer_in_a_mixed_batch_is_recorded() {
         observer: Some(observer.clone()),
         parent_session: None,
         plan: None,
+        turn_identity: None,
     };
     let mut calls = vec![
         call("c1", "read_only_probe", json!({})),
