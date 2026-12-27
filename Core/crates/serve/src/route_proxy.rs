@@ -82,6 +82,9 @@ mod tests {
         "/plugins/enabled",
         "/plugins/{name}",
         "/plugins/{name}/export",
+        // The community registry's browse pair (market.go:31-32).
+        "/market/packages",
+        "/market/packages/{handle}/{name}",
         "/providers",
         "/providers/protocols",
         "/providers/probe",

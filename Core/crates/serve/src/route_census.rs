@@ -164,6 +164,18 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/extensions/reload",
     },
+    // The community registry's browse pair (market.go:31-32, mounted beside the
+    // extension families at routes.go:33): the listing and one package's detail.
+    CensusEntry {
+        family: "market",
+        methods: &["GET"],
+        path: "/market/packages",
+    },
+    CensusEntry {
+        family: "market",
+        methods: &["GET"],
+        path: "/market/packages/{handle}/{name}",
+    },
     // model sources: catalog, list, save, probe (providers.go:42-44, 47-48)
     CensusEntry {
         family: "providers",
@@ -1550,7 +1562,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty families, two hundred sixty-one
+        // The matrix this wave freezes: forty-one families, two hundred sixty-three
         // mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
@@ -1568,6 +1580,7 @@ mod tests {
                 ("inbox", 8),
                 ("jobs", 2),
                 ("machine", 9),
+                ("market", 2),
                 ("mcp", 11),
                 ("memory", 10),
                 ("network", 1),
