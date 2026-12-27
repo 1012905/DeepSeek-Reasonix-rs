@@ -5,11 +5,15 @@
 //!
 //! Kernel seam only: a scope's *identity* — the `repo:`/`path:` key, the
 //! worktree count, the checked-out branch, the override tally — is injected by
-//! the caller. `reasonix-session` cannot compute it: the `workspaceid.Describe`
-//! walk is `pub(crate)` in `reasonix-platform` and the only public key
-//! (`reasonix_config::capability_activation::project_key`) sits behind a crate
-//! `reasonix-session` is not allowed to reach (docs/adr/0001 direction graph).
-//! The frontends that do reach both (`serve`, `cli`) supply the resolver.
+//! the caller. The filesystem half is reachable: [`identity_at`] runs the
+//! git-identity walk in `reasonix_platform::worktree` and fills the key, the
+//! repository flag, the tree count and the branch. The tally stays the caller's:
+//! it is `reasonix_config::capability_activation::project_key`, and the session
+//! arm of the direction graph (docs/adr/0001) omits `reasonix-config` — an
+//! allow-list omission applied to every dependency section, dev included
+//! (`xtask/src/deps.rs:294`), so not even a session test may link it. The
+//! frontends that reach both (`serve`, `cli`) supply the count where they compose
+//! the listing.
 
 use crate::paths::root_name;
 
@@ -31,6 +35,20 @@ pub struct WorkspaceIdentity {
     pub branch: Option<String>,
     /// What this project decided for itself rather than inheriting.
     pub overrides: usize,
+}
+
+/// One root's identity from the owning crate's filesystem walk (Go
+/// `workspaceid.Describe`), the only field it cannot read being `overrides`, so
+/// the caller states the activation count it resolved through `reasonix-config`.
+pub fn identity_at(root: &str, overrides: usize) -> WorkspaceIdentity {
+    let info = reasonix_platform::worktree::workspace_identity(root);
+    WorkspaceIdentity {
+        key: info.key,
+        repo: info.repo,
+        trees: info.trees,
+        branch: info.branch,
+        overrides,
+    }
 }
 
 /// Names the project a capability listing belongs to (Go `CapabilityScope`).

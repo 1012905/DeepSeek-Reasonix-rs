@@ -66,6 +66,34 @@ pub(crate) fn describe(root: &str) -> Info {
     }
 }
 
+/// A workspace root's identity with every path elided: the facts a scope listing
+/// reads, and nothing a caller can turn into a filesystem location.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Identity {
+    /// `repo:` inside a Git repository, `path:` outside one, empty when unresolved.
+    pub key: String,
+    /// The root shares its repository's settings with the other worktrees.
+    pub repo: bool,
+    /// Working trees sharing the repository, the main one included.
+    pub trees: usize,
+    /// The checked-out branch; `None` when detached, outside a repo, unreadable.
+    pub branch: Option<String>,
+}
+
+/// Resolves `root` in one filesystem walk (Go `workspaceid.Describe` projected
+/// onto what a consumer may see). The repository directories stay inside this
+/// crate because they are OS-facing paths, and an empty branch is reported as
+/// `None` here so the empty-string convention does not leave the crate.
+pub fn workspace_identity(root: &str) -> Identity {
+    let info = describe(root);
+    Identity {
+        key: info.key,
+        repo: !info.repo_dir.is_empty(),
+        trees: info.trees,
+        branch: (!info.branch.is_empty()).then_some(info.branch),
+    }
+}
+
 /// Resolves one `.git` marker into the shared git dir and this tree's own (Go
 /// `gitDirsAt`). A directory is the repository itself; a file points at a real
 /// git dir, which for a linked worktree lives under `<common>/worktrees/<name>`

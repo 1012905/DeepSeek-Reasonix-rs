@@ -32,6 +32,7 @@ mod source;
 #[cfg(test)]
 mod tests;
 
+pub use self::identity::{Identity, workspace_identity};
 pub use apply_paths::{FileStat, write_changes};
 pub use candidate::{Candidate, Change, Snapshot};
 pub use create::{CreateError, create, create_from, create_from_progress};
