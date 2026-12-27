@@ -219,4 +219,14 @@ describe("choosing a project", () => {
     await waitFor(() => expect(onError).toHaveBeenCalledWith(failure));
     expect(screen.getByRole("alert").textContent).toContain("no such folder");
   });
+
+  it("announces the terminal edition beneath the folder step", () => {
+    render(OnboardingProject, { props: { onPick: () => {}, onSkip: () => {}, onError: () => {} } });
+
+    const note = screen.getByRole("note");
+    expect(note.textContent).toContain("终端版本 ReasonixTUI 已发布");
+    expect(note.textContent).toContain("终端输入");
+    expect(note.textContent).toContain("开始体验");
+    expect(note.querySelector("kbd")?.textContent).toBe("rstui");
+  });
 });

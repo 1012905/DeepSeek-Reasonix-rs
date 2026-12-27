@@ -130,6 +130,34 @@
   .onb-drop[data-over], .onb-chosen, .onb-stage[data-leaving] .onb-shell, .compose[data-rise] { animation: none !important; }
 }
 
+.onb-flow .onb-release {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--brand) 20%, var(--border));
+  border-radius: var(--r-md);
+  background: linear-gradient(135deg, var(--brand-wash), color-mix(in srgb, var(--brand-wash) 50%, var(--surface)));
+}
+.onb-release-mark {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px;
+  border: 1px solid color-mix(in srgb, var(--brand) 22%, transparent);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--brand);
+}
+.onb-release-mark .studio-icon { width: 16px; height: 16px; }
+.onb-release-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.onb-release-text > b { color: var(--text); font: var(--w-semi) var(--fs-ui)/1.4 var(--ui); }
+.onb-release-cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font: var(--w-reg) var(--fs-meta)/1.6 var(--ui); }
+.onb-release-cmd kbd {
+  display: inline-flex; align-items: center; padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, var(--border));
+  border-bottom-width: 2px;
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  color: var(--text);
+  font: var(--w-med) var(--fs-micro)/1.2 var(--mono);
+}
+
 /* Short windows (e.g. 900x600): keep the guide CTA reachable without forcing
    the tall demo/drop fixtures; the card itself scrolls as a backstop. */
 @media (max-height: 700px) {

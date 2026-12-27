@@ -152,4 +152,16 @@ const start = () => {
     >{{ t("common.start") }}</button>
     <button type="button" class="onb-skip" data-action="onboarding.skip" :disabled="busy" @click="onSkip">{{ t("onboarding.not_now") }}</button>
   </div>
+
+  <aside class="onb-release" role="note">
+    <span class="onb-release-mark" aria-hidden="true"><StudioIcon name="terminal" /></span>
+    <div class="onb-release-text">
+      <b>{{ t("onboarding.terminal_release") }}</b>
+      <span class="onb-release-cmd">
+        <span>{{ t("onboarding.terminal_try_prefix") }}</span>
+        <kbd>rstui</kbd>
+        <span>{{ t("onboarding.terminal_try_suffix") }}</span>
+      </span>
+    </div>
+  </aside>
 </template>
