@@ -1713,6 +1713,17 @@ pub(crate) const READY: &[ReadyPair] = &[
         emitter: route("/providers/check"),
     },
     ReadyPair {
+        go_file: "internal/model/providerhealth/check.go",
+        go_type: "Reading",
+        ts_file: PROVIDER,
+        ts_type: "ProviderHealth",
+        rust_file: "Core/crates/serve/src/providers/health.rs",
+        rust_type: "Reading",
+        reason: "the source's health reading (POST /providers/health), carried by Reading",
+        fields: None,
+        emitter: route("/providers/health"),
+    },
+    ReadyPair {
         go_file: "internal/frontend/serve/providers.go",
         go_type: "providerRemovalView",
         ts_file: PROVIDER,
@@ -3184,12 +3195,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "providerView",
         ts_file: PROVIDER,
         ts_type: "ProviderEntry",
-    },
-    PendingRow {
-        go_file: "internal/model/providerhealth/check.go",
-        go_type: "Reading",
-        ts_file: PROVIDER,
-        ts_type: "ProviderHealth",
     },
     PendingRow {
         go_file: "internal/frontend/serve/provider_check.go",
