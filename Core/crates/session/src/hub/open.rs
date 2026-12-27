@@ -422,30 +422,8 @@ impl Hub {
                 .to_string_lossy()
                 .into_owned()
         };
-        let memory_options = spec.memory_options;
         let memory_policy = spec.memory_policy;
-        let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
-            Options {
-                cwd: root.clone().into(),
-                user_dir: self.paths.state_root.clone(),
-                pinned_budget_chars: memory_options.pinned_budget_chars,
-                recall_limit: memory_options.recall_limit,
-                recall_max_chars: memory_options.recall_max_chars,
-                proactive: match memory_policy.proactive {
-                    reasonix_tools::wiring::MemoryProactiveMode::Off => "off",
-                    reasonix_tools::wiring::MemoryProactiveMode::Auto => "auto",
-                    reasonix_tools::wiring::MemoryProactiveMode::Ask => "ask",
-                }
-                .to_owned(),
-            },
-            crate::memory_prompt::MemoryProjectionPolicy {
-                instructions_unverified: memory_options.instructions_unverified,
-                retrieval: memory_policy.retrieval == reasonix_tools::wiring::MemoryMode::On,
-            },
-        ));
-        memory.set_ask_before_remember(
-            memory_policy.proactive == reasonix_tools::wiring::MemoryProactiveMode::Ask,
-        );
+        let memory = runtime_memory(&self.paths.state_root, &root, spec);
         // The delegation seam registers its two cards while the registry walks
         // step 8, but a child needs the authority the controller holds, so it
         // binds after assembly (Go `NewRunner` inside `NewController`).
@@ -785,6 +763,41 @@ fn peer_cards(
         &crate::peers::views::base_name(root),
     )
     .ok()
+}
+
+/// One runtime's memory store: the projection budgets come from the spec and
+/// the ask-before-remember posture is set at construction, so a `remember`
+/// card reads the same policy the store was loaded under.
+fn runtime_memory(
+    state_root: &std::path::Path,
+    root: &str,
+    spec: &RuntimeSpec,
+) -> Arc<crate::memory::FilesystemMemoryStore> {
+    let options = spec.memory_options;
+    let policy = spec.memory_policy;
+    let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
+        Options {
+            cwd: root.to_owned().into(),
+            user_dir: state_root.to_path_buf(),
+            pinned_budget_chars: options.pinned_budget_chars,
+            recall_limit: options.recall_limit,
+            recall_max_chars: options.recall_max_chars,
+            proactive: match policy.proactive {
+                reasonix_tools::wiring::MemoryProactiveMode::Off => "off",
+                reasonix_tools::wiring::MemoryProactiveMode::Auto => "auto",
+                reasonix_tools::wiring::MemoryProactiveMode::Ask => "ask",
+            }
+            .to_owned(),
+        },
+        crate::memory_prompt::MemoryProjectionPolicy {
+            instructions_unverified: options.instructions_unverified,
+            retrieval: policy.retrieval == reasonix_tools::wiring::MemoryMode::On,
+        },
+    ));
+    memory.set_ask_before_remember(
+        policy.proactive == reasonix_tools::wiring::MemoryProactiveMode::Ask,
+    );
+    memory
 }
 
 #[allow(clippy::too_many_arguments)]
