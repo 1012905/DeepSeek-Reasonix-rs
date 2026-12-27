@@ -25,3 +25,7 @@ pub mod memory_recall;
 pub mod pricing;
 pub mod skill_name;
 pub mod surfacespec;
+
+// The project a capability listing answers for, on both the HTTP read and the
+// ACP session tree.
+pub mod capability;

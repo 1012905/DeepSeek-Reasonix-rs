@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 getrandom = { workspace = true }
+reasonix-contract = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

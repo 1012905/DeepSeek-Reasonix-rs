@@ -127,6 +127,34 @@ pub fn resolve_root(
         .map(|scope| (scope.root.clone(), true))
 }
 
+/// The shell's view of this project. Go writes `trees`, `label`, `branch` and
+/// `current` with `omitempty`, so a count nothing read and a false flag leave
+/// the wire rather than arriving as zero.
+impl CapabilityScope {
+    pub fn view(&self) -> reasonix_contract::capability::CapabilityScope {
+        reasonix_contract::capability::CapabilityScope {
+            root: self.root.clone(),
+            name: self.name.clone(),
+            label: self.label.clone(),
+            key: self.key.clone(),
+            repo: self.repo,
+            trees: (self.trees > 0).then_some(self.trees as i64),
+            branch: self.branch.clone(),
+            overrides: self.overrides as i64,
+            current: self.current.then_some(true),
+        }
+    }
+}
+
+/// The whole picker in the envelope `capabilityScopes()` reads.
+pub fn scope_listing(
+    scopes: &[CapabilityScope],
+) -> reasonix_contract::capability::CapabilityScopeList {
+    reasonix_contract::capability::CapabilityScopeList {
+        scopes: scopes.iter().map(CapabilityScope::view).collect(),
+    }
+}
+
 /// Gives each scope the shortest trailing path that tells it apart from the
 /// others; unique names keep the bare name, only a collision pays for extra
 /// segments (Go `labelScopes`).

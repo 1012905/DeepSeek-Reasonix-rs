@@ -2137,6 +2137,7 @@ name = "reasonix-acp"
 version = "1.0.0-alpha.8"
 dependencies = [
  "getrandom 0.3.4",
+ "reasonix-contract",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
