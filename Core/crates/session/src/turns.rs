@@ -656,19 +656,21 @@ impl TurnController {
     }
 
     /// What this session has running now, across owners (Go `Controller.Processes`,
-    /// `process_view.go:12-48`). It reads in-memory state only: the table's rows,
-    /// then the delegated runs this process holds that have not settled. A run
-    /// reader the open never bound, or a session with no id, answers the job rows
-    /// alone rather than failing the read.
+    /// `process_view.go:12-48`). It reads in-memory state only: the table's rows
+    /// scoped to the same branch the child records are owned by — Go reads
+    /// `c.Jobs()`, which is `RunningForSession(parentSessionID())` — then the
+    /// delegated runs this process holds that have not settled. A run reader the
+    /// open never bound, or a session with no id, answers the job rows alone
+    /// rather than failing the read.
     pub fn processes(&self) -> Result<Vec<Process>, DelegationError> {
-        let mut out = self
-            .job_table()
-            .map(|table| table.processes_for_session(&table.active_session()))
-            .unwrap_or_default();
+        let parent = self.parent_session_id();
+        let mut out = match self.job_table() {
+            Some(table) => table.processes_for_session(&parent),
+            None => Vec::new(),
+        };
         let Some(runs) = self.subagent_runs() else {
             return Ok(out);
         };
-        let parent = self.parent_session_id();
         if parent.is_empty() {
             return Ok(out);
         }
