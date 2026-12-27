@@ -17,6 +17,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "nsis": {
+        "installerHooks": "nsis-hooks.nsh"
+      }
+    },
     "resources": {
       "bin/": "bin/",
       "../dist/": "page/"

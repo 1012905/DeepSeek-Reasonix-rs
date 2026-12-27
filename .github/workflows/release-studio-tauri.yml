@@ -151,6 +151,25 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm -C GUI/desktop-tauri install --frozen-lockfile
 
+      # The Windows package carries rikka-tui beside the host under bin/rikkatui:
+      # the published terminal build, with this repository's startup.toml.
+      - name: Stage the bundled terminal
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dest = "GUI/desktop-tauri/src-tauri/bin/rikkatui"
+          $archive = Join-Path $env:RUNNER_TEMP "rikka-tui.zip"
+          curl.exe -fsSL --retry 3 -o $archive "https://gitee.com/rikkarikka/rikka-tui/releases/download/latest/agent-tui-x86_64-pc-windows-msvc.zip"
+          if ($LASTEXITCODE -ne 0) { throw "rikka-tui download failed: exit $LASTEXITCODE" }
+          if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+          Expand-Archive -LiteralPath $archive -DestinationPath $dest
+          Rename-Item -LiteralPath (Join-Path $dest "agent-tui.exe") -NewName "rstui.exe"
+          Copy-Item -LiteralPath "TUI/startup.toml" -Destination (Join-Path $dest "startup.toml") -Force
+          if (-not (Test-Path -LiteralPath (Join-Path $dest "rstui.exe") -PathType Leaf)) {
+            throw "rikka-tui archive did not contain agent-tui.exe"
+          }
+
       # beforeBuildCommand builds the Rust host into src-tauri/bin and the page
       # into GUI/desktop-tauri/dist; bundle.resources lifts both into the package
       # where src-tauri/src/layout.rs reads them.
