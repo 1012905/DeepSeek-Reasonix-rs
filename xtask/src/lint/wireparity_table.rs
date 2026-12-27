@@ -2885,6 +2885,40 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/market/packages/{handle}/{name}"),
     },
+    // the running-work pane's three reads (GET /processes, /subagents, transcript)
+    ReadyPair {
+        go_file: "internal/frontend/serve/processes.go",
+        go_type: "processView",
+        ts_file: PROCESS,
+        ts_type: "ProcessEntry",
+        rust_file: "Core/crates/serve/src/processes.rs",
+        rust_type: "ProcessView",
+        reason: "one running unit of work, in the owners' own order (GET /processes)",
+        fields: None,
+        emitter: route("/processes"),
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/subagents.go",
+        go_type: "subagentRunView",
+        ts_file: SUBAGENT,
+        ts_type: "SubagentRun",
+        rust_file: "Core/crates/serve/src/processes.rs",
+        rust_type: "SubagentRunView",
+        reason: "one delegated run a conversation spawned (GET /subagents)",
+        fields: None,
+        emitter: route("/subagents"),
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/subagents.go",
+        go_type: "subagentTranscriptView",
+        ts_file: SUBAGENT,
+        ts_type: "SubagentTranscript",
+        rust_file: "Core/crates/serve/src/processes.rs",
+        rust_type: "SubagentTranscriptView",
+        reason: "one page of a run's conversation, with the run's own indices (GET /subagents/{run}/transcript)",
+        fields: None,
+        emitter: route("/subagents/{run}/transcript"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -3032,24 +3066,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "SessionUsage",
         ts_file: SESSION,
         ts_type: "SessionUsage",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/subagents.go",
-        go_type: "subagentRunView",
-        ts_file: SUBAGENT,
-        ts_type: "SubagentRun",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/processes.go",
-        go_type: "processView",
-        ts_file: PROCESS,
-        ts_type: "ProcessEntry",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/subagents.go",
-        go_type: "subagentTranscriptView",
-        ts_file: SUBAGENT,
-        ts_type: "SubagentTranscript",
     },
     PendingRow {
         go_file: "internal/frontend/serve/session_usage.go",
