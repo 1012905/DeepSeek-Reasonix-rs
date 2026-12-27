@@ -11,23 +11,10 @@ use serde::{Deserialize, Serialize};
 /// Info / mcpServers schema version.
 pub const SESSION_INFO_SCHEMA_VERSION: i32 = 1;
 
-/// Workspace capability scope (capability_scope.go:18-34).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ReasonixSessionScope {
-    pub root: String,
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    pub key: String,
-    pub repo: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub trees: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    pub overrides: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub current: Option<bool>,
-}
+/// Workspace capability scope: the contract's declaration, because the reference
+/// types this field with `control.CapabilityScope` — the same struct the HTTP
+/// capability-scope read answers (capability_scope.go:18-34).
+pub use reasonix_contract::capability::CapabilityScope as ReasonixSessionScope;
 
 /// Whole-session prompt-cache tally (session_info.go:32-36).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
