@@ -422,35 +422,14 @@ impl Hub {
                 .to_string_lossy()
                 .into_owned()
         };
-        let memory_options = spec.memory_options;
         let memory_policy = spec.memory_policy;
-        let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
-            Options {
-                cwd: root.clone().into(),
-                user_dir: self.paths.state_root.clone(),
-                pinned_budget_chars: memory_options.pinned_budget_chars,
-                recall_limit: memory_options.recall_limit,
-                recall_max_chars: memory_options.recall_max_chars,
-                proactive: match memory_policy.proactive {
-                    reasonix_tools::wiring::MemoryProactiveMode::Off => "off",
-                    reasonix_tools::wiring::MemoryProactiveMode::Auto => "auto",
-                    reasonix_tools::wiring::MemoryProactiveMode::Ask => "ask",
-                }
-                .to_owned(),
-            },
-            crate::memory_prompt::MemoryProjectionPolicy {
-                instructions_unverified: memory_options.instructions_unverified,
-                retrieval: memory_policy.retrieval == reasonix_tools::wiring::MemoryMode::On,
-            },
-        ));
-        memory.set_ask_before_remember(
-            memory_policy.proactive == reasonix_tools::wiring::MemoryProactiveMode::Ask,
-        );
+        let memory = runtime_memory(&self.paths.state_root, &root, spec);
         // The delegation seam registers its two cards while the registry walks
         // step 8, but a child needs the authority the controller holds, so it
         // binds after assembly (Go `NewRunner` inside `NewController`).
         let runs = spec.subagent_runs.clone();
         let delegation = HubDelegation::new(&root, &model, &spec.system_prompt, runs);
+        let peers = peer_cards(spec, session_path, &root);
         let assembled = open_registry(
             memory.clone(),
             &root,
@@ -466,7 +445,7 @@ impl Hub {
             &spec.extension_runtimes,
             &spec.extension_runtime,
             delegation.clone(),
-            &peer_cards(spec, session_path, &root),
+            &peers.as_ref().map(|hub| hub.tools()).unwrap_or_default(),
             &spec.web,
         );
         let ctrl = TurnController::new(TurnControllerParts {
@@ -542,6 +521,11 @@ impl Hub {
         }
         ctrl.bind_job_table(spec.jobs.clone());
         ctrl.bind_subagent_runs(crate::seams::SubagentRunPort::new(delegation));
+        // Go keeps the peer directory on the controller (`c.peers`), which is what
+        // lets a panel and the message cards read one spool instead of two.
+        if let Some(hub) = peers {
+            ctrl.bind_peers(hub);
+        }
         // Go `build.go:471`: the configured rules are judged against the
         // registry this open assembled, so a rule that matches nothing is
         // named once per runtime rather than silently never matching.
@@ -576,6 +560,7 @@ impl Hub {
             runtimes.remove(index)
         };
         if let Some(turn) = &slot.turn {
+            turn.stop_peers();
             turn.cancel();
             if let Err(err) = turn.snapshot() {
                 tracing::warn!("hub: snapshot before closing runtime {id}: {err}");
@@ -760,22 +745,59 @@ fn first_non_empty<'a>(values: &[&'a str]) -> Option<&'a str> {
 /// two message cards bind to that directory. A spool that will not open costs the
 /// cards, never the open — Go logs the same warning and leaves the session
 /// unreachable. A standby session publishes nothing and keeps its refusals.
-fn peer_cards(spec: &RuntimeSpec, session_path: &str, root: &str) -> Vec<Arc<dyn Tool>> {
-    let Some(host) = &spec.peers else {
-        return Vec::new();
-    };
+/// The hub is returned, not consumed: the panel and the cards read one directory.
+fn peer_cards(
+    spec: &RuntimeSpec,
+    session_path: &str,
+    root: &str,
+) -> Option<Arc<crate::peers::PeerHub>> {
+    let host = spec.peers.as_ref()?;
     // Go `peerTools`' `set`: a switch the user left off withdraws the cards rather
     // than leaving ones that only refuse, so no other session pays for them.
     if host.standby() {
-        return Vec::new();
+        return None;
     }
     host.open_hub(
         session_path,
         &reasonix_state::sessionstore::branch::branch_id(session_path),
         &crate::peers::views::base_name(root),
     )
-    .map(|hub| hub.tools())
-    .unwrap_or_default()
+    .ok()
+}
+
+/// One runtime's memory store: the projection budgets come from the spec and
+/// the ask-before-remember posture is set at construction, so a `remember`
+/// card reads the same policy the store was loaded under.
+fn runtime_memory(
+    state_root: &std::path::Path,
+    root: &str,
+    spec: &RuntimeSpec,
+) -> Arc<crate::memory::FilesystemMemoryStore> {
+    let options = spec.memory_options;
+    let policy = spec.memory_policy;
+    let memory = Arc::new(crate::memory::FilesystemMemoryStore::loaded_with_policy(
+        Options {
+            cwd: root.to_owned().into(),
+            user_dir: state_root.to_path_buf(),
+            pinned_budget_chars: options.pinned_budget_chars,
+            recall_limit: options.recall_limit,
+            recall_max_chars: options.recall_max_chars,
+            proactive: match policy.proactive {
+                reasonix_tools::wiring::MemoryProactiveMode::Off => "off",
+                reasonix_tools::wiring::MemoryProactiveMode::Auto => "auto",
+                reasonix_tools::wiring::MemoryProactiveMode::Ask => "ask",
+            }
+            .to_owned(),
+        },
+        crate::memory_prompt::MemoryProjectionPolicy {
+            instructions_unverified: options.instructions_unverified,
+            retrieval: policy.retrieval == reasonix_tools::wiring::MemoryMode::On,
+        },
+    ));
+    memory.set_ask_before_remember(
+        policy.proactive == reasonix_tools::wiring::MemoryProactiveMode::Ask,
+    );
+    memory
 }
 
 #[allow(clippy::too_many_arguments)]

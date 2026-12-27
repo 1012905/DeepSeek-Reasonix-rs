@@ -675,16 +675,14 @@ async fn a_body_that_names_nothing_is_a_bad_body() {
     );
 }
 
-/// The mounted pair answers its own 405 envelope and leaves the unmounted
-/// siblings of the family out of the census: this mount ports
-/// `GET`/`POST /peers/settings` (peers.go:32-33) only, not the list, the send or
-/// the held card (`/peers`, `/peers/send`, `/peers/held/{id}`).
+/// The settings pair is the boundary pane's own mount: its 405 envelope, and the
+/// one sibling of `peers.go:29-33` neither this file nor `peers_surface.rs` mounts
+/// (`/peers/held/{id}`, whose approval has no queue to enter yet).
 #[tokio::test]
 async fn the_mount_covers_the_settings_pair_and_no_sibling() {
     assert!(census_mounts("GET", "/peers/settings"));
     assert!(census_mounts("POST", "/peers/settings"));
-    assert!(!census_mounts("GET", "/peers"));
-    assert!(!census_mounts("POST", "/peers/send"));
+    assert!(!census_mounts("POST", "/peers/held/{id}"));
 
     let host = surface("peers-method", "", HostGrants::NONE.allow_provider_edit());
     let (status, json) = call(&host.app, Method::PUT, "/peers/settings", "{}", false).await;

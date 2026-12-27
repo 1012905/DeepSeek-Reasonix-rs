@@ -294,12 +294,26 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         path: "/shell",
     },
     // peers.go:32-33: the messaging pane, mounted with the other user-file panes
-    // because the write shape is theirs. The family's three spool registrations
-    // need a peer read model `Hub` has not, so they stay out of the census.
+    // because the write shape is theirs — one machine file, not this runtime's
+    // spool. The two spool verbs below are the runtime's, which is why they are a
+    // family of their own.
     CensusEntry {
         family: "boundary",
         methods: &["GET", "POST"],
         path: "/peers/settings",
+    },
+    // peers.go:29-30: the panel's list and its send, both answered by the peer
+    // directory this runtime's open bound (`peers_routes`). The held card
+    // (`peers.go:31`) is not here because no approval has a queue to enter yet.
+    CensusEntry {
+        family: "peers",
+        methods: &["GET"],
+        path: "/peers",
+    },
+    CensusEntry {
+        family: "peers",
+        methods: &["POST"],
+        path: "/peers/send",
     },
     // mcp.go: the server directory and the settings verbs the card drives.
     CensusEntry {
@@ -1562,7 +1576,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty-one families, two hundred sixty-three
+        // The matrix this wave freezes: forty-two families, two hundred sixty-five
         // mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
@@ -1584,6 +1598,7 @@ mod tests {
                 ("mcp", 11),
                 ("memory", 10),
                 ("network", 1),
+                ("peers", 2),
                 ("permissions", 3),
                 ("plugins", 7),
                 ("presets", 3),
@@ -1786,6 +1801,18 @@ mod tests {
                 crate::inbox::inbox_routes(None),
                 Method::GET,
                 "/inbox/items",
+            ),
+            (
+                "peers",
+                crate::peers::peers_routes(None),
+                Method::POST,
+                "/peers",
+            ),
+            (
+                "peers",
+                crate::peers::peers_routes(None),
+                Method::GET,
+                "/peers/send",
             ),
             (
                 "wirelog",

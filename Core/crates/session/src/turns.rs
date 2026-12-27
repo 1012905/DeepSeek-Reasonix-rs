@@ -307,6 +307,8 @@ pub struct TurnController {
     /// The run reader behind `subagent_runs` (Go `Controller.subagents`),
     /// installed by the open machine beside the delegation seam it is bound to.
     subagent_runs: Mutex<crate::seams::SubagentRunPort>,
+    /// Go `Controller.peers`: the spool directory this runtime answers from.
+    peers: Mutex<Option<Arc<crate::peers::PeerHub>>>,
 }
 
 /// The context-window machine one launch carries (Go: the `window()` the
@@ -485,6 +487,7 @@ impl TurnController {
             commit_draft: Arc::new(Mutex::new(None)),
             jobs: Mutex::new(crate::seams::JobTablePort::default()),
             subagent_runs: Mutex::new(crate::seams::SubagentRunPort::default()),
+            peers: Mutex::new(None),
             git,
         });
         ctrl.agent
@@ -585,6 +588,27 @@ impl TurnController {
             cancel,
         )
         .await
+    }
+
+    /// Installs the directory this runtime took on the machine's peer spool and
+    /// starts its read (Go `startPeers`). Retaining it is what lets a panel and the
+    /// message cards read one spool; a launch that binds none keeps the empty answer.
+    pub fn bind_peers(&self, hub: Arc<crate::peers::PeerHub>) {
+        hub.start_read();
+        *self.peers.lock().expect("peer hub lock") = Some(hub);
+    }
+
+    /// The peer directory this runtime reads, `None` for a launch that resolved no
+    /// spool or left the `[peers]` switch off.
+    pub fn peers(&self) -> Option<Arc<crate::peers::PeerHub>> {
+        self.peers.lock().expect("peer hub lock").clone()
+    }
+
+    /// Stops this runtime's spool read (Go `closePeers` on the controller's close).
+    pub fn stop_peers(&self) {
+        if let Some(hub) = self.peers() {
+            hub.stop_read();
+        }
     }
 
     /// Installs the host's job table (Go `Controller.jobs`, handed over by

@@ -8,10 +8,11 @@
 //! text reaches that session's model, and every tool call it leads to passes
 //! that session's own permission path.
 //!
-//! This module is the port of the mechanism. What it does not own is the timer
-//! that calls [`PeerMail::ingest`], the inbox that receives an approval, and the
-//! routes that show the state to a window — those belong to the mount, and they
-//! are why a peer panel cannot be served yet.
+//! This module is the port of the mechanism. [`PeerHub::start_read`] is the
+//! timer Go `startPeers` spawns, so the held list a panel reads is filled by the
+//! launch rather than by a caller. What stays unwired is the queue an *approved*
+//! message goes to: [`mail::DeliveryPort`] has no production implementor, so
+//! [`PeerMail::resolve`] answers `Unwired` on its approve arm.
 
 pub mod held;
 pub mod mail;
@@ -20,6 +21,7 @@ pub mod threads;
 pub mod views;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use reasonix_tools::abi::Tool;
@@ -47,6 +49,11 @@ pub struct PeerHub {
     /// The link binds once per runtime; a second registration would add a
     /// duplicate tool under the same name.
     registered: Mutex<bool>,
+    /// Go `peerMail.stop`: ends the spool read this runtime started.
+    stop: Arc<AtomicBool>,
+    /// The task `stop` belongs to, so a caller can tell a read that ended from one
+    /// that never started.
+    reading: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl std::fmt::Debug for PeerHub {
@@ -87,6 +94,8 @@ impl PeerHub {
             mail,
             link,
             registered: Mutex::new(false),
+            stop: Arc::new(AtomicBool::new(false)),
+            reading: Mutex::new(None),
         }))
     }
 
@@ -113,6 +122,44 @@ impl PeerHub {
         }
         *bound = true;
         reasonix_tools::builtin::peer::peer_tools(&self.link)
+    }
+
+    /// Reads this session's spool on the ingest cadence until stopped (Go
+    /// `startPeers`' `go c.peerLoop(c.peers.stop)`): the held list a pane answers
+    /// from is what this read put there. Outside a tokio runtime, no read starts.
+    pub fn start_read(&self) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let mut reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        if self.is_reading(&reading) {
+            return;
+        }
+        let mail = self.mail.clone();
+        let stop = self.stop.clone();
+        *reading = Some(handle.spawn(async move {
+            let mut tick = tokio::time::interval(INGEST_EVERY);
+            while !stop.load(Ordering::Relaxed) {
+                tick.tick().await;
+                mail.ingest();
+            }
+        }));
+    }
+
+    /// Ends the spool read (Go `peerMail.shutdown`'s `close(p.stop)`).
+    pub fn stop_read(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether this runtime's spool read is still running: what a panel's answer
+    /// owes its held list to.
+    pub fn reading(&self) -> bool {
+        let reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        self.is_reading(&reading)
+    }
+
+    fn is_reading(&self, reading: &Option<tokio::task::JoinHandle<()>>) -> bool {
+        reading.as_ref().is_some_and(|task| !task.is_finished())
     }
 
     /// The controller-side port a frontend reads this session's spool through.
