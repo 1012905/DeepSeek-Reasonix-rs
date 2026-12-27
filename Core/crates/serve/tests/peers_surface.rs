@@ -447,7 +447,7 @@ async fn every_send_failure_speaks_its_own_code() {
 }
 
 /// The mount covers the list and the send, and the held card stays out of the
-/// census with its mechanism named (`Ledger` ROUTE-042). Every verb answers a
+/// census with its mechanism named. Every verb answers a
 /// wrong method with the typed 405 envelope, as the family's other panes do.
 #[tokio::test]
 async fn the_mount_covers_the_list_and_send_but_not_the_held_card() {
