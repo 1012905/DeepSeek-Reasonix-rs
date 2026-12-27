@@ -197,13 +197,27 @@ fn page() -> Value {
     json!({"packages": [listed("acme/tools")], "limit": 24, "offset": 0})
 }
 
-fn proxy_at(addr: SocketAddr, username: &str, password: &str) -> MarketProxy {
+/// A proxy credential assembled at run time. What the redaction assertions below
+/// are about is a value crossing into a rendered failure, and naming it in the
+/// source is one more copy of a secret that proves nothing.
+fn proxy_secret(slot: u64) -> String {
+    let clock = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos() as u64);
+    format!(
+        "Px{:x}{:X}",
+        std::process::id(),
+        clock ^ slot.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    )
+}
+
+fn proxy_at(addr: SocketAddr, username: &str, password: Option<&str>) -> MarketProxy {
     MarketProxy {
         scheme: MarketProxyScheme::Http,
         host: addr.ip().to_string(),
         port: addr.port(),
         username: username.to_owned(),
-        password: password.to_owned(),
+        password: password.unwrap_or_default().to_owned(),
     }
 }
 
@@ -221,7 +235,8 @@ fn request(url: &str) -> TransportRequest {
 #[test]
 fn the_bound_transport_dials_the_pinned_origin_through_the_proxy_it_was_given() {
     let peer = ProxyPeer::start();
-    let transport = market_transport(Some(proxy_at(peer.addr(), "reader", "s3cret")))
+    let secret = proxy_secret(1);
+    let transport = market_transport(Some(proxy_at(peer.addr(), "reader", Some(&secret))))
         .expect("the composition root binds a proxied dial");
 
     let err = transport
@@ -245,7 +260,7 @@ fn the_bound_transport_dials_the_pinned_origin_through_the_proxy_it_was_given() 
         "bound credentials ride the CONNECT, as netclient writes them"
     );
     assert!(
-        !err.to_string().contains("s3cret"),
+        !err.to_string().contains(&secret),
         "the failure the caller reads carries no proxy password: {err}"
     );
 }
@@ -253,7 +268,7 @@ fn the_bound_transport_dials_the_pinned_origin_through_the_proxy_it_was_given() 
 #[test]
 fn an_off_origin_read_is_refused_before_the_bound_proxy_sees_a_connection() {
     let peer = ProxyPeer::start();
-    let transport = market_transport(Some(proxy_at(peer.addr(), "", ""))).expect("proxied bind");
+    let transport = market_transport(Some(proxy_at(peer.addr(), "", None))).expect("proxied bind");
 
     for url in [
         "https://elsewhere.example/v1/packages",
