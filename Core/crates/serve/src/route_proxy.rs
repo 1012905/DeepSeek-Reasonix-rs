@@ -104,9 +104,11 @@ mod tests {
         "/browser-tools",
         "/present-files",
         "/shell",
-        // peers.go:32-33: the messaging pane, reached by the `/peers` prefix the
-        // unmounted list already sends to the kernel.
+        // peers.go:29-33: the messaging pane and the two spool verbs of the runtime
+        // that bound a directory, all reached by the `/peers` prefix the shell drives.
         "/peers/settings",
+        "/peers",
+        "/peers/send",
         // The window/desktop config panes: tray and notifications on the hub
         // host mux (tray.go, notifications.go), trace-export, mods and the
         // surface slots on the runtime mux (observability.go, mods.go,

@@ -431,6 +431,14 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         PEER_EDITING_DISABLED,
         PEER_MESSAGES_DISABLED_MSG,
     ),
+    // peers.go:89-92: a sent message becomes another session's input, so the same
+    // grant gates the write Go gates it with. The list (peers.go:29) is ungated.
+    gated(
+        "/peers/send",
+        GrantField::ProviderEdit,
+        PEER_EDITING_DISABLED,
+        PEER_MESSAGES_DISABLED_MSG,
+    ),
     // editor.go:28 and open_document.go:38 gate on `localDesktop`, not
     // `providerEdit`: these start a program on the machine behind the window, so
     // a server reached over the network would open windows nobody is sitting at.

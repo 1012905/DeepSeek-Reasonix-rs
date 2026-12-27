@@ -1138,6 +1138,9 @@ pub(crate) fn runtime_routes(
             appearance,
             credentials,
         ))
+        // The panel's two spool verbs (Go peers.go:29-30), reading the directory
+        // this runtime's open bound and started.
+        .merge(crate::peers::peers_routes(ctrl.clone()))
         // The workspace file surface: each route reads this runtime's own folder,
         // so a pane's prefix never decides another runtime's files.
         .merge(explorer_routes(files_target))
