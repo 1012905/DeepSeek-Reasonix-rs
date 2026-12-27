@@ -147,10 +147,7 @@ impl Gated {
             .await
             .expect("relay bind");
         let gated = Gated {
-            base: format!(
-                "http://{}",
-                listener.local_addr().expect("relay addr").to_string()
-            ),
+            base: format!("http://{}", listener.local_addr().expect("relay addr")),
             script: Arc::new(Mutex::new(first.into())),
             parked: Arc::new(Mutex::new(Vec::new())),
             wake: Arc::new(Wake::default()),

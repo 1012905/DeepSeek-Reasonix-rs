@@ -23,6 +23,7 @@ use reasonix_tools::abi::Tool;
 use reasonix_tools::wiring::{ExternalToolDescriptor, WireEnv};
 
 use crate::controller::{BroadcasterHandle, Controller};
+use crate::delegation::HubDelegation;
 use crate::model::{HubRefusal, OpenRuntimeRequest, RuntimeId, RuntimeSummary};
 use crate::paths::session_dir_for;
 use crate::seams::{ExtensionSurfaceProvider, LegacyListingsMount, LegacyMigrationRunner};
@@ -448,12 +449,8 @@ impl Hub {
         // The delegation seam registers its two cards while the registry walks
         // step 8, but a child needs the authority the controller holds, so it
         // binds after assembly (Go `NewRunner` inside `NewController`).
-        let delegation = crate::delegation::HubDelegation::new(
-            &root,
-            &model,
-            &spec.system_prompt,
-            spec.subagent_runs.clone(),
-        );
+        let runs = spec.subagent_runs.clone();
+        let delegation = HubDelegation::new(&root, &model, &spec.system_prompt, runs);
         let assembled = open_registry(
             memory.clone(),
             &root,
@@ -544,8 +541,6 @@ impl Hub {
             ctrl.set_legacy_listings_mount(mount.clone());
         }
         ctrl.bind_job_table(spec.jobs.clone());
-        // The controller's read half, Go `Controller.subagents`: a run this process
-        // started has to be answerable from the controller, not only from the tool.
         ctrl.bind_subagent_runs(crate::seams::SubagentRunPort::new(delegation));
         // Go `build.go:471`: the configured rules are judged against the
         // registry this open assembled, so a rule that matches nothing is

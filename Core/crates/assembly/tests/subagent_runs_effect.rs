@@ -115,8 +115,6 @@ fn restore_home(previous: Option<std::ffi::OsString>) {
     }
 }
 
-/// --- the endpoint the delegated run speaks to -------------------------------
-
 fn chunked_sse(frames: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(
