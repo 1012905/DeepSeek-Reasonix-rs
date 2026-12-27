@@ -422,8 +422,9 @@ pub use media::{
 };
 pub use plan::{
     CODE_PLAN_MODE_ACTIVE, COMPLETE_STEP_DESCRIPTION, COMPLETE_STEP_TOOL_NAME, CompleteStepTool,
-    PlanHost, PlanModeReader, TODO_WRITE_DESCRIPTION, TODO_WRITE_TOOL_NAME, TodoWriteTool,
-    complete_step_tool, plan_host_from, plan_mode_from, plan_tools, todo_write_tool,
+    MARKER, PlanHost, PlanModeReader, SUPERSEDED_MARKERS, TODO_WRITE_DESCRIPTION,
+    TODO_WRITE_TOOL_NAME, TodoWriteTool, carries_marker, complete_step_tool, plan_host_from,
+    plan_mode_from, plan_tools, todo_write_tool,
 };
 pub use plan_evidence::{
     TodoItem, TodoStepMatch, advance_serial_todo, first_unfinished_sub_step, in_progress_todo,

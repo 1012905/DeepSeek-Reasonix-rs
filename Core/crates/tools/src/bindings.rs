@@ -5,6 +5,7 @@ use crate::ask::Asker;
 use crate::background::BackgroundStarter;
 use crate::builtin::bgjobs::JobManager;
 use crate::builtin::memory::MemoryRuntime;
+use crate::builtin::plan::{PlanHost, PlanModeReader};
 use crate::progress::ProgressSink;
 use crate::transcript::TranscriptReader;
 use crate::video::{NativeVideoSource, UserAddresses};
@@ -23,6 +24,10 @@ pub struct CallBindings {
     pub progress: Option<ProgressSink>,
     pub native_video: Option<Arc<dyn NativeVideoSource>>,
     pub user_addresses: Option<Arc<dyn UserAddresses>>,
+    /// The task-list state the plan tools judge against (Go `evidence.LatestTodos`).
+    pub plan_host: Option<Arc<dyn PlanHost>>,
+    /// The plan lifecycle reader (Go `planmode.Active`).
+    pub plan_mode: Option<Arc<dyn PlanModeReader>>,
     /// The persisted parent session id a call runs under (Go
     /// `agent.ParentSession(ctx)`), which owns a child's archived record.
     pub parent_session: Option<String>,
@@ -42,6 +47,8 @@ impl CallBindings {
             && self.progress.is_none()
             && self.native_video.is_none()
             && self.user_addresses.is_none()
+            && self.plan_host.is_none()
+            && self.plan_mode.is_none()
             && self.parent_session.is_none()
             && self.parent_tool_call_id.is_none()
         {

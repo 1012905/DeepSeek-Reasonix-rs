@@ -90,6 +90,7 @@ struct Seams {
     target_access: Option<Arc<dyn TargetAccessSeam>>,
     host_context: Option<Arc<dyn HostContext>>,
     parent_session: Option<Arc<dyn ParentSessionSource>>,
+    plan: Option<Arc<dyn reasonix_tools::builtin::PlanModeReader>>,
 }
 
 /// The collaborator bundle one agent drives (Go: `agentServices` +
@@ -208,6 +209,23 @@ impl Agent {
     /// owned by (Go: the value `agent.ParentSession` reads off the context).
     pub fn set_parent_session_source(&self, source: Arc<dyn ParentSessionSource>) {
         self.seams.lock().expect("seams lock").parent_session = Some(source);
+    }
+
+    /// Shares the controller's plan lifecycle instead of setting a flag: an
+    /// adopter reads the state the approval moves, so a stale call cannot be
+    /// judged against an epoch this agent invented (Go `AdoptPlanRuntime`).
+    pub fn adopt_plan_runtime(&self, runtime: Arc<dyn reasonix_tools::builtin::PlanModeReader>) {
+        self.seams.lock().expect("seams lock").plan = Some(runtime);
+    }
+
+    /// Whether the planning phase holds side effects back (Go `PlanningPhase`).
+    pub fn plan_active(&self) -> bool {
+        self.seams
+            .lock()
+            .expect("seams lock")
+            .plan
+            .as_ref()
+            .is_some_and(|p| p.plan_active())
     }
 
     /// The permission gate the loop applies, so a delegated child adjudicates
@@ -510,7 +528,7 @@ impl Agent {
         }
         self.session.add(Message {
             role: Role::USER,
-            content: self.execution_policy_tail(raw),
+            content: self.with_plan_marker(&self.execution_policy_tail(raw)),
             raw_content: raw.to_owned(),
             created_at,
             ..Message::default()
@@ -533,6 +551,16 @@ impl Agent {
             input.trim_end(),
             reasonix_contract::agentpreset::execution_policy_block(&self.agent_preset(), false)
         )
+    }
+
+    /// Prepends the plan-mode instruction to the outgoing user turn. It rides
+    /// the tail, never the prefix, so a toggle leaves the cached bytes alone.
+    fn with_plan_marker(&self, body: &str) -> String {
+        let marker = reasonix_tools::builtin::plan::MARKER;
+        if !self.plan_active() || body.contains(marker) {
+            return body.to_owned();
+        }
+        format!("{marker}\n\n{body}")
     }
 
     fn emit_turn_phase(&self, name: &str) {
@@ -851,7 +879,7 @@ impl Agent {
             return ToolRound::Err(TurnError::ContextToolLoop { tools: unavailable });
         }
 
-        let (gate, asker, memory, observer, target_access, parent_session) = {
+        let (gate, asker, memory, observer, target_access, parent_session, plan) = {
             let seams = self.seams.lock().expect("seams lock");
             (
                 seams.gate.clone(),
@@ -860,6 +888,7 @@ impl Agent {
                 seams.observer.clone(),
                 seams.target_access.clone(),
                 seams.parent_session.clone(),
+                seams.plan.clone(),
             )
         };
         let inputs = BatchInputs {
@@ -875,6 +904,7 @@ impl Agent {
             cancel: Some(&self.cancel),
             observer,
             parent_session,
+            plan,
         };
         let batch = execute::execute_batch(calls, &inputs);
 

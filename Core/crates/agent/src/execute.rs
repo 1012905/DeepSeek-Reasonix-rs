@@ -102,6 +102,9 @@ pub struct BatchInputs<'a> {
     /// (Go: the value `agent.ParentSession` reads). `None` leaves the
     /// delegation tools failing closed rather than archiving to no owner.
     pub parent_session: Option<Arc<dyn crate::seams::ParentSessionSource>>,
+    /// The plan lifecycle the call runs under (Go: `planmode.WithActive`).
+    /// `None` leaves the phase unread, which the plan tools read as inactive.
+    pub plan: Option<Arc<dyn reasonix_tools::builtin::PlanModeReader>>,
 }
 
 /// The per-call context: every binding the loop installs for one call.
@@ -109,6 +112,7 @@ fn call_context(inputs: &BatchInputs<'_>, call_id: &str) -> CallContext {
     let mut bindings = reasonix_tools::CallBindings {
         asker: inputs.asker.clone(),
         memory: inputs.memory.clone(),
+        plan_mode: inputs.plan.clone(),
         ..reasonix_tools::CallBindings::default()
     };
     if let Some(conversation) = &inputs.conversation {

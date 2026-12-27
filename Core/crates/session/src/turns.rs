@@ -226,6 +226,8 @@ pub struct TurnController {
     /// The canonical task list the turn's tool results record (Go:
     /// `Agent.CanonicalTodoState`; `/todos` only formats it).
     todos: Arc<crate::todo_state::TodoTracker>,
+    /// The plan lifecycle this controller and its agent share (Go `c.planRuntime`).
+    pub(crate) plan: Arc<crate::plan_mode::Runtime>,
     /// The provider-declared wallet `/balance` reads. `None` answers 204.
     /// Set at open time by the construction root (the provider entry it
     /// resolved), so the parts every test builds need not carry it.
@@ -366,6 +368,7 @@ impl TurnController {
         // at the one sink every tool event passes through.
         let todos = Arc::new(crate::todo_state::TodoTracker::new());
         let sink: Arc<dyn Sink> = Arc::new(crate::todo_state::TodoSink::new(sink, todos.clone()));
+        let plan = Arc::new(crate::plan_mode::Runtime::new());
         let window = launch_window(
             &config,
             &workspace_root,
@@ -383,6 +386,9 @@ impl TurnController {
         agent.set_window(window);
         let steer = Arc::new(MemorySteerInbox::default());
         agent.set_steer_inbox(steer.clone());
+        // One runtime for both: an agent with its own would judge stale work
+        // against an epoch the approval never moved.
+        agent.adopt_plan_runtime(plan.clone());
         let approval_policy = policy;
         let session_path: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         if let Some(memory) = &memory {
@@ -448,6 +454,7 @@ impl TurnController {
             sink,
             registry,
             todos,
+            plan,
             wallet: Mutex::new(None),
             provider_ref: Mutex::new(String::new()),
             unconfigured_provider: AtomicBool::new(false),
@@ -1755,6 +1762,7 @@ impl TurnController {
         // tool calls and their successful results, so `/todos` after a resume
         // serves the plan the transcript recorded.
         self.todos.rebuild(&self.session.snapshot());
+        self.restore_plan_mode(path);
         self.set_session_path(path);
         Ok(())
     }

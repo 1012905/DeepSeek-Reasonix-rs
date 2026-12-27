@@ -40,6 +40,7 @@ pub mod model;
 pub mod paths;
 pub mod peers;
 pub mod permission_vocabulary;
+pub mod plan_mode;
 pub mod recovery_applier;
 pub mod rewind;
 pub mod schedules;

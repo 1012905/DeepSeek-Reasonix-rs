@@ -118,6 +118,7 @@ impl Harness {
                 cancel: None,
                 observer: None,
                 parent_session: None,
+                plan: None,
             },
         )
     }
