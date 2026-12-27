@@ -53,6 +53,7 @@ export const TERMINAL: Messages = {
   "terminal.reconnect": { zh: "重新连接", en: "Reconnect" },
   "terminal.restart": { zh: "重新启动", en: "Restart" },
   "terminal.send_to_chat": { zh: "发给对话", en: "Send to chat" },
+  "terminal.shot_alt": { zh: "RikkaTUI 终端界面：像素风字标、角色头像和输入框", en: "The RikkaTUI terminal: a pixel-art wordmark, character avatar and input box" },
   "terminal.shell_picker": { zh: "终端程序", en: "Shell" },
   "terminal.tagline": { zh: "在命令行里和 Reasonix 对话、跑任务。", en: "Chat with Reasonix and run tasks from the command line." },
   "terminal.the_terminal": { zh: "终端输出", en: "Terminal output" },

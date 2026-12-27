@@ -9,6 +9,7 @@ import Group from "../../Group.vue";
 import Switch from "../../Switch.vue";
 import StudioIcon from "../../StudioIcon.vue";
 import CopyButton from "../../CopyButton.vue";
+import terminalShot from "../../../assets/rikkatui-terminal.png";
 
 defineProps<{ settingsProps: SettingsProps }>();
 
@@ -54,6 +55,10 @@ async function togglePath() {
 <template>
   <SectionCard :title="t('terminal.intro_card')" :hint="t('terminal.tagline')">
     <Group id="rikkatui" :title="t('terminal.intro_title')" :hint="t('terminal.intro_body')">
+      <figure class="tui-shot">
+        <img :src="terminalShot" :alt="t('terminal.shot_alt')" draggable="false" />
+      </figure>
+
       <div class="tui-feats">
         <div class="tui-feat">
           <span class="tui-feat-mark" aria-hidden="true"><StudioIcon name="keyboard" /></span>

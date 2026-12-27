@@ -52,6 +52,9 @@ describe("the terminal page", () => {
     expect(cmd.textContent).toContain(t("terminal.cmd_prefix"));
     expect(cmd.textContent).toContain(t("terminal.cmd_suffix"));
     expect(container.querySelectorAll(".tui-feat").length).toBe(3);
+    const shot = container.querySelector<HTMLImageElement>(".tui-shot img");
+    expect(shot?.getAttribute("alt")).toBe(t("terminal.shot_alt"));
+    expect(shot?.getAttribute("src")).not.toBe("");
   });
 
   it("reads PATH from the shell and flips the switch back through it", async () => {
