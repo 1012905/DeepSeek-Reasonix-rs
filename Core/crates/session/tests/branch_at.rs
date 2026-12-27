@@ -694,3 +694,40 @@ async fn a_fold_travels_only_while_the_cut_still_covers_it() {
         "the dropped fold left the cut itself intact"
     );
 }
+
+/// Go `branch_at.go:113-116` writes `"agent"` then overrides it under
+/// `PlanMode()`: a branch taken while planning carries the mode, or the resumed
+/// child silently opens outside the workflow its parent was in.
+#[tokio::test]
+async fn a_branch_taken_while_planning_records_the_plan_mode() {
+    use reasonix_session::plan_mode::{Action, Phase};
+
+    let h = Harness::two_turns("plan-mode").await;
+    let turn = h.turns()[0];
+    let outside = h.ctrl.branch_at(turn, "outside").expect("an idle cut");
+    assert_eq!(
+        branch_meta(&PathBuf::from(&outside)).mode,
+        "agent",
+        "an idle branch off an unopened run records the agent mode"
+    );
+
+    h.ctrl.set_plan_mode(true);
+    let inside = h
+        .ctrl
+        .branch_at(turn, "inside")
+        .expect("an idle cut while planning");
+    assert_eq!(branch_meta(&PathBuf::from(&inside)).mode, "plan");
+
+    // Executing is inside the workflow but past the marker, so the branch an
+    // approved run takes records the legacy projection, not the phase.
+    let plan = h.ctrl.plan_runtime().clone();
+    assert!(plan.apply(Action::Submit).1, "planning submits");
+    assert!(plan.apply(Action::Start).1, "an approved plan starts");
+    assert_eq!(h.ctrl.plan_phase(), Phase::Executing);
+    let executing = h.ctrl.branch_at(turn, "executing").expect("a cut");
+    assert_eq!(
+        branch_meta(&PathBuf::from(&executing)).mode,
+        "agent",
+        "the approved run is past the plan marker"
+    );
+}

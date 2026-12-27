@@ -137,6 +137,7 @@ impl TurnController {
             store.as_deref(),
             &src[..end],
             name,
+            crate::plan_mode::branch_mode(self.plan_mode()),
         )
     }
 
@@ -176,6 +177,7 @@ impl TurnController {
             store.as_deref(),
             &src[..index],
             name,
+            crate::plan_mode::branch_mode(self.plan_mode()),
         )
     }
 }
@@ -191,6 +193,7 @@ fn create_branch_prefix(
     store: Option<&Store>,
     src: &[Message],
     name: &str,
+    mode: &str,
 ) -> Result<String, BranchAtError> {
     let name = name.trim();
     let (preview, turns) = session_preview_from_messages(src);
@@ -206,9 +209,7 @@ fn create_branch_prefix(
         schema_version: BRANCH_META_COUNTS_VERSION,
         model: origin.model.to_owned(),
         agent_preset: origin.agent_preset.to_owned(),
-        // Plan mode has no controller read in this build, so a branch records
-        // the mode it can prove.
-        mode: "agent".to_owned(),
+        mode: mode.to_owned(),
         ..BranchMeta::default()
     };
     let cut = i64::try_from(src.len()).unwrap_or(i64::MAX);

@@ -93,9 +93,14 @@ pub trait PlanHost: Send + Sync {
     }
 }
 
-/// The plan host bound to one call, when installed.
+/// The plan host bound to one call, when installed. Production installs one
+/// composite [`crate::CallBindings`] value, so that arm comes first.
 pub fn plan_host_from(ctx: &CallContext) -> Option<Arc<dyn PlanHost>> {
-    ctx.value()?.downcast_ref::<Arc<dyn PlanHost>>().cloned()
+    let value = ctx.value()?;
+    if let Some(bindings) = value.downcast_ref::<crate::bindings::CallBindings>() {
+        return bindings.plan_host.clone();
+    }
+    value.downcast_ref::<Arc<dyn PlanHost>>().cloned()
 }
 
 /// Reads whether the planning phase is active (Go `planmode.Active`). Absent
@@ -104,10 +109,14 @@ pub trait PlanModeReader: Send + Sync {
     fn plan_active(&self) -> bool;
 }
 
+/// The mode reader bound to one call, when installed. Production installs one
+/// composite [`crate::CallBindings`] value, so that arm comes first.
 pub fn plan_mode_from(ctx: &CallContext) -> Option<Arc<dyn PlanModeReader>> {
-    ctx.value()?
-        .downcast_ref::<Arc<dyn PlanModeReader>>()
-        .cloned()
+    let value = ctx.value()?;
+    if let Some(bindings) = value.downcast_ref::<crate::bindings::CallBindings>() {
+        return bindings.plan_mode.clone();
+    }
+    value.downcast_ref::<Arc<dyn PlanModeReader>>().cloned()
 }
 
 fn plan_active(ctx: &CallContext) -> bool {
@@ -737,10 +746,47 @@ fn todo_list_inventory(todos: &[TodoItem]) -> String {
     parts.join(", ")
 }
 
+/// The model-facing plan-mode instruction block. It rides in the user turn, not
+/// the system prompt or the tool schema, so a toggle preserves the cache shape
+/// (Go `planmode.Marker`).
+pub const MARKER: &str = "[Plan mode — planning workflow. Gather context, ask clarifying questions with ask, maintain planning state with todo_write, and delegate focused research when useful. Do not begin implementation in this mode: until the user approves your plan the host refuses file writes, side-effecting shell commands, capability installation, memory mutation, writer-capable delegation, long-lived process control, and execution-step completion — don't spend turns retrying them. That refusal is a workflow phase, not a permission decision: approval switches the phase, and every call then goes through the active Permissions and Sandbox policy as usual. Reading, searching, inspecting, read-only shell commands (a known reader with static arguments: no variable expansion, command substitution, assignment, redirection or background job), read-only delegation, todo_write, and ask stay available throughout; a refused call states its cause and what to do instead. Before planning, when two or more genuinely reasonable options would change the architecture, public API, data model, dependencies, UX, compatibility, scope, or anything irreversible, that choice is the user's: ask first with the ask tool, recommended option first — having a recommendation does not make the choice yours. Purely local, low-risk, reversible details take the sensible default and enter the plan as a stated assumption rather than a question. Then present a LAYERED plan as your reply and stop. Structure the plan as a two-level markdown list so it becomes a layered task list: each PHASE is a top-level numbered list item (a coherent milestone, e.g. \"1. Add the config loader\"), and each phase's concrete, verifiable sub-steps are bullets indented beneath it (e.g. \"   - parse the TOML into Config\"). Use plain numbered list items for phases — do NOT write phases as markdown headings (##, ###) — so both levels parse. Keep phases few (about 2-6). The user will be asked to approve the plan before the workflow switches to implementation.]";
+
+/// [`MARKER`]'s earlier wordings (Go `planmode.Superseded`). A session recorded
+/// under one still has to render as what the user typed, and a frontend that
+/// strips the prefix cannot know a text it was never compiled against.
+pub const SUPERSEDED_MARKERS: &[&str] = &[
+    "[Plan mode — planning workflow. Gather context, ask clarifying questions with ask, maintain planning state with todo_write, and delegate focused research when useful. Do not begin implementation in this mode: until the user approves your plan the host refuses file writes, side-effecting shell commands, capability installation, memory mutation, writer-capable delegation, long-lived process control, and execution-step completion — don't spend turns retrying them. That refusal is a workflow phase, not a permission decision: approval switches the phase, and every call then goes through the active Permissions and Sandbox policy as usual. Reading, searching, inspecting, read-only shell commands, read-only delegation, todo_write, and ask stay available throughout. Before planning, if a decision that is genuinely the user's — tech stack, an ambiguous requirement, scope, an irreversible choice — would materially shape the plan and you can't settle it from the codebase or a sensible default, use the ask tool to clarify it first; otherwise pick the obvious default and state the assumption in the plan instead of asking. Then present a LAYERED plan as your reply and stop. Structure the plan as a two-level markdown list so it becomes a layered task list: each PHASE is a top-level numbered list item (a coherent milestone, e.g. \"1. Add the config loader\"), and each phase's concrete, verifiable sub-steps are bullets indented beneath it (e.g. \"   - parse the TOML into Config\"). Use plain numbered list items for phases — do NOT write phases as markdown headings (##, ###) — so both levels parse. Keep phases few (about 2-6). The user will be asked to approve the plan before the workflow switches to implementation.]",
+    "[Plan mode — planning workflow. Gather context, ask clarifying questions with ask, maintain planning state with todo_write, and delegate focused research when useful. Do not begin implementation in this mode: avoid file writes, unsafe shell commands, capability installation, memory mutation, writer-capable delegation, long-lived process control, or execution-step completion. This is a workflow instruction, not a permission boundary; every tool call remains governed by the active Permissions and Sandbox policy. Before planning, when two or more genuinely reasonable options would change the architecture, public API, data model, dependencies, UX, compatibility, scope, or anything irreversible, that choice is the user's: ask first with the ask tool, recommended option first — having a recommendation does not make the choice yours. Purely local, low-risk, reversible details take the sensible default and enter the plan as a stated assumption rather than a question. Then present a LAYERED plan as your reply and stop. Structure the plan as a two-level markdown list so it becomes a layered task list: each PHASE is a top-level numbered list item (a coherent milestone, e.g. \"1. Add the config loader\"), and each phase's concrete, verifiable sub-steps are bullets indented beneath it (e.g. \"   - parse the TOML into Config\"). Use plain numbered list items for phases — do NOT write phases as markdown headings (##, ###) — so both levels parse. Keep phases few (about 2-6). The user will be asked to approve the plan before the workflow switches to implementation.]",
+    "[Plan mode — read-only. Explore the codebase first (read_file, ls, grep, glob, web_fetch, task, ask are available; writers are refused by the harness). Before planning, when two or more genuinely reasonable options would change the architecture, public API, data model, dependencies, UX, compatibility, scope, or anything irreversible, that choice is the user's: ask first with the ask tool, recommended option first — having a recommendation does not make the choice yours. Purely local, low-risk, reversible details take the sensible default and enter the plan as a stated assumption rather than a question. Then present a LAYERED plan as your reply and stop — do not write files, edit, or run side-effecting bash. Structure the plan as a two-level markdown list so it becomes a layered task list: each PHASE is a top-level numbered list item (a coherent milestone, e.g. \"1. Add the config loader\"), and each phase's concrete, verifiable sub-steps are bullets indented beneath it (e.g. \"   - parse the TOML into Config\"). Use plain numbered list items for phases — do NOT write phases as markdown headings (##, ###) — so both levels parse. Keep phases few (about 2-6). The user will be asked to approve before any changes are made.]",
+    "[Plan mode — planning workflow. Gather context, ask clarifying questions with ask, maintain planning state with todo_write, and delegate focused research when useful. Do not begin implementation in this mode: until the user approves your plan the host refuses file writes, side-effecting shell commands, capability installation, memory mutation, writer-capable delegation, long-lived process control, and execution-step completion — don't spend turns retrying them. That refusal is a workflow phase, not a permission decision: approval switches the phase, and every call then goes through the active Permissions and Sandbox policy as usual. Reading, searching, inspecting, read-only shell commands, read-only delegation, todo_write, and ask stay available throughout. Before planning, when two or more genuinely reasonable options would change the architecture, public API, data model, dependencies, UX, compatibility, scope, or anything irreversible, that choice is the user's: ask first with the ask tool, recommended option first — having a recommendation does not make the choice yours. Purely local, low-risk, reversible details take the sensible default and enter the plan as a stated assumption rather than a question. Then present a LAYERED plan as your reply and stop. Structure the plan as a two-level markdown list so it becomes a layered task list: each PHASE is a top-level numbered list item (a coherent milestone, e.g. \"1. Add the config loader\"), and each phase's concrete, verifiable sub-steps are bullets indented beneath it (e.g. \"   - parse the TOML into Config\"). Use plain numbered list items for phases — do NOT write phases as markdown headings (##, ###) — so both levels parse. Keep phases few (about 2-6). The user will be asked to approve the plan before the workflow switches to implementation.]",
+];
+
+/// Whether `text` opens with a known plan-mode marker, current or superseded
+/// (Go `HasPrefix(composedText, PlanModeMarker)` plus the strip table).
+pub fn carries_marker(text: &str) -> bool {
+    text.starts_with(MARKER) || SUPERSEDED_MARKERS.iter().any(|m| text.starts_with(m))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_marker_names_the_workflow_it_describes() {
+        assert!(MARKER.starts_with("[Plan mode "));
+        assert!(MARKER.ends_with(']'));
+        assert!(MARKER.contains("todo_write"));
+        assert!(MARKER.contains("LAYERED plan"));
+        // A frontend strips a prefix it was compiled against, so an old wording
+        // must be a distinct text that the same predicate still recognizes.
+        for old in SUPERSEDED_MARKERS {
+            assert!(old.starts_with("[Plan mode "));
+            assert_ne!(*old, MARKER);
+            assert!(carries_marker(old));
+        }
+        assert!(carries_marker(&format!("{MARKER}\n\nthe user text")));
+        assert!(!carries_marker("just what the user typed"));
+    }
     #[test]
     fn schemas_are_valid_json() {
         let _ = TodoWriteTool.schema();

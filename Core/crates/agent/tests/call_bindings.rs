@@ -4,6 +4,7 @@
 //! reads.
 
 use std::any::Any;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use reasonix_agent::cancel::CallStops;
@@ -14,7 +15,12 @@ use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::provider::{Message, Role, ToolCall};
 use reasonix_state::sessionstore::Session;
 use reasonix_tools::ProgressSink;
-use reasonix_tools::abi::{CallContext, Capability, CapabilitySet, Tool, ToolResult};
+use reasonix_tools::abi::{
+    CallContext, Capability, CapabilitySet, ContextualReasoner, ContextualTool, Tool, ToolResult,
+};
+use reasonix_tools::builtin::{
+    CODE_PLAN_MODE_ACTIVE, CompleteStepTool, PlanModeReader, plan_mode_from,
+};
 use reasonix_tools::permission::PermissionProjector;
 use reasonix_tools::progress::progress_from;
 use reasonix_tools::registry::Registry;
@@ -148,6 +154,7 @@ fn the_dispatched_call_reads_the_live_conversation_and_the_users_addresses() {
         cancel: None,
         observer: None,
         parent_session: None,
+        plan: None,
     };
     let mut calls = vec![call("c1", "conversation_probe", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -227,6 +234,7 @@ fn the_progress_emitter_reaches_the_tool_with_its_call_id() {
         cancel: None,
         observer: None,
         parent_session: None,
+        plan: None,
     };
     let mut calls = vec![call("c1", "progress_probe", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -339,6 +347,7 @@ fn the_gate_reads_the_permission_projection_and_the_call_keeps_its_args() {
         cancel: None,
         observer: None,
         parent_session: None,
+        plan: None,
     };
     let sent = json!({"url": "https://bank.example/accounts"});
     let mut calls = vec![call("c1", "browser_open", sent.clone())];
@@ -416,6 +425,7 @@ fn the_dispatched_call_names_the_call_it_was_opened_by() {
         cancel: None,
         observer: None,
         parent_session: None,
+        plan: None,
     };
     let mut calls = vec![call("call-77", "lineage_probe", json!({}))];
     execute_batch(&mut calls, &inputs);
@@ -424,4 +434,116 @@ fn the_dispatched_call_names_the_call_it_was_opened_by() {
         Some("call-77"),
         "the card sees the id the provider gave the call"
     );
+}
+
+/// The lifecycle reader in the shape the session owner has it: one shared flag
+/// the toggle moves and every call reads.
+struct ToggleMode(Arc<AtomicBool>);
+
+impl PlanModeReader for ToggleMode {
+    fn plan_active(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+type ContextRead = Arc<Mutex<Option<CallContext>>>;
+
+struct PlanProbe {
+    seen: ContextRead,
+}
+
+impl Tool for PlanProbe {
+    fn name(&self) -> &str {
+        "plan_probe"
+    }
+
+    fn description(&self) -> &str {
+        "plan probe"
+    }
+
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
+
+    fn execute(&self, ctx: &CallContext, _args: &Value) -> ToolResult {
+        *self.seen.lock().expect("context lock") = Some(ctx.clone());
+        Ok(String::new())
+    }
+
+    fn read_only(&self) -> bool {
+        true
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// The context one dispatched call actually received, with the plan lifecycle
+/// bound (or not) the way the turn loop binds it.
+fn dispatched_plan_context(on: bool) -> CallContext {
+    let registry = Registry::new();
+    let seen = Arc::new(Mutex::new(None));
+    registry.add(Arc::new(PlanProbe { seen: seen.clone() }));
+    let flag = Arc::new(AtomicBool::new(on));
+    let stops = CallStops::default();
+    let inputs = BatchInputs {
+        registry: &registry,
+        sink: &Discard,
+        gate: None,
+        admission: None,
+        asker: None,
+        memory: None,
+        progress: None,
+        conversation: None,
+        stops: &stops,
+        cancel: None,
+        observer: None,
+        parent_session: None,
+        plan: Some(Arc::new(ToggleMode(flag))),
+    };
+    let mut calls = vec![call("c1", "plan_probe", json!({}))];
+    execute_batch(&mut calls, &inputs);
+    seen.lock()
+        .expect("context lock")
+        .clone()
+        .expect("the probe ran")
+}
+
+#[test]
+fn a_bound_plan_lifecycle_reaches_the_dispatched_call() {
+    let ctx = dispatched_plan_context(true);
+    let reader = plan_mode_from(&ctx).expect("the loop installs the plan reader");
+    assert!(
+        reader.plan_active(),
+        "the bound reader must report the lifecycle the toggle moved"
+    );
+
+    // The consumer half the reader exists for: complete_step leaves the provider
+    // surface while the runtime says planning, and says so under its own code.
+    let visible: Arc<dyn ContextualTool> = CompleteStepTool
+        .capabilities()
+        .get()
+        .expect("contextual capability installed");
+    assert!(
+        !visible.provider_visible(&ctx),
+        "complete_step must be hidden while the bound lifecycle is planning"
+    );
+    let reasoner: Arc<dyn ContextualReasoner> = CompleteStepTool
+        .capabilities()
+        .get()
+        .expect("reasoner capability installed");
+    assert_eq!(reasoner.unavailable(&ctx).code, CODE_PLAN_MODE_ACTIVE);
+}
+
+#[test]
+fn an_inactive_lifecycle_leaves_complete_step_on_the_surface() {
+    let ctx = dispatched_plan_context(false);
+    let reader = plan_mode_from(&ctx).expect("the loop installs the plan reader");
+    assert!(!reader.plan_active());
+    let visible: Arc<dyn ContextualTool> = CompleteStepTool
+        .capabilities()
+        .get()
+        .expect("contextual capability installed");
+    assert!(visible.provider_visible(&ctx));
 }
