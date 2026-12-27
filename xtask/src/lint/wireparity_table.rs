@@ -2921,9 +2921,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: BOUNDARY,
         ts_type: "PeerReceipt",
     },
-    // These five frame kinds are in the taxonomy and in serve's wire log, and no
-    // kernel module builds the payload: `Payload::{CompletionSummary, TodoProgress,
-    // ProgressWatch, WorkspaceLeaseEvent, GraphDelta}` appear only in contract/tests.
+    // These five frame kinds are in the taxonomy and in serve's wire log; no kernel
+    // path emits one: Go emits completion and graph from tests only, so they await a
+    // spec call; todo, progress-watch, lease await verdicts, idle rounds, wait stats.
     PendingRow {
         go_file: "internal/contract/eventwire/wire.go",
         go_type: "CompletionSummary",
