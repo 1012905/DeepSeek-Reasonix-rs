@@ -12,7 +12,6 @@
     "/asks/:param/answer",
     "/attachments",
     "/attachments/upload",
-    "/backups/file",
     "/backups/file/apply",
     "/backups/file/export",
     "/backups/file/preview",

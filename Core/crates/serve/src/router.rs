@@ -564,6 +564,8 @@ fn hub_families(routes: Router<RouterState>) -> Router<RouterState> {
         // Go registers the feedback family right after storage on the machine
         // settings mux (`hub_settings.go:12-13`).
         .merge(crate::feedback::feedback_routes())
+        // Go registers the backup-file read beside these (`hub_settings.go:18`).
+        .merge(crate::backups::backup_file_routes())
         .merge(crate::remote::remote_routes())
         .merge(crate::agent_presets::agent_preset_routes())
 }

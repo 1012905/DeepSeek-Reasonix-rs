@@ -47,12 +47,14 @@ pub struct RoutePattern {
 
 /// Go `hostOnlyRoutes` (host_routes.go:16-44): routes that send data off this
 /// machine, destroy it, or act for the account the window is signed in as. Go's
-/// table is 27 pairs and this one is 28, because `POST /network` is added here
-/// on purpose: the save sets the host, port and password every provider request
-/// dials through, so a device that points that traffic at a machine of its own
-/// choosing is one step from the account's keys. The read stays on the kernel
-/// mux — its projection masks the credential, so a device drawing the pane
-/// learns nothing the window does not already show.
+/// table is 27 pairs and this one is 29. `POST /network` is added because the
+/// save sets the host, port and password every provider request dials through,
+/// so a device that points that traffic at a machine of its own choosing is one
+/// step from the account's keys. The read stays on the kernel mux — its
+/// projection masks the credential, so a device drawing the pane learns nothing
+/// the window does not already show. `GET /backups/file` is added because Go
+/// gates that arm inside its handler (`hostOnlyBackupFile`) instead of the
+/// table, and this kernel keeps one table for every device gate.
 pub const HOST_ONLY_ROUTES: &[RoutePattern] = &[
     RoutePattern {
         method: "GET",
@@ -165,6 +167,10 @@ pub const HOST_ONLY_ROUTES: &[RoutePattern] = &[
     RoutePattern {
         method: "GET",
         path: "/terminals/{id}/stream",
+    },
+    RoutePattern {
+        method: "GET",
+        path: "/backups/file",
     },
 ];
 
@@ -530,8 +536,8 @@ mod tests {
     // The tables are the contract: an entry added, dropped or renamed on one
     // side has to show up here before it can be missed in production.
     #[test]
-    fn host_only_table_is_the_frozen_28_routes() {
-        assert_eq!(HOST_ONLY_ROUTES.len(), 28);
+    fn host_only_table_is_the_frozen_29_routes() {
+        assert_eq!(HOST_ONLY_ROUTES.len(), 29);
         let entries: Vec<(&str, &str)> = HOST_ONLY_ROUTES
             .iter()
             .map(|r| (r.method, r.path))
@@ -565,6 +571,7 @@ mod tests {
             ("POST", "/terminals/{id}/resize"),
             ("POST", "/terminals/{id}/input"),
             ("GET", "/terminals/{id}/stream"),
+            ("GET", "/backups/file"),
         ] {
             assert!(
                 entries.contains(&(method, path)),
@@ -595,6 +602,28 @@ mod tests {
                 !window_route(&Method::GET, path),
                 "{path} is not the window's own"
             );
+        }
+    }
+
+    #[test]
+    fn the_backup_file_read_leaves_the_devices_surface() {
+        // Go gates this family inside its handler (`hostOnlyBackupFile`), and the
+        // envelope a person saves can hold keys, so the catalog read joins the
+        // table rather than carrying its own gate.
+        assert!(host_only_route(&Method::GET, "/backups/file"));
+        assert!(!window_route(&Method::GET, "/backups/file"));
+        // A HEAD is judged as the GET it stands for, as in Go.
+        assert!(host_only_route(&Method::HEAD, "/backups/file"));
+        // The three arms with no producer stay out of both tables, so an
+        // unmounted path falls to the hub's default instead of answering a
+        // borrowed refusal.
+        for path in [
+            "/backups/file/export",
+            "/backups/file/preview",
+            "/backups/file/apply",
+        ] {
+            assert!(!host_only_route(&Method::POST, path));
+            assert!(!window_route(&Method::POST, path));
         }
     }
 

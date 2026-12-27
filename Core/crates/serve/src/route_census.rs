@@ -1143,6 +1143,15 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/feedback/{receipt}/withdraw",
     },
+    // the backup-file catalog (hub_settings.go:18, backup_file.go:46): the one
+    // arm of the family with a producer. The export, preview and apply arms
+    // stay unmounted because this kernel has no collector, planner or item
+    // writer behind them.
+    CensusEntry {
+        family: "backups",
+        methods: &["GET"],
+        path: "/backups/file",
+    },
     // the preset reads (agent_presets.go:19-49, :170-179): the three reads Go
     // registers on the host mux. Go's four mutation verbs and the
     // `/agent-composition` pair stay unmounted with this build, so a write to
@@ -1594,13 +1603,14 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty-three families, two hundred sixty-eight
+        // The matrix this wave freezes: forty-four families, two hundred sixty-nine
         // mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("auto_archive", 1),
+                ("backups", 1),
                 ("boundary", 11),
                 ("commands", 13),
                 ("events", 2),

@@ -320,6 +320,9 @@ mod tests {
         "/feedback/{receipt}/seen",
         "/feedback/promotion/ack",
         "/feedback/{receipt}/withdraw",
+        // The backup-file catalog (`backup_file.go:46`): the one mounted arm of
+        // the family; export, preview and apply have no kernel producer.
+        "/backups/file",
         // The preset reads (agent_presets.go:19-49, :170-179): the catalog, one
         // identity's version, and its export. Writes stay unmounted (HOST-078).
         "/agent-presets",
