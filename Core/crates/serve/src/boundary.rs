@@ -696,10 +696,9 @@ struct ShellOptionView {
     prefer: &'static str,
 }
 
-/// Go `control.ShellSettings` (`shell.go:28-42`). `effective` is what a command is
-/// handed to now, which no assembly in this build takes from `[tools.shell]`
-/// (`confine_bash` reads `Spec::shell`): a stored pin stays in `prefer` and `path`
-/// rather than being shown as the live interpreter.
+/// Go `control.ShellSettings` (`shell.go:28-42`). `effective` is the interpreter a
+/// command is handed to: the launch's resolution of `[tools.shell]`, which stays
+/// the detected row while nothing is declared or the pin resolves to nothing.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ShellView {
@@ -761,19 +760,28 @@ fn shell_options() -> Vec<ShellOptionView> {
         .collect()
 }
 
-/// Go `ShellSettings()` (`shell.go:47-77`): the declaration from the user file,
-/// the interpreter from the sandbox resolver. Go's `Argv` is the verified command
-/// line (`shell.go:66-68`), and the launcher probe that proves it has no
-/// counterpart here, so the line is reported from the resolution that stands.
+/// Go `ShellSettings()` (`shell.go:47-77`): the declaration resolved by the seam
+/// the launch binds its spec with, beside the detected row; Go's `Argv` is the
+/// in-force shell's proven line (`shell.go:66-68`), reported here unproven.
 fn shell_view(config: &Config) -> ShellView {
-    let prefer = config.tools.shell.prefer.trim().to_lowercase();
+    let shell = &config.tools.shell;
+    let prefer = shell.prefer.trim().to_lowercase();
     let auto = reasonix_safety::sandbox::shell::resolve_shell();
-    let option = shell_option(&auto);
-    let launcher = auto.args();
+    let in_force = reasonix_session::hub::declared_shell_pin(
+        &shell.prefer,
+        &shell.path,
+        &shell.args,
+        config.sandbox.bash_mode(),
+    )
+    .and_then(|pin| pin.resolve())
+    .unwrap_or_else(|| auto.clone());
+    let launcher = in_force.args();
     let argv = if launcher.is_empty() {
         Vec::new()
     } else {
-        std::iter::once(auto.path.clone()).chain(launcher).collect()
+        std::iter::once(in_force.path.clone())
+            .chain(launcher)
+            .collect()
     };
     ShellView {
         prefer: if prefer.is_empty() {
@@ -781,11 +789,11 @@ fn shell_view(config: &Config) -> ShellView {
         } else {
             prefer
         },
-        path: config.tools.shell.path.trim().to_owned(),
-        args: config.tools.shell.args.clone(),
+        path: shell.path.trim().to_owned(),
+        args: shell.args.clone(),
         argv,
-        effective: option.clone(),
-        auto: option,
+        effective: shell_option(&in_force),
+        auto: shell_option(&auto),
         options: shell_options(),
         platform: descriptor_from_shell(&auto).platform.unwrap_or_default(),
     }
