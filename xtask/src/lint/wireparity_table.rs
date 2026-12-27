@@ -2919,6 +2919,18 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/subagents/{run}/transcript"),
     },
+    // the backup-file catalog's category boxes (GET /backups/file)
+    ReadyPair {
+        go_file: "internal/ext/configbackup/snapshot.go",
+        go_type: "CategoryInfo",
+        ts_file: BACKUP,
+        ts_type: "BackupCategoryInfo",
+        rust_file: "Core/crates/config/src/backup/snapshot.rs",
+        rust_type: "CategoryInfo",
+        reason: "one export-form category box, on the catalog read (GET /backups/file)",
+        fields: None,
+        emitter: route("/backups/file"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -3305,12 +3317,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "DroppedRef",
     },
     // tail: backup
-    PendingRow {
-        go_file: "internal/ext/configbackup/snapshot.go",
-        go_type: "CategoryInfo",
-        ts_file: BACKUP,
-        ts_type: "BackupCategoryInfo",
-    },
     PendingRow {
         go_file: "internal/ext/configbackup/snapshot.go",
         go_type: "Omission",
