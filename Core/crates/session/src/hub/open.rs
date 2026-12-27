@@ -168,6 +168,10 @@ pub struct RuntimeSpec {
     /// `boot.Options.Jobs`): built once per launch and adopted by every runtime,
     /// so a job started before a rebind still answers after it.
     pub jobs: crate::seams::JobTablePort,
+    /// The launch's live sub-agent runs (Go `SubagentStore.live`): one table for
+    /// every runtime of a hub, so a child on its own thread is still reported
+    /// running after the runtime that started it is replaced.
+    pub subagent_runs: Arc<crate::delegation::SubagentRunTable>,
 }
 
 impl Default for RuntimeSpec {
@@ -203,6 +207,7 @@ impl Default for RuntimeSpec {
             extension_runtime: crate::seams::ExtensionRuntimePort::default(),
             peers: None,
             jobs: crate::seams::JobTablePort::default(),
+            subagent_runs: Arc::new(crate::delegation::SubagentRunTable::default()),
             web: reasonix_agent::web::WebPorts::default(),
         }
     }
@@ -443,7 +448,12 @@ impl Hub {
         // The delegation seam registers its two cards while the registry walks
         // step 8, but a child needs the authority the controller holds, so it
         // binds after assembly (Go `NewRunner` inside `NewController`).
-        let delegation = crate::delegation::HubDelegation::new(&root, &model, &spec.system_prompt);
+        let delegation = crate::delegation::HubDelegation::new(
+            &root,
+            &model,
+            &spec.system_prompt,
+            spec.subagent_runs.clone(),
+        );
         let assembled = open_registry(
             memory.clone(),
             &root,
@@ -534,6 +544,9 @@ impl Hub {
             ctrl.set_legacy_listings_mount(mount.clone());
         }
         ctrl.bind_job_table(spec.jobs.clone());
+        // The controller's read half, Go `Controller.subagents`: a run this process
+        // started has to be answerable from the controller, not only from the tool.
+        ctrl.bind_subagent_runs(crate::seams::SubagentRunPort::new(delegation));
         // Go `build.go:471`: the configured rules are judged against the
         // registry this open assembled, so a rule that matches nothing is
         // named once per runtime rather than silently never matching.
