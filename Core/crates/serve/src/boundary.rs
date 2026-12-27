@@ -679,10 +679,10 @@ async fn save_present_files(State(state): State<RouterState>, request: Request) 
 }
 
 // ---------------------------------------------------------------------------
-// /shell (Go shell.go:10-11)
+// /shell (Go frontend/serve/shell.go:10-11)
 // ---------------------------------------------------------------------------
 
-/// Go `control.ShellOption` (`shell.go:14-22`): one interpreter this machine has.
+/// Go `ShellOption` (`session/control/shell.go:20-27`): one interpreter this machine has.
 /// The identity comes from the descriptor a run would carry, never from the word
 /// in the file, and `prefer` is the value `set_shell` takes back to select it.
 #[derive(Clone, Serialize)]
@@ -696,7 +696,7 @@ struct ShellOptionView {
     prefer: &'static str,
 }
 
-/// Go `control.ShellSettings` (`shell.go:28-42`). `effective` is the interpreter a
+/// Go `ShellSettings` (`session/control/shell.go:33-45`). `effective` is the interpreter a
 /// command is handed to: the launch's resolution of `[tools.shell]`, which stays
 /// the detected row while nothing is declared or the pin resolves to nothing.
 #[derive(Serialize)]
@@ -715,7 +715,7 @@ struct ShellView {
     platform: String,
 }
 
-/// Go `shellOption` (`shell.go:140-155`): only PowerShell answers its own
+/// Go `shellOption` (`session/control/shell.go:141-157`): only PowerShell answers its own
 /// selection word, so a Git Bash row keeps `bash` as its `prefer`.
 fn shell_option(shell: &HostShell) -> ShellOptionView {
     let descriptor = descriptor_from_shell(shell);
@@ -760,9 +760,9 @@ fn shell_options() -> Vec<ShellOptionView> {
         .collect()
 }
 
-/// Go `ShellSettings()` (`shell.go:47-77`): the declaration resolved by the seam
+/// Go `ShellSettings()` (`session/control/shell.go:49-82`): the declaration resolved by the seam
 /// the launch binds its spec with, beside the detected row; Go's `Argv` is the
-/// in-force shell's proven line (`shell.go:66-68`), reported here unproven.
+/// in-force shell's proven line (`session/control/shell.go:74-76`), reported here unproven.
 fn shell_view(config: &Config) -> ShellView {
     let shell = &config.tools.shell;
     let prefer = shell.prefer.trim().to_lowercase();
@@ -799,14 +799,14 @@ fn shell_view(config: &Config) -> ShellView {
     }
 }
 
-/// Go `shellSettings` (`shell.go:14-16`): what runs is not a secret a caller has
+/// Go `shellSettings` (`frontend/serve/shell.go:14-16`): what runs is not a secret a caller has
 /// to earn, so the read carries no grant check on either side.
 async fn read_shell(State(state): State<RouterState>) -> Response {
     let (path, _) = state.appearance.config_target();
     write_json(&shell_view(&Config::load_for_edit(path)))
 }
 
-/// Go's cap on this body (`shell.go:29`): one word, a path, and a launcher.
+/// Go's cap on this body (`frontend/serve/shell.go:33`): one word, a path, and a launcher.
 const SHELL_BODY_LIMIT: usize = 8 << 10;
 
 #[derive(Deserialize)]
@@ -819,7 +819,7 @@ struct ShellBody {
     args: Vec<String>,
 }
 
-/// Go `saveShellSettings` (`shell.go:23-46`): the grant rides the table, the file
+/// Go `saveShellSettings` (`frontend/serve/shell.go:23-46`): the grant rides the table, the file
 /// is the state, and the answer names the rebinding `rebuildInPlace` would have
 /// done rather than returning the fresh read as though the running tool had
 /// adopted the pin.

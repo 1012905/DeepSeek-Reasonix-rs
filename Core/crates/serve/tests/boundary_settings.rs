@@ -1201,10 +1201,10 @@ async fn a_verb_the_display_panes_do_not_drive_answers_the_typed_method_refusal(
 }
 
 // ---------------------------------------------------------------------------
-// /shell (Go shell.go:10-11)
+// /shell (Go frontend/serve/shell.go:10-11)
 // ---------------------------------------------------------------------------
 
-/// Go `shellSettings` (shell.go:14-16) is the read half, and Go gates only the
+/// Go `shellSettings` (frontend/serve/shell.go:14-16) is the read half, and Go gates only the
 /// write: an ungranted host still sees what the machine runs.
 #[tokio::test]
 async fn the_shell_read_answers_the_pin_and_the_resolved_interpreter() {
@@ -1240,7 +1240,7 @@ async fn the_shell_read_answers_the_pin_and_the_resolved_interpreter() {
     }
 }
 
-/// Go `ShellSettings()` (`shell.go:59-63`): `effective` is what a command is
+/// Go `ShellSettings()` (`session/control/shell.go:61-65`): `effective` is what a command is
 /// handed to, and a declaration that resolves away from detection changes it.
 /// The pinned file is this test binary — a real absolute local path no
 /// detection can produce — so the pane cannot answer the detected row.
@@ -1269,8 +1269,8 @@ async fn the_shell_read_reports_a_declared_pin_as_the_interpreter_in_force() {
     );
 }
 
-/// Go's default read (`shell.go:52-56`): an unset `prefer` answers `"auto"`, and
-/// an absent pin is omitted rather than sent as the empty string.
+/// Go's default read (`session/control/shell.go:50-56`): an unset `prefer` answers
+/// `"auto"`, and an absent pin is omitted rather than sent as the empty string.
 #[tokio::test]
 async fn the_shell_read_answers_auto_when_the_file_pins_nothing() {
     let host = surface("shell-read-default", "", HostGrants::NONE);
@@ -1291,7 +1291,7 @@ async fn the_shell_read_answers_auto_when_the_file_pins_nothing() {
     );
 }
 
-/// Go `saveShellSettings` (shell.go:33-46) persists the choice and rebuilds in
+/// Go `saveShellSettings` (frontend/serve/shell.go:33-46) persists the choice and rebuilds in
 /// place, because boot binds the interpreter into the shell tool. This build has
 /// no in-place rebuild: the write refuses with the code that names it, while the
 /// read answers the file — what the next launch binds — so the running session
@@ -1349,7 +1349,7 @@ async fn a_shell_body_naming_an_unknown_prefer_is_refused_and_writes_nothing() {
     assert_eq!(written(&host.config), before, "a refused save wrote");
 }
 
-/// Go `shell.go:24-26` shares the provider-edit grant with every other route
+/// Go `frontend/serve/shell.go:24-26` shares the provider-edit grant with every other route
 /// that writes the machine's own config: a networked client must not pick which
 /// program the agent's commands are handed to.
 #[tokio::test]

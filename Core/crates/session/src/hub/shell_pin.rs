@@ -7,7 +7,7 @@ use std::sync::Arc;
 use reasonix_tools::wiring::{ShellCandidate, ShellConfine, ShellPin};
 
 /// Go `boot` resolves `ShellDiscovery` from the stored `[tools.shell]`
-/// before it constructs the shell tool (`build.go:284-304`): an undeclared
+/// before it constructs the shell tool (`assembly/boot/build.go:284-304`): an undeclared
 /// pin leaves the tool's lazy host detection; a declared one carries this
 /// machine's interpreters and the sandbox's confine question.
 pub fn declared_shell_pin(
@@ -45,7 +45,7 @@ fn detected_candidates() -> Vec<ShellCandidate> {
         .collect()
 }
 
-/// Go `BashConfine` (`shell_confine_windows.go:20`): the filter exists only on
+/// Go `BashConfine` (`safety/sandbox/shell_confine_windows.go:20`): the filter exists only on
 /// the enforce arm. This build wires no OS sandbox backend, so the enforce
 /// closure admits every path — Go's all-true arm when no token can be minted —
 /// and this is the slot a real one replaces.

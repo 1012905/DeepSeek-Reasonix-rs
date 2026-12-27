@@ -1,5 +1,5 @@
 //! HOST-103 at the host boundary: the launch reads the stored `[tools.shell]`
-//! pin onto the construction spec (Go `build.go:284-304` binds the resolved
+//! pin onto the construction spec (Go `assembly/boot/build.go:284-304` binds the resolved
 //! interpreter before the shell tool is built), and the pin resolves against
 //! this machine to the bash tool's argv — while an undeclared pin asks
 //! nothing and leaves the tool on lazy host detection.

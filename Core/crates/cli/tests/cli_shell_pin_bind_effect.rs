@@ -3,7 +3,7 @@
 //! card the opened runtime executes with instead of staying in the file. The
 //! host's composition is proven in `Core/crates/assembly/tests/shell_pin_bind.rs`;
 //! this is the CLI's, read back off the registry a turn actually runs (Go
-//! `build.go:284-304` binds the interpreter before the shell tool is built).
+//! `assembly/boot/build.go:284-304` binds the interpreter before the shell tool is built).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

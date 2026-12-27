@@ -423,7 +423,7 @@ pub const WORKSPACE_ROOTS_EDITING_DISABLED: &str = "workspace_roots.editing_disa
 /// The schedules grant refusal (schedules.go:33): pause and delete narrow and
 /// stay open; creating, resuming, renewing widen unattended spending.
 pub const SCHEDULE_EDITING_DISABLED: &str = "schedule.editing_disabled";
-/// The interpreter pane's grant refusal (`shell.go:24-25`): the gate is the
+/// The interpreter pane's grant refusal (`frontend/serve/shell.go:24-25`): the gate is the
 /// same `providerEdit`, but Go spells the family's own code at the handler.
 pub const SHELL_EDITING_DISABLED: &str = "shell.editing_disabled";
 
@@ -471,7 +471,7 @@ pub const TURN_NARRATION_SAVE_FAILED: &str = "turn_narration.save_failed";
 /// was assembled with. No params, as there.
 pub const RUNTIME_SAVED_WHILE_RUNNING: &str = "runtime.saved_while_running";
 /// The interpreter write landed in the file and nothing rebound the tool
-/// (`shell.go:42-44` rebuilds in place): the same shape
+/// (`frontend/serve/shell.go:41-44` rebuilds in place): the same shape
 /// `workspace_roots.rebuild_unavailable` carries for the same missing rebuild.
 pub const SHELL_REBUILD_UNAVAILABLE: &str = "shell.rebuild_unavailable";
 
