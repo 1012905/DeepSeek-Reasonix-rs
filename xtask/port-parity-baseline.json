@@ -38,7 +38,6 @@
     "/peers/held/:param",
     "/plan",
     "/plan-decision",
-    "/processes",
     "/prompt/refine",
     "/providers/check/model",
     "/remotes/:param/tree",
@@ -47,8 +46,6 @@
     "/side",
     "/side/:param",
     "/side/:param/ask",
-    "/subagents",
-    "/subagents/:param/transcript",
     "/surfaces/:param/action",
     "/surfaces/action",
     "/web-access-settings/probe"

@@ -298,6 +298,25 @@ async fn a_delegated_run_lands_on_the_table_the_launch_published() {
         "the stored listing and the live listing disagree about one run"
     );
 
+    // The merge `GET /processes` answers, over the launch's own producers: the
+    // child this turn spawned is running work of this session, and its parent
+    // names the turn that spawned it (Go `process_view.go:31-45`).
+    let processes = ctrl
+        .processes()
+        .expect("the running-work merge reads in-memory state");
+    let child = processes
+        .iter()
+        .find(|p| p.id == format!("subagent:{}", row.reference))
+        .unwrap_or_else(|| panic!("the live child is not this session's work: {processes:?}"));
+    assert_eq!(child.kind.as_str(), "subagent");
+    assert_eq!(child.state.as_str(), "running");
+    assert_eq!(child.name, "answer plainly");
+    assert!(
+        !row.parent_turn.is_empty(),
+        "the record does not say who spawned it: {row:?}"
+    );
+    assert_eq!(child.parent, format!("turn:{}", row.parent_turn));
+
     relay
         .release(
             chunked_sse(&[

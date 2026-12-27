@@ -674,6 +674,14 @@ pub const ROLES_OVERRIDE_NOT_IN_USER_CONFIG: &str = "roles.override_not_in_user_
 pub const JOB_NOT_RUNNING: &str = "job.not_running";
 pub const JOB_STOP_IN_PROGRESS: &str = "job.stop_in_progress";
 
+/// The running-work family's refusals (`processes.go:36`, `subagents.go:96-106`):
+/// one read that could not be answered, and the two answers an ownership check
+/// gives a reference — nobody holds it, or somebody else does.
+pub const PROCESS_READ_FAILED: &str = "process.read_failed";
+pub const SUBAGENT_NOT_FOUND: &str = "subagent.not_found";
+pub const SUBAGENT_NOT_OWNED: &str = "subagent.not_owned";
+pub const SUBAGENT_READ_FAILED: &str = "subagent.read_failed";
+
 /// The market browse pair (`market.go:186-215`): the registry being down, answering
 /// unusably, refusing the installable-only filter, naming no such package, and being
 /// handed a slug that is not one are five different next steps.

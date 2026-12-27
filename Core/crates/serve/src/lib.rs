@@ -47,6 +47,7 @@ pub(crate) mod peers;
 pub(crate) mod permissions;
 pub mod plugin_routes;
 pub mod plugin_store;
+pub(crate) mod processes;
 pub mod provider_meta;
 pub mod provider_setup;
 pub mod providers;

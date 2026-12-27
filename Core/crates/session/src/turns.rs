@@ -25,6 +25,7 @@ use reasonix_agent::window::{Window, WindowConfig};
 use reasonix_agent::{Agent, TurnError};
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::eventwire::extension::ExtensionSurface;
+use reasonix_contract::process::Process;
 use reasonix_contract::provider::Message;
 use reasonix_provider::Provider;
 use reasonix_state::checkpoint::{
@@ -45,6 +46,9 @@ use reasonix_state::sessionstore::session::digest_session_messages;
 use reasonix_state::sessionstore::versions::{drop_version_matching, save_superseded_version};
 use reasonix_state::sessionstore::{Session, new_session_path};
 use reasonix_tools::Registry;
+use reasonix_tools::builtin::delegate::{
+    DelegationError, SubagentRun, SubagentRunTranscript, run_processes,
+};
 
 use crate::controller::Controller;
 use crate::memory_prompt::MemoryComposer;
@@ -638,6 +642,83 @@ impl TurnController {
         &self,
     ) -> Option<Arc<dyn reasonix_tools::builtin::delegate::SubagentRunRegistry>> {
         self.subagent_runs.lock().expect("run registry lock").get()
+    }
+
+    /// The conversation id a child record is owned by (Go `parentSessionID`): the
+    /// branch off the transcript path, which survives a rename of the file. A
+    /// runtime with no persisted session has none, and so owns no runs.
+    fn parent_session_id(&self) -> String {
+        let path = Controller::session_path(self);
+        if path.is_empty() {
+            return String::new();
+        }
+        reasonix_state::sessionstore::branch::branch_id(&path)
+    }
+
+    /// What this session has running now, across owners (Go `Controller.Processes`,
+    /// `process_view.go:12-48`). It reads in-memory state only: the table's rows
+    /// scoped to the same branch the child records are owned by — Go reads
+    /// `c.Jobs()`, which is `RunningForSession(parentSessionID())` — then the
+    /// delegated runs this process holds that have not settled. A run reader the
+    /// open never bound, or a session with no id, answers the job rows alone
+    /// rather than failing the read.
+    pub fn processes(&self) -> Result<Vec<Process>, DelegationError> {
+        let parent = self.parent_session_id();
+        let mut out = match self.job_table() {
+            Some(table) => table.processes_for_session(&parent),
+            None => Vec::new(),
+        };
+        let Some(runs) = self.subagent_runs() else {
+            return Ok(out);
+        };
+        if parent.is_empty() {
+            return Ok(out);
+        }
+        out.extend(run_processes(
+            &runs.live_runs(&parent, &Controller::workspace_root(self))?,
+        ));
+        Ok(out)
+    }
+
+    /// The runs this session spawned, newest first (Go `Controller.SubagentRuns`,
+    /// `subagent_view.go:16-23`): a session with no file of its own has spawned
+    /// none that could be found again.
+    pub fn subagent_listing(&self) -> Result<Vec<SubagentRun>, DelegationError> {
+        let Some(runs) = self.subagent_runs() else {
+            return Ok(Vec::new());
+        };
+        let parent = self.parent_session_id();
+        if parent.is_empty() {
+            return Ok(Vec::new());
+        }
+        runs.runs(&parent, &Controller::workspace_root(self))
+    }
+
+    /// One of this session's runs, a page at a time (Go `Controller.SubagentTranscript`,
+    /// `subagent_view.go:26-35`). With no reader or no persisted parent the
+    /// reference answers not-found: there is no lineage that could own it, so an
+    /// empty page would claim a run exists and say nothing of it.
+    pub fn subagent_transcript(
+        &self,
+        reference: &str,
+        after: i64,
+        limit: i64,
+    ) -> Result<SubagentRunTranscript, DelegationError> {
+        let missing = || DelegationError::NotFound {
+            reference: reference.to_owned(),
+        };
+        let runs = self.subagent_runs().ok_or_else(missing)?;
+        let parent = self.parent_session_id();
+        if parent.is_empty() {
+            return Err(missing());
+        }
+        runs.transcript(
+            reference,
+            &parent,
+            &Controller::workspace_root(self),
+            after,
+            limit,
+        )
     }
 
     /// The canonical task list (Go `Controller.Todos` = the agent's

@@ -315,6 +315,24 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/peers/send",
     },
+    // processes.go:11-14 with subagents.go:18-21: Go registers the three as one
+    // `registerRunningWorkRoutes` group on the runtime mux, and they read the two
+    // owners that runtime bound — its job table and its live-run registry.
+    CensusEntry {
+        family: "running_work",
+        methods: &["GET"],
+        path: "/processes",
+    },
+    CensusEntry {
+        family: "running_work",
+        methods: &["GET"],
+        path: "/subagents",
+    },
+    CensusEntry {
+        family: "running_work",
+        methods: &["GET"],
+        path: "/subagents/{run}/transcript",
+    },
     // mcp.go: the server directory and the settings verbs the card drives.
     CensusEntry {
         family: "mcp",
@@ -1576,7 +1594,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty-two families, two hundred sixty-five
+        // The matrix this wave freezes: forty-three families, two hundred sixty-eight
         // mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
@@ -1607,6 +1625,7 @@ mod tests {
                 ("remote", 13),
                 ("roles", 3),
                 ("roots", 2),
+                ("running_work", 3),
                 ("schedules", 9),
                 ("sessions", 3),
                 ("settings", 13),
@@ -1813,6 +1832,24 @@ mod tests {
                 crate::peers::peers_routes(None),
                 Method::GET,
                 "/peers/send",
+            ),
+            (
+                "running_work",
+                crate::processes::running_work_routes(None),
+                Method::POST,
+                "/processes",
+            ),
+            (
+                "running_work",
+                crate::processes::running_work_routes(None),
+                Method::POST,
+                "/subagents",
+            ),
+            (
+                "running_work",
+                crate::processes::running_work_routes(None),
+                Method::POST,
+                "/subagents/r1/transcript",
             ),
             (
                 "wirelog",
