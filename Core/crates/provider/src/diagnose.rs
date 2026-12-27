@@ -7,10 +7,11 @@
 //! the layers is that a misconfigured proxy otherwise surfaces as a timeout in
 //! the middle of a chat turn, which says nothing about where the path broke.
 //!
-//! The `auth` row Go's controller appends, and the two refusals ahead of it,
-//! are not here (`control/network.go:114,:95,:100`): they ask questions only a
-//! selected model entry and its key can answer, and this crate holds neither.
-//! Those three rows belong to whoever mounts the route.
+//! The `auth` row Go's controller appends is not here (`control/network.go:114`):
+//! it asks a question only a selected model entry and its key can answer, and this
+//! crate holds neither, so whoever mounts the route builds it. The two refusals
+//! ahead of it (`:95,:100`) are, as [`Diagnosis`] — they need no fact this crate
+//! could not be handed.
 //!
 //! Every OS fact sits behind [`ProbePath`] so a unit test drives the machine
 //! without opening a socket, and every duration sits behind [`ProbeClock`].
@@ -63,6 +64,10 @@ pub enum ProbeCode {
     ConnectOk,
     #[serde(rename = "net.tls.ok")]
     TlsOk,
+    #[serde(rename = "net.config.unreadable")]
+    ConfigUnreadable,
+    #[serde(rename = "net.no_provider")]
+    NoProvider,
 }
 
 /// What the advice says, by identity (Go: the `AdviceCode` literals).
@@ -393,6 +398,78 @@ pub async fn diagnose<P: ProbePath + ?Sized, C: ProbeClock + ?Sized>(
         Err(failure) => out.push(tls_failure_row(&failure, duration())),
     }
     out
+}
+
+/// What the caller knew before anything was probed (Go: `control/network.go:95,:100`).
+/// The first two arms end the answer where the proxy row sits, because the pane
+/// shows what it read there and a walk under a setting it could not read proves
+/// nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Diagnosis<'a> {
+    /// The stored settings could not be read; `detail` is that read's failure.
+    ConfigUnreadable { detail: &'a str },
+    /// No endpoint is configured, so there is nothing to reach.
+    NoProvider,
+    /// Walk `endpoint` under the proxy decision the settings owner resolved.
+    Walk {
+        endpoint: &'a str,
+        proxy: ProxyDecision,
+    },
+}
+
+/// The answer the network pane parses (Go: `serve/network.go:42`): the envelope key
+/// is part of the shape, so it is declared here rather than built at a route.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnoseReport {
+    pub probes: Vec<Probe>,
+}
+
+/// Projects one [`Diagnosis`] onto the pane's answer through the seam the caller
+/// hands it, so a test drives every arm without an OS fact.
+pub async fn diagnose_report<P: ProbePath + ?Sized, C: ProbeClock + ?Sized>(
+    plan: &Diagnosis<'_>,
+    path: &P,
+    clock: &C,
+) -> DiagnoseReport {
+    let probes = match plan {
+        Diagnosis::ConfigUnreadable { detail } => vec![unreadable_config_row(detail)],
+        Diagnosis::NoProvider => vec![no_provider_row()],
+        Diagnosis::Walk { endpoint, proxy } => {
+            diagnose(path, clock, &ProbeRequest::new(endpoint, proxy.clone())).await
+        }
+    };
+    DiagnoseReport { probes }
+}
+
+/// The production entry, on the resolver, dialer and clock a real diagnosis needs.
+/// [`ProbePath`] cannot be held as `dyn` — its methods return opaque futures — so
+/// this is the one place the seam pair is fixed.
+pub async fn diagnose_network(plan: &Diagnosis<'_>) -> DiagnoseReport {
+    diagnose_report(plan, &SystemPath, &SystemClock::default()).await
+}
+
+/// Go: `control/network.go:95` — the read failure is carried as a param so the
+/// window can name what it could not read without showing a path it should not guess.
+fn unreadable_config_row(detail: &str) -> Probe {
+    let mut row = Probe::failed(ProbeStep::Proxy, format!("读不到配置：{detail}"), 0);
+    row.code = Some(ProbeCode::ConfigUnreadable);
+    row.params = Some(BTreeMap::from([(
+        "error".to_owned(),
+        ProbeParam::Text(detail.to_owned()),
+    )]));
+    row
+}
+
+/// Go: `control/network.go:100` — no endpoint, so no layer was asked and no
+/// params are set: there is nothing measured to interpolate.
+fn no_provider_row() -> Probe {
+    let mut row = Probe::failed(
+        ProbeStep::Proxy,
+        "没有配置 provider，没有可以测的目标".to_owned(),
+        0,
+    );
+    row.code = Some(ProbeCode::NoProvider);
+    row
 }
 
 /// Go: `diagnose.go:41` — an address this side cannot read is reported as the
