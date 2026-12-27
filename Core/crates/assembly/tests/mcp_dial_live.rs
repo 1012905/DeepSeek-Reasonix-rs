@@ -260,6 +260,7 @@ async fn boot(name: &str) -> Fixture {
             Some(dial.clone()),
             None,
             reasonix_session::seams::JobTablePort::default(),
+            Arc::new(reasonix_session::delegation::SubagentRunTable::default()),
         );
         use reasonix_session::seams::ProviderSpecResolver;
         resolver
@@ -284,6 +285,7 @@ async fn boot(name: &str) -> Fixture {
         Some(dial.clone()),
         None,
         reasonix_session::seams::JobTablePort::default(),
+        Arc::new(reasonix_session::delegation::SubagentRunTable::default()),
     )));
     std::fs::create_dir_all(tmp.join("hub-state")).unwrap();
     Fixture {

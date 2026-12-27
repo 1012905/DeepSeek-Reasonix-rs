@@ -428,6 +428,7 @@ pub struct HostProviderSpec {
     dial: Option<Arc<crate::mcp_dial::McpDial>>,
     extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
     jobs: reasonix_session::seams::JobTablePort,
+    subagent_runs: Arc<reasonix_session::delegation::SubagentRunTable>,
 }
 
 impl HostProviderSpec {
@@ -437,6 +438,7 @@ impl HostProviderSpec {
         dial: Option<Arc<crate::mcp_dial::McpDial>>,
         extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
         jobs: reasonix_session::seams::JobTablePort,
+        subagent_runs: Arc<reasonix_session::delegation::SubagentRunTable>,
     ) -> Self {
         Self {
             cwd,
@@ -444,6 +446,7 @@ impl HostProviderSpec {
             dial,
             extensions,
             jobs,
+            subagent_runs,
         }
     }
 
@@ -471,6 +474,7 @@ impl HostProviderSpec {
         // The replacement adopts the launch's table, never a fresh one: a job
         // this runtime started has to answer after the switch.
         crate::jobs::publish_jobs(&mut spec, &self.jobs);
+        crate::subagents::publish_subagent_runs(&mut spec, &self.subagent_runs);
         Some(spec)
     }
 }
@@ -576,6 +580,11 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // handle rather than a second one.
     let jobs = reasonix_session::seams::JobTablePort::host_table();
     crate::jobs::publish_jobs(&mut spec, &jobs);
+    // The same span for the live sub-agent runs: the child a switch or rebind
+    // leaves behind keeps its own thread and settles its own record, so the
+    // replacement runtime must still call it running.
+    let subagent_runs = Arc::new(reasonix_session::delegation::SubagentRunTable::default());
+    crate::subagents::publish_subagent_runs(&mut spec, &subagent_runs);
     let legacy_rescue = Arc::new(crate::legacy_rescue::LegacyRescue::for_launch());
     let hub = Arc::new(Hub::with_options(
         hub_paths,
@@ -593,6 +602,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         Some(dial),
         extensions.clone(),
         jobs,
+        subagent_runs,
     )));
     on_phase("hub");
 

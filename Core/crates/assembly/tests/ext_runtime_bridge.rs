@@ -439,6 +439,7 @@ async fn the_host_publishes_the_installed_runtimes_on_the_spec_it_resolves() {
         None,
         Some(bridge.clone()),
         reasonix_session::seams::JobTablePort::default(),
+        Arc::new(reasonix_session::delegation::SubagentRunTable::default()),
     );
     let spec = resolver
         .runtime_spec("")

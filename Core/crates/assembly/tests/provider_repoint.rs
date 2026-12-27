@@ -140,6 +140,7 @@ async fn a_source_saved_through_the_route_moves_an_open_placeholder_onto_the_pro
         None,
         None,
         reasonix_session::seams::JobTablePort::default(),
+        Arc::new(reasonix_session::delegation::SubagentRunTable::default()),
     )));
     let summary = hub
         .open_runtime(OpenRuntimeRequest {
@@ -252,6 +253,7 @@ async fn a_session_opened_after_the_save_lands_on_the_saved_source() {
         None,
         None,
         reasonix_session::seams::JobTablePort::default(),
+        Arc::new(reasonix_session::delegation::SubagentRunTable::default()),
     )));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
