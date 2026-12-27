@@ -16,9 +16,8 @@ use std::sync::Mutex;
 use reasonix_serve::boot::reasonix_config::RootEnv;
 use reasonix_serve::boot::reasonix_config::legacy_keyring::{FnProbe, ProbeOutcome, ProbeStatus};
 use reasonix_serve::boot::reasonix_config::rescue::{
-    LegacySessionPass, LegacySessionSource, LegacySessionStore,
-    RescueDecline as ReportDecline, RescueReport, migrate_legacy_sources_for_root,
-    run_legacy_rescue_for_root,
+    LegacySessionPass, LegacySessionSource, LegacySessionStore, RescueDecline as ReportDecline,
+    RescueReport, migrate_legacy_sources_for_root, run_legacy_rescue_for_root,
 };
 use reasonix_serve::boot::reasonix_config::roots::RootId;
 use reasonix_session::seams::{LegacyMigrationRunner, RescueDecline, RescueSummary};
@@ -126,12 +125,14 @@ impl LegacyMigrationRunner for LegacyRescue {
     }
 
     /// All three halves, in the order the reference runs them, through the roots
-    /// this launch resolved.
-    fn run_legacy_rescue(&self) -> RescueSummary {
-        let report =
-            run_legacy_rescue_for_root(&self.binding, &launch_keyring_probe(), &mut |source| {
-                self.import(source)
-            });
+    /// this launch resolved, with each half announced before the summary.
+    fn run_legacy_rescue(&self, notice: &mut dyn FnMut(&str)) -> RescueSummary {
+        let report = run_legacy_rescue_for_root(
+            &self.binding,
+            &launch_keyring_probe(),
+            notice,
+            &mut |source| self.import(source),
+        );
         self.record(report)
     }
 }

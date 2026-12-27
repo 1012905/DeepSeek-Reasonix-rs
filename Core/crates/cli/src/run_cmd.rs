@@ -14,8 +14,9 @@
 //! composes the same boot stages a one-shot has inputs for — the config load
 //! with its flag layer (`load_for_root_with_flags` + `arm_secrets`), the
 //! installed-package overlay, the provider/model resolution, and the hub open
-//! machine — and omits the stages a one-shot has no input for (the MCP host,
-//! the legacy migration) rather than faking them.
+//! machine with the legacy rescue producer the bare `/migrate` arm runs
+//! ([`open_hub`]) — and omits the stages a one-shot has no input for (the MCP
+//! host) rather than faking them.
 //!
 //! Non-interactive means no surface can answer a person's prompt: an approval
 //! or ask the policy cannot answer itself fails the run at once (exit 1,
@@ -696,6 +697,31 @@ fn render_event(
     }
 }
 
+/// The run's hub: its approval posture and emit chain, plus the legacy rescue
+/// producer this entry installs, so a controller the hub opens answers the bare
+/// `/migrate` arm with a real run instead of refusing for want of one.
+pub fn open_hub(spec: RuntimeSpec, options: &RunOptions, paths: &RunPaths) -> Arc<Hub> {
+    let kit = Arc::new(RunKit {
+        approval: Some(ApprovalConfig {
+            mode: options.approval.mode,
+            timeout: APPROVAL_PROMPT_TIMEOUT,
+        }),
+    });
+    Arc::new(Hub::with_options(
+        paths.hub_paths.clone(),
+        HubOptions {
+            spec,
+            kit,
+            extension_surfaces: None,
+            legacy_migration: Some(crate::migration::RescueRunner::for_run(
+                &paths.root_env,
+                &paths.hub_paths,
+            )),
+            legacy_listings: None,
+        },
+    ))
+}
+
 async fn drive(
     options: &RunOptions,
     prompt: &str,
@@ -704,22 +730,7 @@ async fn drive(
     out_err: &mut dyn Write,
 ) -> RunOutcome {
     let spec = boot_spec(options, &paths.root_env, root, out_err);
-    let kit = Arc::new(RunKit {
-        approval: Some(ApprovalConfig {
-            mode: options.approval.mode,
-            timeout: APPROVAL_PROMPT_TIMEOUT,
-        }),
-    });
-    let hub = Arc::new(Hub::with_options(
-        paths.hub_paths.clone(),
-        HubOptions {
-            spec,
-            kit,
-            extension_surfaces: None,
-            legacy_migration: None,
-            legacy_listings: None,
-        },
-    ));
+    let hub = open_hub(spec, options, paths);
     let id = match hub.open_runtime(OpenRuntimeRequest {
         root: root.to_owned(),
         ..OpenRuntimeRequest::default()

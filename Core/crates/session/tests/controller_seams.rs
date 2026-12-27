@@ -65,7 +65,7 @@ impl LegacyMigrationRunner for FakeMigration {
         *self.calls.lock().unwrap() += 1;
         Ok(3)
     }
-    fn run_legacy_rescue(&self) -> RescueSummary {
+    fn run_legacy_rescue(&self, _notice: &mut dyn FnMut(&str)) -> RescueSummary {
         RescueSummary {
             config_migrated: true,
             memory_imported: 2,
@@ -131,13 +131,15 @@ fn migration_runner_seam_delegates_to_the_installed_boot_caller() {
 fn the_bare_rescue_seam_has_no_counts_until_a_producer_is_installed() {
     let ctrl = build_controller();
     assert!(
-        ctrl.run_legacy_rescue().is_none(),
+        ctrl.run_legacy_rescue(&mut |_| {}).is_none(),
         "an unbound rescue reports no halves"
     );
 
     let runner = Arc::new(FakeMigration::default());
     ctrl.set_legacy_migration_runner(runner.clone());
-    let summary = ctrl.run_legacy_rescue().expect("a bound producer answers");
+    let summary = ctrl
+        .run_legacy_rescue(&mut |_| {})
+        .expect("a bound producer answers");
     assert_eq!(
         (
             summary.config_migrated,

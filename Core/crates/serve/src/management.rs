@@ -15,17 +15,23 @@ enum Outcome {
 pub(crate) fn submit(ctrl: &TurnController, input: &str) -> Response {
     match ctrl.while_idle(|| dispatch(ctrl, input)) {
         Ok(Outcome::Notice(text)) => {
-            ctrl.emit_sink().emit(Event {
-                kind: "notice".to_owned(),
-                level: "info".to_owned(),
-                text,
-                ..Default::default()
-            });
+            emit_notice(ctrl, text);
             StatusCode::ACCEPTED.into_response()
         }
         Ok(Outcome::Refused(response)) => response,
         Err(_) => crate::refuse::session_busy(),
     }
+}
+
+/// One rescue line on the runtime's own sink: the progress notices and the
+/// final summary travel the same face the turn machine's notices use.
+fn emit_notice(ctrl: &TurnController, text: String) {
+    ctrl.emit_sink().emit(Event {
+        kind: "notice".to_owned(),
+        level: "info".to_owned(),
+        text,
+        ..Default::default()
+    });
 }
 
 fn dispatch(ctrl: &TurnController, input: &str) -> Outcome {
@@ -61,10 +67,12 @@ fn migrate(ctrl: &TurnController, command: &ManagementCommand<'_>) -> Outcome {
     match target {
         // The bound producer owns all three halves; only an unbound runtime has
         // no counts to report, and it refuses instead of answering a zero.
-        RescueTarget::Default => match ctrl.run_legacy_rescue() {
-            Some(summary) => Outcome::Notice(summary.summary()),
-            None => Outcome::Refused(unavailable(command.name)),
-        },
+        RescueTarget::Default => {
+            match ctrl.run_legacy_rescue(&mut |line| emit_notice(ctrl, line.to_owned())) {
+                Some(summary) => Outcome::Notice(summary.summary()),
+                None => Outcome::Refused(unavailable(command.name)),
+            }
+        }
         RescueTarget::FromDir(picked) => {
             let dir = ctrl
                 .session_dir_cell()

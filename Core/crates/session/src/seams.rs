@@ -40,10 +40,10 @@ pub trait ExtensionSurfaceProvider: Send + Sync + 'static {
 pub trait LegacyMigrationRunner: Send + Sync + 'static {
     fn migrate_legacy_sessions(&self) -> Result<usize, String>;
 
-    /// The bare `/migrate` rescue: config, memory, then sessions, counted for
-    /// the summary the frontend emits (`RunLegacyRescue`, `migration.go:97-129`).
+    /// The bare `/migrate` rescue: config, memory, then sessions, each half
+    /// announced through `notice` (`RunLegacyRescue`, `migration.go:97-129`).
     /// A half that refused is a warning in the counts, never a dropped report.
-    fn run_legacy_rescue(&self) -> RescueSummary;
+    fn run_legacy_rescue(&self, notice: &mut dyn FnMut(&str)) -> RescueSummary;
 }
 
 /// Background legacy-listings frontend mount. Owned by the serve/boot lane.

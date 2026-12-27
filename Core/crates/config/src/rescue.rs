@@ -347,16 +347,22 @@ pub fn migrate_legacy_sources_for_root(
         report.declined = Some(RescueDecline::IsolatedState);
         return report;
     }
-    import_halves(binding, import, &mut report);
+    import_memory_half(binding, &mut report);
+    import_session_half(binding, import, &mut report);
     report
 }
 
 /// The bare `/migrate` rescue: config first, then memory, then sessions — and
 /// a pinned home says so instead of silently importing nothing
 /// (`RunLegacyRescue`, `migration.go:97-129`).
+///
+/// `notice` carries one line per half before the caller renders the summary, so
+/// a long scan reads as progress instead of silence. A decline sends none: the
+/// summary is the decline's whole answer.
 pub fn run_legacy_rescue_for_root(
     binding: &RootEnv,
     probe: &dyn KeyringProbe,
+    notice: &mut dyn FnMut(&str),
     import: &mut dyn FnMut(&LegacySessionSource) -> Result<LegacySessionPass, String>,
 ) -> RescueReport {
     let mut report = RescueReport::default();
@@ -364,22 +370,22 @@ pub fn run_legacy_rescue_for_root(
         report.declined = Some(RescueDecline::IsolatedHome);
         return report;
     }
+    notice("migration rescue: checking legacy config and credentials");
     match crate::migration::migrate_legacy_if_needed_for_root(binding, probe) {
         Ok(Some(_)) => report.config_migrated = true,
         Ok(None) => {}
         Err(_) => report.config_warnings += 1,
     }
-    import_halves(binding, import, &mut report);
+    notice("migration rescue: scanning legacy memory");
+    import_memory_half(binding, &mut report);
+    notice("migration rescue: scanning legacy sessions");
+    import_session_half(binding, import, &mut report);
     report
 }
 
-/// The memory and session halves, shared by both entry points so a change to
-/// the order or the counting cannot reach one path and miss the other.
-fn import_halves(
-    binding: &RootEnv,
-    import: &mut dyn FnMut(&LegacySessionSource) -> Result<LegacySessionPass, String>,
-    report: &mut RescueReport,
-) {
+/// The memory half, counted into `report`. Each half has one implementation so
+/// the order and the counting cannot reach one entry point and miss the other.
+fn import_memory_half(binding: &RootEnv, report: &mut RescueReport) {
     let dest = legacy_memory_dest(binding);
     if !dest.as_os_str().is_empty() {
         for source in legacy_memory_roots(binding) {
@@ -389,6 +395,15 @@ fn import_halves(
             }
         }
     }
+}
+
+/// The session half: every legacy root is offered to the caller's import, which
+/// owns the store this crate cannot reach.
+fn import_session_half(
+    binding: &RootEnv,
+    import: &mut dyn FnMut(&LegacySessionSource) -> Result<LegacySessionPass, String>,
+    report: &mut RescueReport,
+) {
     for source in legacy_session_sources(binding) {
         match import(&source) {
             Ok(pass) => {

@@ -57,7 +57,7 @@ impl LegacyMigrationRunner for BoundRescue {
     fn migrate_legacy_sessions(&self) -> Result<usize, String> {
         Ok(self.moved.sessions_imported)
     }
-    fn run_legacy_rescue(&self) -> RescueSummary {
+    fn run_legacy_rescue(&self, _notice: &mut dyn FnMut(&str)) -> RescueSummary {
         *self.calls.lock().unwrap() += 1;
         self.moved
     }
