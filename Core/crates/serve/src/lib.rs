@@ -37,6 +37,7 @@ pub mod listen;
 pub mod machine;
 pub mod machine_settings;
 mod management;
+pub mod market;
 pub mod mcp_routes;
 pub mod memory;
 pub(crate) mod network;

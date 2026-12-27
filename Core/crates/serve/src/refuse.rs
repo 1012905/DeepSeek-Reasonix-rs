@@ -674,6 +674,15 @@ pub const ROLES_OVERRIDE_NOT_IN_USER_CONFIG: &str = "roles.override_not_in_user_
 pub const JOB_NOT_RUNNING: &str = "job.not_running";
 pub const JOB_STOP_IN_PROGRESS: &str = "job.stop_in_progress";
 
+/// The market browse pair (`market.go:186-215`): the registry being down, answering
+/// unusably, refusing the installable-only filter, naming no such package, and being
+/// handed a slug that is not one are five different next steps.
+pub const MARKET_UNREACHABLE: &str = "market.unreachable";
+pub const MARKET_BAD_RESPONSE: &str = "market.bad_response";
+pub const MARKET_FILTER_UNSUPPORTED: &str = "market.filter_unsupported";
+pub const MARKET_NOT_FOUND: &str = "market.not_found";
+pub const MARKET_BAD_SLUG: &str = "market.bad_slug";
+
 /// `decodeBody` caps bodies at 64KiB (refuse_common.go:94) with real
 /// truncation semantics: the stream is read up to the cap and anything past
 /// it refuses, whatever Content-Length claimed.
