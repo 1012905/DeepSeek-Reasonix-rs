@@ -152,7 +152,8 @@ jobs:
         run: pnpm -C GUI/desktop-tauri install --frozen-lockfile
 
       # The Windows package carries rikka-tui beside the host under bin/rikkatui:
-      # the published terminal build, with this repository's startup.toml.
+      # the published terminal build, with this repository's startup.toml. The
+      # archive wraps its payload in one folder; bin/rikkatui/ is that folder.
       - name: Stage the bundled terminal
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -160,10 +161,14 @@ jobs:
           $ErrorActionPreference = "Stop"
           $dest = "GUI/desktop-tauri/src-tauri/bin/rikkatui"
           $archive = Join-Path $env:RUNNER_TEMP "rikka-tui.zip"
+          $stage = Join-Path $env:RUNNER_TEMP "rikka-tui-stage"
           curl.exe -fsSL --retry 3 -o $archive "https://gitee.com/rikkarikka/rikka-tui/releases/download/latest/agent-tui-x86_64-pc-windows-msvc.zip"
           if ($LASTEXITCODE -ne 0) { throw "rikka-tui download failed: exit $LASTEXITCODE" }
           if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
-          Expand-Archive -LiteralPath $archive -DestinationPath $dest
+          if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          Expand-Archive -LiteralPath $archive -DestinationPath $stage
+          $root = if (Test-Path -LiteralPath (Join-Path $stage "agent-tui.exe")) { $stage } else { (Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1).FullName }
+          Move-Item -LiteralPath $root -Destination $dest
           Rename-Item -LiteralPath (Join-Path $dest "agent-tui.exe") -NewName "rstui.exe"
           Copy-Item -LiteralPath "TUI/startup.toml" -Destination (Join-Path $dest "startup.toml") -Force
           if (-not (Test-Path -LiteralPath (Join-Path $dest "rstui.exe") -PathType Leaf)) {
