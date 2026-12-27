@@ -16,11 +16,12 @@ use std::sync::Mutex;
 use reasonix_serve::boot::reasonix_config::RootEnv;
 use reasonix_serve::boot::reasonix_config::legacy_keyring::{FnProbe, ProbeOutcome, ProbeStatus};
 use reasonix_serve::boot::reasonix_config::rescue::{
-    LegacySessionPass, LegacySessionSource, LegacySessionStore, RescueReport,
-    migrate_legacy_sources_for_root, run_legacy_rescue_for_root,
+    LegacySessionPass, LegacySessionSource, LegacySessionStore,
+    RescueDecline as ReportDecline, RescueReport, migrate_legacy_sources_for_root,
+    run_legacy_rescue_for_root,
 };
 use reasonix_serve::boot::reasonix_config::roots::RootId;
-use reasonix_session::seams::{LegacyMigrationRunner, RescueSummary};
+use reasonix_session::seams::{LegacyMigrationRunner, RescueDecline, RescueSummary};
 
 /// The launch's keyring read. The platform owns the per-OS FFI and configuration
 /// speaks only the four-state outcome, so the entry that runs a rescue adapts
@@ -70,6 +71,8 @@ impl LegacyRescue {
     }
 
     /// Records one run and projects the counts the frontend's summary renders.
+    /// The decline crosses the crate seam as its own identity because
+    /// `reasonix-state` may not reach `reasonix_config::rescue`.
     fn record(&self, report: RescueReport) -> RescueSummary {
         *self.last.lock().expect("legacy rescue report") = Some(report);
         RescueSummary {
@@ -77,6 +80,10 @@ impl LegacyRescue {
             memory_imported: report.memory_imported,
             sessions_imported: report.sessions_imported,
             warnings: report.warnings(),
+            declined: report.declined.map(|cause| match cause {
+                ReportDecline::IsolatedHome => RescueDecline::PinnedHome,
+                ReportDecline::IsolatedState => RescueDecline::PinnedState,
+            }),
         }
     }
 

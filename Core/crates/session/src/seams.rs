@@ -17,7 +17,7 @@ pub use reasonix_provider::port::{
 };
 // The rescue counts cross [`LegacyMigrationRunner`] in the shape the frontend
 // renders them from, so no implementer has to reach `reasonix-state` for the type.
-pub use reasonix_state::rescue::RescueSummary;
+pub use reasonix_state::rescue::{RescueDecline, RescueSummary};
 use reasonix_state::sessioninbox::{InboxItemMeta, PromptEnvelope};
 use std::sync::Arc;
 

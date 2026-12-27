@@ -71,6 +71,7 @@ impl LegacyMigrationRunner for FakeMigration {
             memory_imported: 2,
             sessions_imported: 3,
             warnings: 0,
+            declined: None,
         }
     }
 }
