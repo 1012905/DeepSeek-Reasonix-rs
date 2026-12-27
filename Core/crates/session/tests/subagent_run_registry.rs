@@ -22,11 +22,11 @@ use reasonix_session::hub::{
 };
 use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 use reasonix_session::turns::TurnReceipt;
-use reasonix_state::sessionstore::branch::ensure_branch_meta;
+use reasonix_state::sessionstore::branch::{ensure_branch_meta, load_branch_meta};
 use reasonix_state::sessionstore::subagent_records::subagents_dir;
 use reasonix_tools::builtin::delegate::{
     DelegationError, OwnershipRefusal, RunState, SubagentRunRegistry, TRANSCRIPT_PAGE_DEFAULT,
-    TRANSCRIPT_PAGE_MAX,
+    TRANSCRIPT_PAGE_MAX, run_processes,
 };
 use serde_json::json;
 use support::{HANG_GUARD, Wake};
@@ -391,6 +391,96 @@ async fn a_run_reads_running_while_the_child_works_and_settled_after() {
         archived.total >= 3,
         "answer and result landed: {archived:?}"
     );
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// TOOL-039's last identity column, at the boundary a frontend reads: a
+/// delegation opened mid-turn is filed under the turn that opened it, so the
+/// `/processes` row's parent cell names it instead of staying empty (Go
+/// `delegation.WithTurnIdentity` installed at `execution.go:20`, read at
+/// `runner.go:167`, rendered at `process_view.go:43`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_live_process_row_names_the_turn_that_spawned_it() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let spawn_args = json!({
+        "tasks": [{"title": "answer plainly", "task": "Say the number seven."}]
+    })
+    .to_string();
+    let relay = Gated::open(vec![chunked_sse(&[
+        &tool_call_frame(0, "p_call", "spawn_agents", &spawn_args),
+        &usage_frame(20, 15, "tool_calls"),
+        "[DONE]",
+    ])])
+    .await;
+    let run = reader(tmp.path(), &workspace, &relay.base);
+    let turn = tokio::spawn({
+        let ctrl = run.ctrl.clone();
+        async move { ctrl.submit("delegate this").await }
+    });
+    relay.parked().await;
+
+    // The durable marker the turn started under, read off the state the
+    // controller itself wrote — the id is minted there and nowhere else.
+    let path = run.ctrl.session_path();
+    let marker = load_branch_meta(Path::new(&path))
+        .expect("branch meta")
+        .and_then(|meta| meta.in_flight_turn)
+        .expect("the in-flight turn is marked while it runs");
+    assert!(!marker.id.is_empty(), "{marker:?}");
+
+    let parent = parent_of(&run.ctrl);
+    let live = run
+        .registry
+        .live_runs(&parent, "")
+        .expect("a live read never fails");
+    let row = live
+        .first()
+        .unwrap_or_else(|| panic!("the child is running: {live:?}"));
+    assert_eq!(
+        row.parent_turn, marker.id,
+        "the run is filed under the turn that opened it: {row:?}"
+    );
+
+    let processes = run_processes(std::slice::from_ref(row));
+    let process = processes.first().expect("a live run is a row");
+    assert_eq!(
+        process.parent,
+        format!("turn:{}", marker.id),
+        "the panel's parent cell carries the spawning turn"
+    );
+
+    relay
+        .release(
+            chunked_sse(&[
+                &text_frame("The number is seven."),
+                &usage_frame(30, 5, "stop"),
+                "[DONE]",
+            ]),
+            vec![chunked_sse(&[
+                &text_frame("delegated."),
+                &usage_frame(60, 4, "stop"),
+                "[DONE]",
+            ])],
+        )
+        .await;
+    let receipt: TurnReceipt = turn.await.expect("turn task").expect("turn admitted");
+    assert!(receipt.error.is_none(), "{:?}", receipt.error);
+
+    let settled = run.registry.runs(&parent, "").expect("listing reads");
+    assert_eq!(settled.len(), 1, "{settled:?}");
+    assert_eq!(
+        settled[0].parent_turn, marker.id,
+        "the archived sidecar keeps the turn it was written with"
+    );
+    let stored: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(run.dir.join(format!("{}.meta.json", settled[0].reference)))
+            .expect("record sidecar"),
+    )
+    .expect("stored json");
+    assert_eq!(stored["parentTurn"], marker.id, "{stored}");
+
     run.hub.close_runtime(&run.id).expect("runtime closed");
 }
 

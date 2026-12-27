@@ -440,6 +440,77 @@ fn the_dispatched_call_names_the_call_it_was_opened_by() {
     );
 }
 
+struct TurnProbe {
+    seen: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Tool for TurnProbe {
+    fn name(&self) -> &str {
+        "turn_probe"
+    }
+
+    fn description(&self) -> &str {
+        "turn probe"
+    }
+
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
+
+    fn execute(&self, ctx: &CallContext, _args: &Value) -> ToolResult {
+        self.seen
+            .lock()
+            .expect("turn lock")
+            .push(reasonix_tools::builtin::delegate::parent_turn_from(ctx));
+        Ok(String::new())
+    }
+
+    fn read_only(&self) -> bool {
+        true
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// A delegation opened mid-turn is filed under the turn that opened it: the
+/// transcript has no position for a turn that has not ended, so the id the
+/// starter minted is the only name the call can carry (Go
+/// `delegation.WithTurnIdentity`, read back at `runner.go:167`).
+#[test]
+fn the_dispatched_call_names_the_turn_it_ran_inside() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let registry = Registry::new();
+    registry.add(Arc::new(TurnProbe { seen: seen.clone() }));
+    let stops = CallStops::default();
+    for identity in [Some("turn-7".to_owned()), None] {
+        let inputs = BatchInputs {
+            registry: &registry,
+            sink: &Discard,
+            gate: None,
+            admission: None,
+            asker: None,
+            memory: None,
+            progress: None,
+            conversation: None,
+            stops: &stops,
+            cancel: None,
+            observer: None,
+            parent_session: None,
+            plan: None,
+            turn_identity: identity.clone(),
+        };
+        let mut calls = vec![call("call-88", "turn_probe", json!({}))];
+        execute_batch(&mut calls, &inputs);
+    }
+    assert_eq!(
+        *seen.lock().expect("turn lock"),
+        vec![Some("turn-7".to_owned()), None],
+        "the card names the running turn, and no turn between turns"
+    );
+}
+
 /// The lifecycle reader in the shape the session owner has it: one shared flag
 /// the toggle moves and every call reads.
 struct ToggleMode(Arc<AtomicBool>);
