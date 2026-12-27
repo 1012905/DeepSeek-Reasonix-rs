@@ -981,15 +981,15 @@ impl TurnController {
         }
     }
 
-    /// Invokes the installed bare-rescue producer (Go `RunLegacyRescue`). `None`
-    /// is the unbound posture: with no producer there are no halves to report,
-    /// so the caller refuses instead of answering a zero that never ran.
-    pub fn run_legacy_rescue(&self) -> Option<RescueSummary> {
+    /// Invokes the installed bare-rescue producer, forwarding its per-half
+    /// notices (Go `RunLegacyRescue`). `None` is the unbound posture: with no
+    /// producer there are no halves to report, so the caller refuses.
+    pub fn run_legacy_rescue(&self, notice: &mut dyn FnMut(&str)) -> Option<RescueSummary> {
         self.legacy_migration
             .lock()
             .expect("migration lock")
             .as_ref()
-            .map(|runner| runner.run_legacy_rescue())
+            .map(|runner| runner.run_legacy_rescue(notice))
     }
 
     /// Invokes the installed legacy-listings mount (Go: the hub acquisition +

@@ -132,9 +132,11 @@ fn a_bare_rescue_moves_config_memory_and_sessions() {
     let fix = scratch("bare");
     seed_legacy(&fix);
     let mut offered: Vec<LegacySessionSource> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
     let report = run_legacy_rescue_for_root(
         &fix.binding,
         &absent_probe(),
+        &mut |line: &str| lines.push(line.to_owned()),
         &mut |source: &LegacySessionSource| {
             offered.push(source.clone());
             Ok(session_pass(source))
@@ -155,6 +157,15 @@ fn a_bare_rescue_moves_config_memory_and_sessions() {
         "the one transcript the store held"
     );
     assert_eq!(report.warnings(), 0, "{report:?}");
+    assert_eq!(
+        lines,
+        [
+            "migration rescue: checking legacy config and credentials",
+            "migration rescue: scanning legacy memory",
+            "migration rescue: scanning legacy sessions",
+        ],
+        "one notice per half, in the order the scan runs"
+    );
 
     let state = legacy_memory_dest(&fix.binding);
     assert_eq!(
@@ -190,12 +201,13 @@ fn a_bare_rescue_moves_config_memory_and_sessions() {
 fn a_second_bare_rescue_moves_nothing_it_already_moved() {
     let fix = scratch("repeat");
     seed_legacy(&fix);
-    let first = run_legacy_rescue_for_root(&fix.binding, &absent_probe(), &mut |_| {
+    let first = run_legacy_rescue_for_root(&fix.binding, &absent_probe(), &mut |_| {}, &mut |_| {
         Ok(LegacySessionPass::default())
     });
-    let second = run_legacy_rescue_for_root(&fix.binding, &absent_probe(), &mut |_| {
-        Ok(LegacySessionPass::default())
-    });
+    let second =
+        run_legacy_rescue_for_root(&fix.binding, &absent_probe(), &mut |_| {}, &mut |_| {
+            Ok(LegacySessionPass::default())
+        });
     assert_eq!(first.memory_imported, 3);
     assert_eq!(
         second.memory_imported, 0,
@@ -211,10 +223,20 @@ fn an_isolated_home_rescue_says_it_skipped_and_moves_nothing() {
     let mut pinned = fix.binding.clone();
     pinned.stated_home = fix.home.clone();
     let mut calls = 0usize;
-    let report = run_legacy_rescue_for_root(&pinned, &absent_probe(), &mut |_| {
-        calls += 1;
-        Ok(LegacySessionPass::default())
-    });
+    let mut lines: Vec<String> = Vec::new();
+    let report = run_legacy_rescue_for_root(
+        &pinned,
+        &absent_probe(),
+        &mut |line| lines.push(line.to_owned()),
+        &mut |_| {
+            calls += 1;
+            Ok(LegacySessionPass::default())
+        },
+    );
+    assert!(
+        lines.is_empty(),
+        "a decline sends no half it never scanned: {lines:?}"
+    );
 
     assert_eq!(report.declined, Some(RescueDecline::IsolatedHome));
     assert_eq!(
@@ -247,9 +269,10 @@ fn the_automatic_import_declines_for_a_redirected_state_root() {
     assert_eq!(automatic.declined, Some(RescueDecline::IsolatedState));
     assert_eq!(automatic.sessions_imported, 0);
 
-    let asked = run_legacy_rescue_for_root(&fix.binding, &absent_probe(), &mut |source| {
-        Ok(session_pass(source))
-    });
+    let asked =
+        run_legacy_rescue_for_root(&fix.binding, &absent_probe(), &mut |_| {}, &mut |source| {
+            Ok(session_pass(source))
+        });
     assert_eq!(asked.declined, None, "an explicit rescue still imports");
     assert_eq!(asked.sessions_imported, 1);
     assert_eq!(asked.memory_imported, 3);

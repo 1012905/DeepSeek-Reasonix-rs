@@ -240,7 +240,10 @@ async fn the_bare_rescue_reports_the_config_import_the_boot_entry_never_runs() {
     seed_legacy_config(&scratch.legacy());
     let boot = launch(&scratch.cwd()).await;
 
-    let summary = boot.legacy_rescue.run_legacy_rescue();
+    let mut lines: Vec<String> = Vec::new();
+    let summary = boot
+        .legacy_rescue
+        .run_legacy_rescue(&mut |line| lines.push(line.to_owned()));
     assert_eq!(
         (
             summary.config_migrated,
@@ -250,6 +253,15 @@ async fn the_bare_rescue_reports_the_config_import_the_boot_entry_never_runs() {
         ),
         (true, 2, 0, 0),
         "config, memory, then sessions: {summary:?}"
+    );
+    assert_eq!(
+        lines,
+        [
+            "migration rescue: checking legacy config and credentials",
+            "migration rescue: scanning legacy memory",
+            "migration rescue: scanning legacy sessions",
+        ],
+        "each half is announced before the summary, in scan order"
     );
     assert_eq!(
         summary.summary(),
@@ -273,7 +285,7 @@ async fn the_bare_rescue_reports_the_config_import_the_boot_entry_never_runs() {
     assert_eq!(report.warnings(), 0, "{report:?}");
     assert!(
         boot.legacy_rescue
-            .run_legacy_rescue()
+            .run_legacy_rescue(&mut |_| {})
             .summary()
             .starts_with("migration rescue complete: no legacy data"),
         "the second bare rescue moves nothing it already moved"
@@ -289,7 +301,7 @@ async fn the_bare_rescue_imports_a_v0_x_session_without_a_config_half() {
     seed_legacy_session(&scratch.legacy());
     let boot = launch(&scratch.cwd()).await;
 
-    let summary = boot.legacy_rescue.run_legacy_rescue();
+    let summary = boot.legacy_rescue.run_legacy_rescue(&mut |_| {});
     assert_eq!(
         (
             summary.config_migrated,

@@ -57,7 +57,7 @@ impl LegacyMigrationRunner for BoundRescue {
     fn migrate_legacy_sessions(&self) -> Result<usize, String> {
         Ok(self.moved.sessions_imported)
     }
-    fn run_legacy_rescue(&self) -> RescueSummary {
+    fn run_legacy_rescue(&self, _notice: &mut dyn FnMut(&str)) -> RescueSummary {
         *self.calls.lock().unwrap() += 1;
         self.moved
     }
@@ -260,6 +260,7 @@ async fn bare_migrate_runs_the_bound_rescue_and_emits_the_shared_summary() {
                 memory_imported: 2,
                 sessions_imported: 3,
                 warnings: 0,
+                declined: None,
             },
             "migration rescue complete: imported config/credentials and 2 memory file(s) and 3 past session(s)",
         ),
@@ -269,6 +270,7 @@ async fn bare_migrate_runs_the_bound_rescue_and_emits_the_shared_summary() {
                 memory_imported: 0,
                 sessions_imported: 0,
                 warnings: 1,
+                declined: None,
             },
             "migration rescue completed with 1 warning(s): imported 0 memory file(s) and 0 past session(s)",
         ),

@@ -7,9 +7,18 @@
 //! (`migrateMCPConfigForCLIWorkspace`, cli.go:200-206) runs from the profile
 //! build and stays host/assembly-owned.
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use reasonix_config::RootEnv;
 use reasonix_config::legacy_keyring::{FnProbe, ProbeOutcome, ProbeStatus};
 use reasonix_config::migration::migrate_legacy_if_needed_for_root;
+use reasonix_config::rescue::{
+    LegacySessionPass, LegacySessionSource, LegacySessionStore, RescueDecline as ReportDecline,
+    RescueReport, migrate_legacy_sources_for_root, run_legacy_rescue_for_root,
+};
+use reasonix_session::hub::HubPaths;
+use reasonix_session::seams::{LegacyMigrationRunner, RescueDecline, RescueSummary};
 
 /// Adapts the platform keyring backend to the config probe seam. The platform
 /// owns the per-OS FFI; config only speaks the four-state outcome, so this
@@ -90,6 +99,91 @@ pub fn run_legacy_config_migration(root: &RootEnv, say: &mut dyn FnMut(&str)) {
         reasonix_config::apply_user_config_upgrades_on_startup(root, &root.user_config_path())
     {
         say(&format!("warning: config upgrade failed: {error}"));
+    }
+}
+
+/// The run entry's legacy rescue producer (`PATHS-017`).
+///
+/// The launch binds the same trait from `reasonix-assembly`, which the CLI may
+/// not link (xtask `deps`, ADR-0001), so this entry composes the producer from
+/// the halves' owners: `reasonix-config` decides the roots and the counting, and
+/// the transcript pass runs through the session store the serve crate re-exports.
+/// The renderer stays the one `RescueSummary::summary` the slash arm and the
+/// HTTP route already emit.
+pub struct RescueRunner {
+    binding: RootEnv,
+    state_root: PathBuf,
+}
+
+impl RescueRunner {
+    /// The producer for the roots a run resolves and the state root its hub
+    /// reads, so a rescue lands where this process's store looks.
+    pub fn for_run(binding: &RootEnv, paths: &HubPaths) -> Arc<Self> {
+        Arc::new(Self {
+            binding: binding.clone(),
+            state_root: paths.state_root.clone(),
+        })
+    }
+
+    /// One legacy session root through the store pass that understands it.
+    fn import(&self, source: &LegacySessionSource) -> Result<LegacySessionPass, String> {
+        let project_dir = |dir: &Path| -> Option<PathBuf> {
+            reasonix_session::paths::project_session_dir(&self.state_root, &dir.to_string_lossy())
+        };
+        let imported = match source.store {
+            LegacySessionStore::Home => reasonix_serve::boot::migrate_legacy_sessions(
+                &source.dir,
+                &source.dest,
+                Some(&project_dir),
+            ),
+            LegacySessionStore::ConfigDir => {
+                reasonix_serve::boot::migrate_legacy_sessions_from_config_dir(
+                    &source.dir,
+                    &source.dest,
+                    Some(&project_dir),
+                )
+            }
+        };
+        imported
+            .map(|count| LegacySessionPass {
+                imported: count,
+                skipped: 0,
+            })
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Projects the report's counts onto the shape the summary renders. The decline
+/// crosses as the summary's own identity because `reasonix-state` may not reach
+/// this crate's `rescue` module.
+fn summary(report: &RescueReport) -> RescueSummary {
+    RescueSummary {
+        config_migrated: report.config_migrated,
+        memory_imported: report.memory_imported,
+        sessions_imported: report.sessions_imported,
+        warnings: report.warnings(),
+        declined: report.declined.map(|cause| match cause {
+            ReportDecline::IsolatedHome => RescueDecline::PinnedHome,
+            ReportDecline::IsolatedState => RescueDecline::PinnedState,
+        }),
+    }
+}
+
+impl LegacyMigrationRunner for RescueRunner {
+    fn migrate_legacy_sessions(&self) -> Result<usize, String> {
+        let report =
+            migrate_legacy_sources_for_root(&self.binding, &mut |source| self.import(source));
+        Ok(report.sessions_imported)
+    }
+
+    fn run_legacy_rescue(&self, notice: &mut dyn FnMut(&str)) -> RescueSummary {
+        let report = run_legacy_rescue_for_root(
+            &self.binding,
+            &platform_keyring_probe(),
+            notice,
+            &mut |source| self.import(source),
+        );
+        summary(&report)
     }
 }
 

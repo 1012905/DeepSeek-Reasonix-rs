@@ -4,7 +4,7 @@
 //!
 //! The slash command itself dispatches from the control kernel; this slice
 //! owns the pure decision table behind it: the argument form, the two
-//! refusal strings, and the three-branch user-visible summary. A refusal
+//! refusal strings, and the four-branch user-visible summary. A refusal
 //! refuses — it never falls through to a default rescue.
 
 /// What the `/migrate` invocation asked for.
@@ -79,6 +79,27 @@ fn trim_matching_quotes(s: &str) -> &str {
     s
 }
 
+/// Why a rescue read no legacy root at all, in the shape the summary renders
+/// it (`RescueReport::declined`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RescueDecline {
+    /// A pinned home: nothing real sits beside it to import.
+    PinnedHome,
+    /// A redirected state root: it did not ask for the production install.
+    PinnedState,
+}
+
+impl RescueDecline {
+    /// The variable the pin came from — production resolves every root from the
+    /// process environment, so a decline always names one.
+    fn pin_env(self) -> &'static str {
+        match self {
+            Self::PinnedHome => "REASONIX_RS_HOME",
+            Self::PinnedState => "REASONIX_RS_STATE_HOME",
+        }
+    }
+}
+
 /// Counts behind the rescue summary (`Result.Summary`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RescueSummary {
@@ -90,14 +111,24 @@ pub struct RescueSummary {
     pub sessions_imported: usize,
     /// Configuration, memory, session and skip failures counted by the run.
     pub warnings: usize,
+    /// The run declined to read any legacy root; `None` means it read them.
+    pub declined: Option<RescueDecline>,
 }
 
 impl RescueSummary {
     /// The final user-visible status for a rescue run (`Result.Summary`).
     ///
-    /// Warnings win over a clean run; otherwise any import lists what moved;
-    /// with nothing imported the line says no legacy data needed migration.
+    /// A decline names the pin that stopped the run before it says anything
+    /// about data. Then warnings win over a clean run; otherwise any import
+    /// lists what moved; with nothing imported the line says no legacy data
+    /// needed migration.
     pub fn summary(&self) -> String {
+        if let Some(cause) = self.declined {
+            return format!(
+                "migration rescue: {} is set; implicit legacy migration is skipped",
+                cause.pin_env()
+            );
+        }
         if self.warnings > 0 {
             return format!(
                 "migration rescue completed with {} warning(s): imported {} memory file(s) and {} past session(s)",
@@ -191,12 +222,38 @@ mod tests {
     }
 
     #[test]
+    fn a_declined_rescue_names_the_pin_instead_of_the_absence_of_data() {
+        for (cause, expected) in [
+            (
+                RescueDecline::PinnedHome,
+                "migration rescue: REASONIX_RS_HOME is set; implicit legacy migration is skipped",
+            ),
+            (
+                RescueDecline::PinnedState,
+                "migration rescue: REASONIX_RS_STATE_HOME is set; implicit legacy migration is skipped",
+            ),
+        ] {
+            let declined = RescueSummary {
+                declined: Some(cause),
+                ..Default::default()
+            };
+            assert_eq!(declined.summary(), expected);
+            assert_ne!(
+                declined.summary(),
+                RescueSummary::default().summary(),
+                "a rescue that never read a root cannot answer as one that found nothing"
+            );
+        }
+    }
+
+    #[test]
     fn summary_prioritizes_warnings_then_imports_then_nothing() {
         let warned = RescueSummary {
             config_migrated: true,
             memory_imported: 2,
             sessions_imported: 3,
             warnings: 1,
+            declined: None,
         };
         assert_eq!(
             warned.summary(),
@@ -208,6 +265,7 @@ mod tests {
             memory_imported: 1,
             sessions_imported: 2,
             warnings: 0,
+            declined: None,
         };
         assert_eq!(
             imported.summary(),

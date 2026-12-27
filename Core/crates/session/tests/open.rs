@@ -1657,7 +1657,7 @@ impl LegacyMigrationRunner for FakeMigrationRunner {
         *self.calls.lock().unwrap() += 1;
         Ok(3)
     }
-    fn run_legacy_rescue(&self) -> RescueSummary {
+    fn run_legacy_rescue(&self, _notice: &mut dyn FnMut(&str)) -> RescueSummary {
         RescueSummary {
             sessions_imported: 3,
             ..Default::default()
@@ -1720,7 +1720,7 @@ async fn hub_installs_extension_surface_migration_and_listings_seams_on_the_cont
     assert_eq!(listed[0].plugin_id, "alpha");
     assert_eq!(ctrl.run_legacy_migration().unwrap(), 3);
     assert_eq!(
-        ctrl.run_legacy_rescue()
+        ctrl.run_legacy_rescue(&mut |_| {})
             .expect("the hub binds the producer too")
             .sessions_imported,
         3
