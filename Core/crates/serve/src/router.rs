@@ -110,6 +110,10 @@ pub struct RouterConfig {
     /// The window's phone door. `None` leaves the whole `/share` family
     /// unmounted, as Go's `registerShareRoutes` returned on a nil share.
     pub share: Option<Arc<crate::device_share::DeviceShare>>,
+    /// The community-registry browse read. `None` leaves the pair mounted and
+    /// answering `market.unreachable`: only the composition root may join the
+    /// config's proxy decision to the transport, so no frontend builds one.
+    pub market: Option<Arc<dyn crate::market::MarketBrowse>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -187,6 +191,9 @@ pub(crate) struct RouterState {
     /// hold one `Arc<DeviceRegistry>`, so a pairing made over either door
     /// shows on the panel without a second store (Go `Hub.opts.Share`).
     pub(crate) share: Option<Arc<crate::device_share::DeviceShare>>,
+    /// The community-registry browse read the `/market/packages` pair answers
+    /// from (Go `s.marketBrowse()`), bound by the composition root.
+    pub(crate) market: Option<Arc<dyn crate::market::MarketBrowse>>,
 }
 
 impl RouterState {
@@ -291,6 +298,7 @@ impl RouterState {
             moves: Arc::new(crate::storage_routes::MoveTracker::default()),
             feedback: cfg.feedback,
             share: cfg.share,
+            market: cfg.market.clone(),
         }
     }
 }
@@ -535,6 +543,9 @@ fn hub_families(routes: Router<RouterState>) -> Router<RouterState> {
         .merge(crate::eventstream::tree_events_routes())
         .merge(crate::themes::themes_routes())
         .merge(crate::plugin_routes::plugin_routes())
+        // Go registers the market browse pair beside the extension families it
+        // reads the same registry for (`routes.go:33`, `market.go:31-32`).
+        .merge(crate::market::market_routes())
         .merge(crate::provider_setup::provider_setup_routes())
         .merge(crate::providers::providers_routes())
         .merge(crate::machine_settings::machine_settings_routes())

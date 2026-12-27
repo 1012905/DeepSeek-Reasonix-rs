@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::cache::{DiskCache, Entry, no_store};
-use super::transport::{MarketTransport, TransportRequest};
+use super::transport::{MarketTransport, TransportFailure, TransportRequest};
 use super::{
     CACHE_CAUSE_BAD_RESPONSE, CACHE_CAUSE_UNREACHABLE, CacheNote, DEFAULT_PAGE_SIZE,
     MAX_DETAIL_BODY, MAX_LIST_BODY, MarketClock, MarketError, REQUEST_TIMEOUT_SECONDS, USER_AGENT,
@@ -444,10 +444,20 @@ impl Client {
             if_modified_since: if_modified_since.map(str::to_owned),
             timeout: std::time::Duration::from_secs(REQUEST_TIMEOUT_SECONDS),
         };
-        let answer = self.transport.get(&request).map_err(|err| Failed {
-            error: MarketError::Unreachable(err.to_string()),
-            status: None,
-            garbled: false,
+        let answer = self.transport.get(&request).map_err(|err| match err {
+            // The transport stopped reading at its own ceiling, so the answer is
+            // a refusal of these bytes, not an outage; the budget named is this
+            // endpoint's, which is the one Go's limit reader reports.
+            TransportFailure::TooLarge { status, .. } => Failed {
+                error: MarketError::BadResponse(format!("body exceeds {limit} bytes")),
+                status: Some(status),
+                garbled: false,
+            },
+            other => Failed {
+                error: MarketError::Unreachable(other.to_string()),
+                status: None,
+                garbled: false,
+            },
         })?;
         let status = answer.status;
         if answer.body.len() as u64 > limit {
@@ -580,7 +590,9 @@ mod tests {
 
     /// A transport script: one answer per request, and what the client sent.
     struct Scripted {
-        answers: std::sync::Mutex<std::collections::VecDeque<Result<TransportResponse, ()>>>,
+        answers: std::sync::Mutex<
+            std::collections::VecDeque<Result<TransportResponse, TransportFailure>>,
+        >,
         seen: std::sync::Mutex<Vec<TransportRequest>>,
     }
 
@@ -597,7 +609,12 @@ mod tests {
         }
 
         fn unreachable(&self) {
-            self.answers.lock().unwrap().push_back(Err(()));
+            self.fail(TransportFailure::Connect("dial tcp: refused".to_owned()));
+        }
+
+        /// Scripts one typed transport failure.
+        fn fail(&self, failure: TransportFailure) {
+            self.answers.lock().unwrap().push_back(Err(failure));
         }
 
         fn asked(&self) -> Vec<TransportRequest> {
@@ -611,7 +628,8 @@ mod tests {
             let next = self.answers.lock().unwrap().pop_front();
             match next {
                 Some(Ok(response)) => Ok(response),
-                Some(Err(())) | None => Err(TransportFailure("stub has no answer".to_owned())),
+                Some(Err(failure)) => Err(failure),
+                None => Err(TransportFailure::Closed("stub has no answer".to_owned())),
             }
         }
     }
@@ -791,6 +809,86 @@ mod tests {
             .list(&Query::default(), false)
             .expect_err("an oversized body is refused before it is parsed");
         assert!(matches!(error, MarketError::BadResponse(_)), "{error:?}");
+    }
+
+    #[test]
+    fn a_transport_size_refusal_names_the_budget_of_the_endpoint_that_asked() {
+        // The transport holds one ceiling for every read, so a detail answer cut
+        // there must still read as the detail budget being exceeded (Go's
+        // limit reader refuses at its own `maxDetailBody`).
+        let over_transport = Scripted::new();
+        over_transport.fail(TransportFailure::TooLarge {
+            status: 200,
+            limit: MAX_LIST_BODY,
+        });
+        let refused = Client::registry(over_transport)
+            .detail("acme/tools", false)
+            .expect_err("the transport stopped reading");
+        assert_eq!(refused.code(), "market.bad_response");
+
+        let over_client = Scripted::new();
+        over_client.answer(TransportResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: vec![b'x'; (MAX_DETAIL_BODY + 1) as usize],
+        });
+        let bounded = Client::registry(over_client)
+            .detail("acme/tools", false)
+            .expect_err("the client bounds the answer");
+        assert_eq!(
+            bounded,
+            MarketError::BadResponse(format!("body exceeds {MAX_DETAIL_BODY} bytes"))
+        );
+        assert_eq!(
+            refused.to_string(),
+            bounded.to_string(),
+            "a size refusal reads the same however the bound was met"
+        );
+    }
+
+    #[test]
+    fn a_transport_size_refusal_leaves_a_stored_copy_where_it_was() {
+        let stub = Scripted::new();
+        stub.answer(json_response(200, listing(0)));
+        let dir = tempfile::tempdir().expect("scratch");
+        browse_at(stub.clone(), dir.path(), Utc::now())
+            .list(&Query::default(), false)
+            .expect("stored");
+        stub.fail(TransportFailure::TooLarge {
+            status: 200,
+            limit: MAX_LIST_BODY,
+        });
+        let error = browse_at(
+            stub.clone(),
+            dir.path(),
+            Utc::now() + OldDuration::seconds(90),
+        )
+        .list(&Query::default(), true)
+        .expect_err("an oversized answer is not an outage");
+        assert_eq!(error.code(), "market.bad_response");
+        assert_eq!(
+            stored(dir.path()).len(),
+            1,
+            "an oversized answer retires nothing"
+        );
+    }
+
+    #[test]
+    fn a_transport_cause_travels_in_the_unreachable_detail() {
+        let stub = Scripted::new();
+        stub.fail(TransportFailure::Connect(
+            "tls handshake: certificate has expired".to_owned(),
+        ));
+        let error = Client::registry(stub)
+            .list(&Query::default(), false)
+            .expect_err("the handshake was refused");
+        assert!(
+            matches!(
+                &error,
+                MarketError::Unreachable(detail) if detail.ends_with("certificate has expired")
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]

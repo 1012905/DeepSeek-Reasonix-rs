@@ -268,7 +268,8 @@ fn check_pinned_digest(expected: Option<&str>, digest: &str) -> Result<(), Error
 }
 
 /// The only spelling a content digest takes (Go `installsource/digest.go:17`).
-fn is_content_digest(value: &str) -> bool {
+/// A market entry's `pinned` is read from the same predicate, not a second one.
+pub fn is_content_digest(value: &str) -> bool {
     let Some(hex) = value.strip_prefix("sha256:") else {
         return false;
     };

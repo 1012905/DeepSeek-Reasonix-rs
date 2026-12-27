@@ -638,9 +638,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     let bind = bind_launch_listener(&opts)?;
 
     let updater = host_updater_stage(opts.install.as_ref(), &config, on_log.as_ref());
-    // The window's phone door (Go studio-host boot, main.go:423+); the serve
-    // CLI names its own bind and registers no share routes.
-    let share = build_host_share(&opts, &config, &page);
+    let (share, market) = build_host_faces(&opts, &config, &page);
     let (router, extensions_reload) = build_launch_router(
         &opts,
         &bind,
@@ -652,6 +650,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         share.clone(),
         extensions,
         peers,
+        market,
     );
     on_phase("bind");
 
@@ -935,6 +934,7 @@ fn build_launch_router(
     share: Option<Arc<serve::device_share::DeviceShare>>,
     extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
     peers: Option<Arc<reasonix_session::peers::PeerHost>>,
+    market: Option<Arc<crate::market::MarketFace>>,
 ) -> (
     axum::Router,
     Option<Arc<dyn serve::plugin_store::ExtensionsReload>>,
@@ -976,6 +976,7 @@ fn build_launch_router(
                 provider_kind: String::new(),
             },
             share,
+            market: market.map(|face| face as Arc<dyn serve::market::MarketBrowse>),
         },
         opts.token_mode,
     );
@@ -1014,6 +1015,27 @@ fn build_host_share(
     ));
     share.restore_port(config.serve.share_port());
     Some(share)
+}
+
+/// The launch faces mounted over a port the shell drives: the phone door and the
+/// community-registry read (Go `marketHTTP()` behind both browse routes). A
+/// serve-CLI bind states neither, so both are `Option` here and at the router.
+fn build_host_faces(
+    opts: &HostBootOptions,
+    config: &serve::boot::Config,
+    page: &Option<PathBuf>,
+) -> (
+    Option<Arc<serve::device_share::DeviceShare>>,
+    Option<Arc<crate::market::MarketFace>>,
+) {
+    (
+        build_host_share(opts, config, page),
+        crate::market::market_face(
+            config,
+            &serve::boot::reasonix_config::cache_dir(),
+            opts.on_log.as_ref(),
+        ),
+    )
 }
 
 /// Go's boot-time restore and reopen, run after the handler attaches so the

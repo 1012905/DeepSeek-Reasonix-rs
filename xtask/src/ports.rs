@@ -3699,7 +3699,7 @@ mod tests {
     }
 
     /// The four shapes the scan newly reads, each on the tree that ships it: the
-    /// call sites are live, three kernel mounts are still owed, and the files
+    /// call sites are live, two kernel mounts are still owed, and the files
     /// listing landed with the workspace file surface.
     #[test]
     fn the_builder_shapes_read_as_unmounted_on_the_real_tree() {
@@ -3715,13 +3715,13 @@ mod tests {
             assert!(ports.contains(path), "the shell's call is not read: {path}");
         }
         let gaps = unmounted(&host, &ports);
-        for path in [
-            "/market/packages/:param/:param",
-            "/side/:param/ask",
-            "/events/mux/:param/panes/:param",
-        ] {
+        for path in ["/side/:param/ask", "/events/mux/:param/panes/:param"] {
             assert!(gaps.contains(path), "{path} is reported as mounted");
         }
+        assert!(
+            !gaps.contains("/market/packages/:param/:param"),
+            "/market/packages/:param/:param is reported as unmounted"
+        );
         assert!(
             !gaps.contains("/workspace/files"),
             "/workspace/files is reported as unmounted"

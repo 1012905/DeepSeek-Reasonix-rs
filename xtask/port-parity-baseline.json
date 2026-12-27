@@ -30,8 +30,6 @@
     "/goal",
     "/host/open-with",
     "/market/install",
-    "/market/packages",
-    "/market/packages/:param/:param",
     "/market/plan",
     "/model-mode",
     "/mods",
