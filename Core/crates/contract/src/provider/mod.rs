@@ -8,6 +8,7 @@ mod local_metadata;
 mod message;
 mod normalize;
 mod projection;
+mod redact;
 mod stream_failure;
 mod tool_call;
 mod vendor;
@@ -28,6 +29,7 @@ pub use normalize::{
 pub use projection::{
     UNAVAILABLE_IMAGES_NOTE, model_messages, projection_messages, unavailable_images_note,
 };
+pub use redact::redact_messages;
 pub use stream_failure::{
     STREAM_FAILURE_INVALID_FUNCTION_CALL, STREAM_FAILURE_UNFINISHED_FUNCTION_CALL,
     StreamFailureCause, StreamFailureError,

@@ -131,9 +131,9 @@ impl Manager {
         CancelOutcome::NotRunning
     }
 
-    /// The jobs half of `control.Processes` (`process_view.go:12-33`). The
-    /// sub-agent rows wait on a live-runs registry the kernel lacks; that
-    /// gap belongs to the `/subagents` port.
+    /// The jobs half of `control.Processes` (`process_view.go:12-33`). The sub-agent
+    /// rows come from the run registry and join at
+    /// `reasonix_session::turns::TurnController::processes`, the owner of both.
     pub fn processes_for_session(&self, session: &str) -> Vec<Process> {
         self.running_for_session(session)
             .iter()

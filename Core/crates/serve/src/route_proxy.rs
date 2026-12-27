@@ -109,6 +109,11 @@ mod tests {
         "/peers/settings",
         "/peers",
         "/peers/send",
+        // processes.go:11-14 and subagents.go:18-21: the running-work family on the
+        // runtime mux, reached by the `/processes` and `/subagents` prefixes.
+        "/processes",
+        "/subagents",
+        "/subagents/{run}/transcript",
         // The window/desktop config panes: tray and notifications on the hub
         // host mux (tray.go, notifications.go), trace-export, mods and the
         // surface slots on the runtime mux (observability.go, mods.go,

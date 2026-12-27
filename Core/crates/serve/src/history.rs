@@ -52,11 +52,11 @@ struct HistoryToolCall {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
-struct HistoryMessage {
+pub(crate) struct HistoryMessage {
     role: String,
     content: String,
     #[serde(rename = "msgIndex")]
-    msg_index: usize,
+    pub(crate) msg_index: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     deliveries: Vec<reasonix_contract::delivery::File>,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -471,7 +471,7 @@ fn rune_start_at_or_before(s: &str, mut i: usize) -> usize {
 
 /// Compute work_ms for every message position in the same way `TurnWorkMs`
 /// does in Go: a plain full-work pass for the whole transcript.
-fn full_work_ms(msgs: &[Message]) -> Vec<i64> {
+pub(crate) fn full_work_ms(msgs: &[Message]) -> Vec<i64> {
     let mut work = vec![0i64; msgs.len()];
     // Simple forward pass mirroring the Go `TurnWorkMs` logic.
     let mut run = 0i64;
@@ -496,7 +496,7 @@ fn full_work_ms(msgs: &[Message]) -> Vec<i64> {
     work
 }
 
-fn project_messages(
+pub(crate) fn project_messages(
     msgs: &[Message],
     offset: usize,
     work_ms: &[i64],
