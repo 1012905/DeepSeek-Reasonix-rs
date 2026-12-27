@@ -31,6 +31,7 @@ pub mod flags;
 pub mod history;
 pub(crate) mod mcp_bind;
 pub mod open;
+mod shell_pin;
 
 pub(crate) use self::ext_bind::{extension_runtime_host, mount_extension_runtimes};
 pub(crate) use self::mcp_bind::mcp_execution_authority;
@@ -38,6 +39,7 @@ pub use self::open::{
     HubOptions, LeaveUnconfigured, MemoryRuntimeOptions, ProviderPosture, RuntimeKit,
     RuntimeKitFactory, RuntimeSpec, RuntimeWallet,
 };
+pub use self::shell_pin::declared_shell_pin;
 pub use crate::seams::{
     ExtensionRuntimeCall, ExtensionRuntimeDecl, ExtensionRuntimeDispatch, ExtensionRuntimeFailure,
     ExtensionRuntimePort, ExtensionToolDecl, McpCallFailure, McpDispatch, McpDispatchPort,
