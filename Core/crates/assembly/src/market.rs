@@ -13,8 +13,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use reasonix_ext::market::{
-    Client, HttpMarketTransport, MarketProxy, MarketTransport, TransportFailure,
+    Client, Detail, HttpMarketTransport, MarketError, MarketProxy, MarketProxyScheme,
+    MarketTransport, Page, Query, REGISTRY_HOST, REGISTRY_SCHEME, Registry, TransportFailure,
 };
+use reasonix_serve as serve;
+use serve::boot::reasonix_config::{Config, ProxyScheme, ProxyTarget};
 
 /// Every market read goes through this transport: rustls to the registry origin,
 /// through one proxy decision, on the worker thread the blocking seam needs.
@@ -50,5 +53,71 @@ impl MarketFace {
     /// The read a listing pages through, marked when it came off disk.
     pub fn browser(&self) -> &Client {
         &self.browser
+    }
+}
+
+/// The launch's bound read, or `None` when no dial can be built at all (Go
+/// `marketHTTP()` sits behind both browse routes). A stated proxy this stack cannot
+/// bind dials direct instead, which is what Go's client fallback meant; the pair
+/// still answers, and names which of the two happened.
+pub fn market_face(
+    config: &Config,
+    cache_root: &Path,
+    on_log: &dyn Fn(&str),
+) -> Option<Arc<MarketFace>> {
+    let stated = registry_proxy(config);
+    let transport = match market_transport(stated.clone()) {
+        Ok(transport) => transport,
+        Err(failure) => {
+            if stated.is_some() {
+                on_log(&format!(
+                    "market: the stated proxy cannot be dialed ({failure}); reaching the \
+                     registry direct"
+                ));
+            }
+            let direct = market_transport(None)
+                .map_err(|failure| {
+                    on_log(&format!("market: no transport ({failure})"));
+                })
+                .ok()?;
+            direct
+        }
+    };
+    Some(Arc::new(MarketFace::new(transport, cache_root)))
+}
+
+/// The one proxy decision for the registry origin (Go `cfg.NetworkProxySpec()` handed
+/// to `netclient.NewHTTPClient`). The host is pinned, so the target is constant and
+/// only the route is the user's.
+fn registry_proxy(config: &Config) -> Option<MarketProxy> {
+    let origin = format!("{REGISTRY_SCHEME}://{REGISTRY_HOST}");
+    let getenv = |name: &str| std::env::var(name).unwrap_or_default();
+    let url = config
+        .network_proxy_spec()
+        .endpoint(ProxyTarget::from_url(&origin), &getenv)
+        .ok()??;
+    Some(MarketProxy {
+        scheme: match url.scheme {
+            ProxyScheme::Http => MarketProxyScheme::Http,
+            ProxyScheme::Https => MarketProxyScheme::Https,
+            ProxyScheme::Socks5 => MarketProxyScheme::Socks5,
+            ProxyScheme::Socks5h => MarketProxyScheme::Socks5h,
+        },
+        host: url.host,
+        port: url.port,
+        username: url.username,
+        password: url.password,
+    })
+}
+
+/// The browse pair's read, served through the router's port. Go answers both routes
+/// from `marketBrowse()`, including the detail read an install re-reads uncached.
+impl serve::market::MarketBrowse for MarketFace {
+    fn list(&self, query: &Query, refresh: bool) -> Result<Page, MarketError> {
+        self.browser.list(query, refresh)
+    }
+
+    fn detail(&self, slug: &str, refresh: bool) -> Result<Detail, MarketError> {
+        self.browser.detail(slug, refresh)
     }
 }

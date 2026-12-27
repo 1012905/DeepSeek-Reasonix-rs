@@ -622,6 +622,13 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     // The window's phone door (Go studio-host boot, main.go:423+); the serve
     // CLI names its own bind and registers no share routes.
     let share = build_host_share(&opts, &config, &page);
+    // The community registry read (Go `marketHTTP()` behind both browse routes),
+    // bound once for the launch over the config's own cache root.
+    let market = crate::market::market_face(
+        &config,
+        &serve::boot::reasonix_config::cache_dir(),
+        on_log.as_ref(),
+    );
     let (router, extensions_reload) = build_launch_router(
         &opts,
         &bind,
@@ -633,6 +640,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         share.clone(),
         extensions,
         peers,
+        market,
     );
     on_phase("bind");
 
@@ -916,6 +924,7 @@ fn build_launch_router(
     share: Option<Arc<serve::device_share::DeviceShare>>,
     extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
     peers: Option<Arc<reasonix_session::peers::PeerHost>>,
+    market: Option<Arc<crate::market::MarketFace>>,
 ) -> (
     axum::Router,
     Option<Arc<dyn serve::plugin_store::ExtensionsReload>>,
@@ -957,6 +966,7 @@ fn build_launch_router(
                 provider_kind: String::new(),
             },
             share,
+            market: market.map(|face| face as Arc<dyn serve::market::MarketBrowse>),
         },
         opts.token_mode,
     );
