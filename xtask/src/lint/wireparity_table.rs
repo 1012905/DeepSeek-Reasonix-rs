@@ -2782,6 +2782,51 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/status"),
     },
+    // The market browse pair (GET /market/packages, GET /market/packages/{handle}/{name}).
+    ReadyPair {
+        go_file: "internal/frontend/serve/market.go:44-47",
+        go_type: "marketInstalled",
+        ts_file: MARKET,
+        ts_type: "MarketInstalled",
+        rust_file: "Core/crates/serve/src/market.rs",
+        rust_type: "InstalledView",
+        reason: "what this machine holds of one package, joined onto each listing row and the detail",
+        fields: None,
+        emitter: route("/market/packages"),
+    },
+    ReadyPair {
+        go_file: "internal/ext/market/client.go:77-83",
+        go_type: "Version",
+        ts_file: MARKET,
+        ts_type: "MarketVersion",
+        rust_file: "Core/crates/ext/src/market/client.rs",
+        rust_type: "Version",
+        reason: "the approved version the detail read carries as `approved`",
+        fields: None,
+        emitter: route("/market/packages/{handle}/{name}"),
+    },
+    ReadyPair {
+        go_file: "internal/ext/market/cache.go:38-41",
+        go_type: "CacheNote",
+        ts_file: MARKET,
+        ts_type: "MarketCache",
+        rust_file: "Core/crates/ext/src/market/cache.rs",
+        rust_type: "CacheNote",
+        reason: "the mark on a page served from the browse read's last good copy",
+        fields: None,
+        emitter: route("/market/packages"),
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/market.go:49-55",
+        go_type: "marketDetailView",
+        ts_file: MARKET,
+        ts_type: "MarketDetail",
+        rust_file: "Core/crates/serve/src/market.rs",
+        rust_type: "DetailView",
+        reason: "the whole detail body, with the join and the pinned reading beside it",
+        fields: None,
+        emitter: route("/market/packages/{handle}/{name}"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -3278,31 +3323,8 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "OpenWithTarget",
     },
     // tail: look
-    // tail: market
-    PendingRow {
-        go_file: "internal/frontend/serve/market.go",
-        go_type: "marketInstalled",
-        ts_file: MARKET,
-        ts_type: "MarketInstalled",
-    },
-    PendingRow {
-        go_file: "internal/ext/market/client.go",
-        go_type: "Version",
-        ts_file: MARKET,
-        ts_type: "MarketVersion",
-    },
-    PendingRow {
-        go_file: "internal/ext/market/cache.go",
-        go_type: "CacheNote",
-        ts_file: MARKET,
-        ts_type: "MarketCache",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/market.go",
-        go_type: "marketDetailView",
-        ts_file: MARKET,
-        ts_type: "MarketDetail",
-    },
+    // tail: market — the install request's body is the only shape with no mounted
+    // producer; both browse reads answer the four rows in READY above.
     PendingRow {
         go_file: "internal/ext/market/install.go",
         go_type: "Request",
