@@ -2738,6 +2738,53 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/peers/settings"),
     },
+    // The peer family rides the two mounted spool verbs; `/peers/held/{id}` stays
+    // unmounted because session::peers::mail::DeliveryPort has no production
+    // implementor, so no row can claim that verb as its surface.
+    ReadyPair {
+        go_file: "internal/session/control/peer_mail_send.go",
+        go_type: "PeerView",
+        ts_file: BOUNDARY,
+        ts_type: "PeerView",
+        rust_file: "Core/crates/session/src/peers/views.rs",
+        rust_type: "PeerRow",
+        reason: "one listening session's panel row (GET /peers)",
+        fields: None,
+        emitter: route("/peers"),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/peer_mail_send.go",
+        go_type: "PeerReceipt",
+        ts_file: BOUNDARY,
+        ts_type: "PeerReceipt",
+        rust_file: "Core/crates/session/src/peers/views.rs",
+        rust_type: "PeerReceiptView",
+        reason: "the spool acknowledgement naming its peer (POST /peers/send)",
+        fields: None,
+        emitter: route("/peers/send"),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/peer_mail.go",
+        go_type: "PeerHeld",
+        ts_file: BOUNDARY,
+        ts_type: "PeerHeld",
+        rust_file: "Core/crates/session/src/peers/views.rs",
+        rust_type: "PeerHeldView",
+        reason: "one message awaiting this user (PeersState.held, GET /peers)",
+        fields: None,
+        emitter: route("/peers"),
+    },
+    ReadyPair {
+        go_file: "internal/session/control/peer_threads.go",
+        go_type: "PeerThread",
+        ts_file: BOUNDARY,
+        ts_type: "PeerThread",
+        rust_file: "Core/crates/session/src/peers/threads.rs",
+        rust_type: "PeerThread",
+        reason: "one conversation's standing (PeersState.threads, GET /peers)",
+        fields: None,
+        emitter: route("/peers"),
+    },
     ReadyPair {
         go_file: "internal/platform/gitpush/push.go",
         go_type: "Result",
@@ -2906,21 +2953,6 @@ pub(crate) const RETIRED: &[RetiredRow] = &[
 /// declared so the gate can say so explicitly; flip the row to [`READY`] when
 /// the Rust struct lands.
 pub(crate) const PENDING: &[PendingRow] = &[
-    // The shell drives `/peers`, `/peers/send` and `/peers/held/:param` through
-    // sse_boundary.ts; serve still leaves those three patterns unmounted, so no
-    // mounted body or frame answers with these shapes.
-    PendingRow {
-        go_file: "internal/session/control/peer_mail_send.go",
-        go_type: "PeerView",
-        ts_file: BOUNDARY,
-        ts_type: "PeerView",
-    },
-    PendingRow {
-        go_file: "internal/session/control/peer_mail_send.go",
-        go_type: "PeerReceipt",
-        ts_file: BOUNDARY,
-        ts_type: "PeerReceipt",
-    },
     // These five frame kinds are in the taxonomy and in serve's wire log; no kernel
     // path emits one: Go emits completion and graph from tests only, so they await a
     // spec call; todo, progress-watch, lease await verdicts, idle rounds, wait stats.
@@ -3294,18 +3326,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "BackupPluginRef",
     },
     // tail: boundary
-    PendingRow {
-        go_file: "internal/session/control/peer_mail.go",
-        go_type: "PeerHeld",
-        ts_file: BOUNDARY,
-        ts_type: "PeerHeld",
-    },
-    PendingRow {
-        go_file: "internal/session/control/peer_threads.go",
-        go_type: "PeerThread",
-        ts_file: BOUNDARY,
-        ts_type: "PeerThread",
-    },
     PendingRow {
         go_file: "internal/tools/websearch/searxng_probe.go",
         go_type: "SearxngProbe",
