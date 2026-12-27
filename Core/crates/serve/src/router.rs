@@ -1141,9 +1141,6 @@ pub(crate) fn runtime_routes(
         // The panel's two spool verbs (Go peers.go:29-30), reading the directory
         // this runtime's open bound and started.
         .merge(crate::peers::peers_routes(ctrl.clone()))
-        // What this session has handed off or has running (Go
-        // `registerRunningWorkRoutes`, processes.go:11-14): the job table and the
-        // run registry this same controller had bound at its open.
         .merge(crate::processes::running_work_routes(ctrl.clone()))
         // The workspace file surface: each route reads this runtime's own folder,
         // so a pane's prefix never decides another runtime's files.
