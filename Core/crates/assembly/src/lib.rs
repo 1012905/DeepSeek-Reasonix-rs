@@ -35,6 +35,7 @@ pub mod remote_dial;
 pub mod roots_vet;
 pub mod schedule;
 pub mod schedule_tick;
+pub mod subagents;
 pub mod workspace_mcp;
 
 pub use reasonix_platform::handle::{HandleKind, stdin_kind as platform_stdin_kind};

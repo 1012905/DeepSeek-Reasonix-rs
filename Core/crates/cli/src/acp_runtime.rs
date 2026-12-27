@@ -377,6 +377,9 @@ pub(crate) fn build_runtime(
         &entry.cwd,
         &provider_entry.model,
         &config.agent.system_prompt,
+        // This seam is the table's only reader: the ACP lane builds its runtime
+        // per session and never through the hub's open path.
+        Arc::new(reasonix_session::delegation::SubagentRunTable::default()),
     );
     wire_env.delegation_runner = Some(delegation.clone());
     wire_env.subagent_store = Some(delegation.clone());

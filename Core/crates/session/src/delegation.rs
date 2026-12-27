@@ -9,10 +9,10 @@
 //! archived answer by reference, and ownership is settled from the record before
 //! any text returns.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use reasonix_agent::seams::{Asker, Gate, ParentSessionSource, TargetAccessSeam};
 use reasonix_agent::sink::Discard;
@@ -22,13 +22,15 @@ use reasonix_state::sessionstore::Session;
 use reasonix_state::sessionstore::branch::load_branch_meta;
 use reasonix_state::sessionstore::session::load_session;
 use reasonix_state::sessionstore::subagent_records::{
-    ContextCapsule, SubagentMeta, SubagentStatus, subagents_dir, valid_subagent_ref,
+    ContextCapsule, SubagentMeta, SubagentStatus, list_subagents_by_parent, subagents_dir,
+    valid_subagent_ref,
 };
 use reasonix_tools::Registry;
 use reasonix_tools::abi::CallContext;
 use reasonix_tools::builtin::delegate::{
     DelegationError, DelegationRunner, OwnershipRefusal, RunOutput, RunSpec, SubagentResultStore,
-    parent_call_id_from, parent_session_from,
+    SubagentRun, SubagentRunRegistry, SubagentRunTranscript, listed_runs, parent_call_id_from,
+    parent_session_from, run_state_of, transcript_is_live, transcript_window,
 };
 use serde::Serialize;
 
@@ -78,28 +80,89 @@ impl ChildRuntime {
     }
 }
 
+/// One run this process is executing: the reference's key plus the conversation
+/// the child is writing, so a reader sees a run while it works — the child's
+/// transcript file exists only once the run settles (Go `delegation.liveRun`).
+struct LiveRun {
+    session: Arc<Session>,
+}
+
+/// The runs this process holds, keyed by reference (Go `SubagentStore`'s
+/// `locked` and `live`, which this port gives one lifetime: a reference is
+/// claimed with its conversation at `begin` and let go when the run settles).
+/// A launch builds one table and every runtime it opens adopts it, so a child
+/// the old runtime started still answers after a rebuild.
+#[derive(Default)]
+pub struct SubagentRunTable {
+    runs: Mutex<HashMap<String, LiveRun>>,
+}
+
+impl SubagentRunTable {
+    fn guard(&self) -> MutexGuard<'_, HashMap<String, LiveRun>> {
+        self.runs.lock().expect("run table lock")
+    }
+
+    /// Whether this process is executing that run now (Go `SubagentStore.held`),
+    /// which is what separates a live `running` record from a crash leftover.
+    pub fn holds(&self, reference: &str) -> bool {
+        self.guard().contains_key(reference)
+    }
+
+    /// The conversation a live run is writing, `None` once this process let go.
+    pub fn session(&self, reference: &str) -> Option<Arc<Session>> {
+        self.guard().get(reference).map(|run| run.session.clone())
+    }
+
+    /// Every reference this process holds; the order is the table's, so a
+    /// listing sorts before it answers.
+    pub fn references(&self) -> Vec<String> {
+        self.guard().keys().cloned().collect()
+    }
+
+    /// Lets go of one run. A poisoned table is treated as empty rather than
+    /// panicking in a drop path: it holds no run this process is executing.
+    fn release(&self, reference: &str) {
+        if let Ok(mut runs) = self.runs.lock() {
+            runs.remove(reference);
+        }
+    }
+}
+
+impl std::fmt::Debug for SubagentRunTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SubagentRunTable")
+            .field("held", &self.guard().len())
+            .finish()
+    }
+}
+
 /// The hub's delegation seam: child runner beside the store of archived records.
 pub struct HubDelegation {
     workspace_root: String,
     model_ref: String,
     system_prompt: String,
     runtime: RwLock<Option<ChildRuntime>>,
-    /// The references this process is running (Go `SubagentStore.locked`), which
-    /// is what separates a live `running` record from a crash leftover.
-    running: Mutex<HashSet<String>>,
+    /// The runs this process is executing, and the conversation each is writing.
+    runs: Arc<SubagentRunTable>,
 }
 
 impl HubDelegation {
-    /// Builds the seam for one runtime. A child composes from the hub's declared
-    /// prompt, not the parent's projected one: it inherits no standing
-    /// instructions and no memory (Go `InheritedContext`'s false-by-default).
-    pub fn new(workspace_root: &str, model_ref: &str, system_prompt: &str) -> Arc<Self> {
+    /// Builds the seam for one runtime over the launch's live-run table, so the
+    /// runs a reader is told about outlive the runtime that started them. A child
+    /// composes from the hub's declared prompt, not the parent's projected one: it
+    /// inherits no standing instructions and no memory (Go `InheritedContext`).
+    pub fn new(
+        workspace_root: &str,
+        model_ref: &str,
+        system_prompt: &str,
+        runs: Arc<SubagentRunTable>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             workspace_root: workspace_root.to_owned(),
             model_ref: model_ref.to_owned(),
             system_prompt: system_prompt.to_owned(),
             runtime: RwLock::new(None),
-            running: Mutex::new(HashSet::new()),
+            runs,
         })
     }
 
@@ -117,6 +180,14 @@ impl HubDelegation {
             .ok_or_else(|| DelegationError::ChildSetup {
                 detail: "the delegation seam is bound to no runtime".to_owned(),
             })
+    }
+
+    /// The runtime a record reader may list, and `None` where there is no state
+    /// root to list: Go's nil `*SubagentStore` answers an empty listing rather
+    /// than an error, because a frontend polls these reads (`subagent_view.go:126`).
+    fn stored_runtime(&self) -> Option<ChildRuntime> {
+        let runtime = self.runtime.read().expect("runtime lock").clone()?;
+        (!self.session_dir(&runtime).as_os_str().is_empty()).then_some(runtime)
     }
 
     /// The workspace's session directory, read live because a session move
@@ -156,25 +227,26 @@ impl HubDelegation {
         }
     }
 
-    /// Mints a reference, marks it running and writes the `running` record. A
-    /// reference this process holds, or whose file already exists, loses the race
-    /// and is retried.
+    /// Mints a reference, claims it for the child's conversation and writes the
+    /// `running` record. A reference this process holds, or whose file already
+    /// exists, loses the race and is retried (Go `PrepareFresh`'s `lock`).
     fn begin(
         &self,
         runtime: &ChildRuntime,
         lineage: &Lineage,
         spec: &RunSpec,
         identity: &ToolIdentity,
+        session: &Arc<Session>,
     ) -> Result<InFlight<'_>, DelegationError> {
         let dir = self.records_dir(runtime);
         std::fs::create_dir_all(&dir).map_err(|err| DelegationError::RecordWriteFailed {
             detail: format!("create {}: {err}", dir.display()),
         })?;
-        let mut held = self.running.lock().expect("running lock");
+        let mut held = self.runs.guard();
         for _ in 0..REF_MINT_ATTEMPTS {
             let reference = new_reference();
             let path = self.meta_path(runtime, &reference);
-            if held.contains(&reference) || path.exists() {
+            if held.contains_key(&reference) || path.exists() {
                 continue;
             }
             let body = gojson_meta(&self.fresh_meta(
@@ -186,7 +258,12 @@ impl HubDelegation {
             ))?;
             match write_new(&path, &body) {
                 Ok(()) => {
-                    held.insert(reference.clone());
+                    held.insert(
+                        reference.clone(),
+                        LiveRun {
+                            session: session.clone(),
+                        },
+                    );
                     return Ok(InFlight {
                         delegation: self,
                         reference,
@@ -486,15 +563,12 @@ impl HubDelegation {
     }
 
     fn held(&self, reference: &str) -> bool {
-        self.running
-            .lock()
-            .expect("running lock")
-            .contains(reference)
+        self.runs.holds(reference)
     }
 }
 
-/// A running child: it owns the reference until the run settles, so the record
-/// is released on every exit path (Go `defer release()`).
+/// A running child: it owns the reference and its conversation until the run
+/// settles, so both are released on every exit path (Go `defer release()`).
 struct InFlight<'a> {
     delegation: &'a HubDelegation,
     reference: String,
@@ -564,9 +638,7 @@ impl InFlight<'_> {
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        if let Ok(mut held) = self.delegation.running.lock() {
-            held.remove(&self.reference);
-        }
+        self.delegation.runs.release(&self.reference);
     }
 }
 
@@ -758,7 +830,7 @@ impl DelegationRunner for HubDelegation {
         // can never exist (Go `EphemeralSubagentRun`).
         let archived = self.persisting(&runtime, &lineage);
         let reference = if archived {
-            Some(self.begin(&runtime, &lineage, spec, &identity)?)
+            Some(self.begin(&runtime, &lineage, spec, &identity, &session)?)
         } else {
             None
         };
@@ -846,6 +918,142 @@ impl SubagentResultStore for HubDelegation {
             });
         }
         self.archived_answer(&runtime, reference, parent, workspace_root)
+    }
+}
+
+impl HubDelegation {
+    /// One record as the run view sees it (Go `infoOf`): the stored fields, with the
+    /// single correction the live table decides.
+    fn run_of(&self, meta: &SubagentMeta, reference: &str) -> SubagentRun {
+        SubagentRun {
+            reference: reference.to_owned(),
+            name: meta.name.clone(),
+            kind: meta.kind.clone(),
+            model: meta.model.clone(),
+            effort: meta.effort.clone(),
+            state: run_state_of(meta.status.as_str(), self.runs.holds(reference)),
+            parent_session: meta.parent_session.clone(),
+            parent_workspace: meta.workspace_root.clone(),
+            parent_turn: meta.parent_turn.clone(),
+            parent_call: meta.parent_tool_call_id.clone(),
+            started_at_ms: meta.created_at.get().timestamp_millis(),
+            updated_at_ms: meta.updated_at.get().timestamp_millis(),
+        }
+    }
+}
+
+/// The live-run reader the frontends poll (Go `SubagentStore`'s `Runs`, `LiveRuns`
+/// and `Transcript`). Every answer is scoped to the calling session and workspace
+/// before any row is built, and a runtime with no state root says "nothing ran"
+/// rather than "the store is broken".
+impl SubagentRunRegistry for HubDelegation {
+    /// Go `Runs` (`subagent_view.go:124-146`): the durable listing of what this
+    /// conversation spawned, so the row survives the process that wrote it.
+    fn runs(
+        &self,
+        parent_session: &str,
+        workspace_root: &str,
+    ) -> Result<Vec<SubagentRun>, DelegationError> {
+        let parent = parent_session.trim();
+        if parent.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(runtime) = self.stored_runtime() else {
+            return Ok(Vec::new());
+        };
+        let artifacts = list_subagents_by_parent(&self.session_dir(&runtime), parent)
+            .map_err(|_| DelegationError::StoreUnavailable)?;
+        let rows = artifacts
+            .iter()
+            .map(|artifact| self.run_of(&artifact.meta, &artifact.r#ref))
+            .collect::<Vec<_>>();
+        Ok(listed_runs(parent, workspace_root, &rows))
+    }
+
+    /// Go `LiveRuns` (`subagent_view.go:148-178`): only what this process holds, one
+    /// record read each — so a poll costs what is running, not what ever ran.
+    fn live_runs(
+        &self,
+        parent_session: &str,
+        workspace_root: &str,
+    ) -> Result<Vec<SubagentRun>, DelegationError> {
+        let parent = parent_session.trim();
+        let references = self.runs.references();
+        if parent.is_empty() || references.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(runtime) = self.stored_runtime() else {
+            return Ok(Vec::new());
+        };
+        let mut rows = Vec::with_capacity(references.len());
+        for reference in references {
+            match self.load_meta(&runtime, &reference) {
+                Ok(meta) => rows.push(self.run_of(&meta, &reference)),
+                // A record a cleanup took while its thread still ran answers no row;
+                // any other failure is the reader's to see (Go skips `os.ErrNotExist`).
+                Err(DelegationError::NotFound { .. }) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(listed_runs(parent, workspace_root, &rows))
+    }
+
+    /// Go `Transcript` (`subagent_view.go:180-215`): ownership first, then the page —
+    /// from the child's live conversation while this process writes it, from the
+    /// archived transcript once it does not.
+    fn transcript(
+        &self,
+        reference: &str,
+        parent_session: &str,
+        workspace_root: &str,
+        after: i64,
+        limit: i64,
+    ) -> Result<SubagentRunTranscript, DelegationError> {
+        let reference = reference.trim();
+        if !valid_subagent_ref(reference) {
+            return Err(DelegationError::NotFound {
+                reference: reference.to_owned(),
+            });
+        }
+        let Some(runtime) = self.stored_runtime() else {
+            return Err(DelegationError::NotFound {
+                reference: reference.to_owned(),
+            });
+        };
+        let meta = self.load_meta(&runtime, reference)?;
+        let session_dir = self.session_dir(&runtime);
+        self.check_owner(
+            reference,
+            &meta,
+            parent_session,
+            workspace_root,
+            &session_dir,
+        )?;
+        let (after, limit) = transcript_window(after, limit);
+        let end = (after as i64).saturating_add(limit as i64);
+        let run = self.run_of(&meta, reference);
+        let (total, messages, live) = match self.runs.session(reference) {
+            Some(session) => (
+                session.len(),
+                session.message_range(after as i64, end),
+                transcript_is_live(meta.status.as_str(), true),
+            ),
+            None => {
+                let archived =
+                    load_session(&self.transcript_path(&runtime, reference).to_string_lossy())
+                        .map_err(|_| DelegationError::TranscriptUnreadable {
+                            reference: reference.to_owned(),
+                        })?;
+                (
+                    archived.len(),
+                    archived.message_range(after as i64, end),
+                    false,
+                )
+            }
+        };
+        Ok(SubagentRunTranscript::page(
+            run, after, total, live, messages,
+        ))
     }
 }
 

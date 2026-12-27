@@ -428,6 +428,7 @@ pub struct HostProviderSpec {
     dial: Option<Arc<crate::mcp_dial::McpDial>>,
     extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
     jobs: reasonix_session::seams::JobTablePort,
+    subagent_runs: Arc<reasonix_session::delegation::SubagentRunTable>,
 }
 
 impl HostProviderSpec {
@@ -437,6 +438,7 @@ impl HostProviderSpec {
         dial: Option<Arc<crate::mcp_dial::McpDial>>,
         extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
         jobs: reasonix_session::seams::JobTablePort,
+        subagent_runs: Arc<reasonix_session::delegation::SubagentRunTable>,
     ) -> Self {
         Self {
             cwd,
@@ -444,6 +446,7 @@ impl HostProviderSpec {
             dial,
             extensions,
             jobs,
+            subagent_runs,
         }
     }
 
@@ -471,6 +474,7 @@ impl HostProviderSpec {
         // The replacement adopts the launch's table, never a fresh one: a job
         // this runtime started has to answer after the switch.
         crate::jobs::publish_jobs(&mut spec, &self.jobs);
+        crate::subagents::publish_subagent_runs(&mut spec, &self.subagent_runs);
         Some(spec)
     }
 }
@@ -492,6 +496,22 @@ impl reasonix_session::seams::ProviderSpecResolver for HostProviderSpec {
 /// Phases whose machines land with later slices still emit their line: the
 /// startup log is the observable boot sequence, and a missing line would
 /// desync a reader watching for the frozen order.
+/// Takes the launch-span state once and publishes it onto the first runtime spec:
+/// the job table (Go `boot.Options.Jobs`, adopted by every later build) and the live
+/// sub-agent runs. Both handles go to the provider resolver so a re-resolve hands on
+/// the same tables rather than a second pair.
+fn publish_launch_state(
+    spec: &mut reasonix_session::hub::RuntimeSpec,
+) -> (
+    reasonix_session::seams::JobTablePort,
+    Arc<reasonix_session::delegation::SubagentRunTable>,
+) {
+    let jobs = reasonix_session::seams::JobTablePort::host_table();
+    crate::jobs::publish_jobs(spec, &jobs);
+    let subagent_runs = crate::subagents::take_launch_table(spec);
+    (jobs, subagent_runs)
+}
+
 pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     let on_phase = &opts.on_phase;
     let on_log = &opts.on_log;
@@ -571,11 +591,9 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
             .map(Arc::new);
     publish_extension_runtimes(&mut spec, extensions.as_deref());
     let peers = crate::peers::publish_peers_at_launch(&mut spec, &config, on_log.as_ref());
-    // One table for the whole launch (Go `boot.Options.Jobs`, set once and
-    // adopted by every later build), taken here so the resolver hands the same
-    // handle rather than a second one.
-    let jobs = reasonix_session::seams::JobTablePort::host_table();
-    crate::jobs::publish_jobs(&mut spec, &jobs);
+    // One span for the state that outlives the runtime which started it: a job or a
+    // child is still running after a switch or a rebind.
+    let (jobs, subagent_runs) = publish_launch_state(&mut spec);
     let legacy_rescue = Arc::new(crate::legacy_rescue::LegacyRescue::for_launch());
     let hub = Arc::new(Hub::with_options(
         hub_paths,
@@ -593,6 +611,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         Some(dial),
         extensions.clone(),
         jobs,
+        subagent_runs,
     )));
     on_phase("hub");
 

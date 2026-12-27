@@ -302,6 +302,9 @@ pub struct TurnController {
     /// The host's job table (Go `Controller.jobs`), installed by the open
     /// machine from the spec so a replacement adopts the table it was built on.
     jobs: Mutex<crate::seams::JobTablePort>,
+    /// The run reader behind `subagent_runs` (Go `Controller.subagents`),
+    /// installed by the open machine beside the delegation seam it is bound to.
+    subagent_runs: Mutex<crate::seams::SubagentRunPort>,
 }
 
 /// The context-window machine one launch carries (Go: the `window()` the
@@ -474,6 +477,7 @@ impl TurnController {
             legacy_listings: Arc::new(Mutex::new(None)),
             commit_draft: Arc::new(Mutex::new(None)),
             jobs: Mutex::new(crate::seams::JobTablePort::default()),
+            subagent_runs: Mutex::new(crate::seams::SubagentRunPort::default()),
             git,
         });
         ctrl.agent
@@ -588,6 +592,21 @@ impl TurnController {
     /// `request_cancel_for_session`, `processes_for_session`) answer off it.
     pub fn job_table(&self) -> Option<Arc<reasonix_tools::builtin::jobs::Manager>> {
         self.jobs.lock().expect("job table lock").get()
+    }
+
+    /// Installs the live-run reader (Go `Controller.subagents`) so a frontend
+    /// reaching the controller gets the same runs the cards wrote.
+    pub fn bind_subagent_runs(&self, runs: crate::seams::SubagentRunPort) {
+        *self.subagent_runs.lock().expect("run registry lock") = runs;
+    }
+
+    /// The run registry, `None` while no delegation seam is bound. Go's controller
+    /// answers an unbound reader with an empty listing (`subagent_view.go:19`);
+    /// here the absence is the caller's to report, never as "spawned nothing".
+    pub fn subagent_runs(
+        &self,
+    ) -> Option<Arc<dyn reasonix_tools::builtin::delegate::SubagentRunRegistry>> {
+        self.subagent_runs.lock().expect("run registry lock").get()
     }
 
     /// The canonical task list (Go `Controller.Todos` = the agent's

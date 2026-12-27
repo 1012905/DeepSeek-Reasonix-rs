@@ -166,6 +166,7 @@ async fn a_replacement_runtime_adopts_the_rows_the_first_one_started() {
         None,
         None,
         jobs.clone(),
+        Arc::new(reasonix_session::delegation::SubagentRunTable::default()),
     )));
 
     let before = open(&hub, &hosts, "first");
