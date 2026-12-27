@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use reasonix_provider::ProxyEndpoint;
 use reasonix_provider::diagnose::{
-    LAYER_DEADLINE, Probe, ProbeAdviceCode, ProbeClock, ProbeCode, ProbeFailure, ProbeParam,
-    ProbePath, ProbeRequest, ProbeStep, ProxyDecision, SystemClock, SystemPath, Target, diagnose,
+    Diagnosis, LAYER_DEADLINE, Probe, ProbeAdviceCode, ProbeClock, ProbeCode, ProbeFailure,
+    ProbeParam, ProbePath, ProbeRequest, ProbeStep, ProxyDecision, SystemClock, SystemPath, Target,
+    diagnose, diagnose_network, diagnose_report,
 };
 
 /// Answers every layer the scripted way and records the order it was asked in.
@@ -637,6 +638,8 @@ fn the_identities_are_the_strings_the_shell_already_keys() {
             ProbeCode::ConnectFailed,
             ProbeCode::ConnectOk,
             ProbeCode::TlsOk,
+            ProbeCode::ConfigUnreadable,
+            ProbeCode::NoProvider,
         ]),
         BTreeSet::from_iter(
             [
@@ -648,6 +651,8 @@ fn the_identities_are_the_strings_the_shell_already_keys() {
                 "net.connect.failed",
                 "net.connect.ok",
                 "net.tls.ok",
+                "net.config.unreadable",
+                "net.no_provider",
             ]
             .map(str::to_owned)
         )
@@ -742,4 +747,142 @@ async fn the_real_seam_hands_shakes_and_reports_a_status() {
         probes.iter().any(|p| p.code == Some(ProbeCode::TlsOk)),
         "a live handshake produced no status row: {probes:?}"
     );
+}
+
+fn probing(endpoint: &str, proxy: ProxyDecision) -> Diagnosis<'_> {
+    Diagnosis::Walk { endpoint, proxy }
+}
+
+/// Go: `serve/network.go:42` writes `{"probes": …}` and `sse_network.ts:14` reads
+/// only that key, so the envelope is part of the shape, not the route's business.
+#[tokio::test]
+async fn the_answer_is_the_object_the_shell_parses() {
+    let answer = diagnose_report(
+        &probing("https://example.com", ProxyDecision::Direct),
+        &Script::new(),
+        &Ticks::every(7),
+    )
+    .await;
+    let object = serde_json::to_value(&answer)
+        .expect("a serializable answer")
+        .as_object()
+        .expect("an object answer")
+        .clone();
+    let keys: BTreeSet<String> = object.keys().cloned().collect();
+    assert_eq!(keys, BTreeSet::from(["probes".to_owned()]));
+    let rows = object["probes"].as_array().expect("probes is an array");
+    assert_eq!(rows.len(), 4, "one row per layer reached");
+    for row in rows {
+        for key in row.as_object().expect("a row object").keys() {
+            assert!(
+                KNOWN.iter().any(|known| known == key),
+                "a key the shell cannot read: {key}"
+            );
+        }
+    }
+}
+
+/// Go: `control/network.go:100` — with no endpoint there is nothing to reach, and
+/// that is the whole answer rather than a probe failure.
+#[tokio::test]
+async fn a_missing_provider_probes_nothing_and_says_so() {
+    let script = Script::new();
+    let answer = diagnose_report(&Diagnosis::NoProvider, &script, &Ticks::every(7)).await;
+    assert_eq!(steps(&answer.probes), ["proxy"]);
+    let row = &answer.probes[0];
+    assert!(!row.ok, "{row:?} must not read as a passed layer");
+    assert_eq!(row.code, Some(ProbeCode::NoProvider));
+    assert_eq!(row.detail, "没有配置 provider，没有可以测的目标");
+    assert!(
+        script.asked().is_empty(),
+        "a walk that never ran asked the seam"
+    );
+    assert!(
+        !field_names(row).contains("params"),
+        "Go sets no params here: {row:?}"
+    );
+}
+
+/// Go: `control/network.go:95` — the settings read failed, so the row carries the
+/// read error the caller knows and the shell needs to word it.
+#[tokio::test]
+async fn an_unreadable_config_carries_the_read_failure_as_a_param() {
+    let script = Script::new();
+    let answer = diagnose_report(
+        &Diagnosis::ConfigUnreadable {
+            detail: "permission denied on settings.toml",
+        },
+        &script,
+        &Ticks::every(7),
+    )
+    .await;
+    assert_eq!(steps(&answer.probes), ["proxy"]);
+    let row = &answer.probes[0];
+    assert_eq!(row.code, Some(ProbeCode::ConfigUnreadable));
+    assert_eq!(row.detail, "读不到配置：permission denied on settings.toml");
+    assert_eq!(
+        params(row).get("error"),
+        Some(&text("permission denied on settings.toml"))
+    );
+    assert!(
+        script.asked().is_empty(),
+        "a walk that never ran asked the seam"
+    );
+}
+
+/// The pair production runs on. Each arm settles before the first OS fact, so the
+/// real seam is reached and never asked — no resolver, no dial, no endpoint.
+#[tokio::test]
+async fn the_production_entry_answers_without_asking_the_os_anything() {
+    let blocked = diagnose_network(&Diagnosis::NoProvider).await;
+    let scripted = diagnose_report(&Diagnosis::NoProvider, &Script::new(), &Ticks::every(7)).await;
+    assert_eq!(blocked.probes, scripted.probes);
+
+    let invalid = diagnose_network(&probing(
+        "https://example.com",
+        ProxyDecision::Invalid {
+            detail: "the proxy port is not a number".to_owned(),
+        },
+    ))
+    .await;
+    assert_eq!(steps(&invalid.probes), ["proxy"]);
+    assert_eq!(
+        invalid.probes[0].advice_code,
+        Some(ProbeAdviceCode::ProxyInvalid)
+    );
+
+    let unreadable = diagnose_network(&probing("not a url", ProxyDecision::Direct)).await;
+    assert_eq!(
+        codes(&unreadable.probes),
+        vec![Some(ProbeCode::DnsUnreadable)]
+    );
+    assert_eq!(unreadable.probes[0].duration_ms, 0);
+}
+
+/// What the rows lose today: `ProbeFailure` names a refusal, an expired deadline
+/// and an unbuildable trust set apart, and every connect failure still reaches the
+/// shell as `net.connect.failed` — the key table words no finer. Pinned so that
+/// splitting them is a decision with a shell change attached, not silent drift.
+#[tokio::test]
+async fn a_refusal_and_an_expired_dial_share_one_connect_identity() {
+    let refused = run(
+        &Script::new().connect_fails("refused"),
+        &direct("https://example.com"),
+    )
+    .await;
+    let expired = run(
+        &Script::new().connect_fails("deadline"),
+        &direct("https://example.com"),
+    )
+    .await;
+    assert_eq!(codes(&refused), codes(&expired));
+    assert_eq!(refused[2].code, Some(ProbeCode::ConnectFailed));
+
+    let hung = run(
+        &Script::new().head_fails("deadline"),
+        &direct("https://example.com"),
+    )
+    .await;
+    assert_eq!(hung[3].code, None, "Go hands back no handshake code either");
+    assert_eq!(hung[3].advice_code, None);
 }

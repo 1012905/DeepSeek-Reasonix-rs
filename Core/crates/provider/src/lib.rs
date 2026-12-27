@@ -30,8 +30,9 @@ pub use client::{ChunkStream, Client};
 pub use completion::{CompletionResponse, decode_completion};
 pub use config::{ClientConfig, DEFAULT_STREAM_IDLE_TIMEOUT, MAX_IDLE_TIMEOUT_SECONDS};
 pub use diagnose::{
-    LAYER_DEADLINE, Probe, ProbeAdviceCode, ProbeClock, ProbeCode, ProbeFailure, ProbeParam,
-    ProbePath, ProbeRequest, ProbeStep, ProxyDecision, SystemClock, SystemPath, Target, diagnose,
+    DiagnoseReport, Diagnosis, LAYER_DEADLINE, Probe, ProbeAdviceCode, ProbeClock, ProbeCode,
+    ProbeFailure, ProbeParam, ProbePath, ProbeRequest, ProbeStep, ProxyDecision, SystemClock,
+    SystemPath, Target, diagnose, diagnose_network, diagnose_report,
 };
 pub use error::{
     ProviderError, STREAM_INTERRUPT_CONNECTION_RESET, STREAM_INTERRUPT_IDLE_TIMEOUT,
