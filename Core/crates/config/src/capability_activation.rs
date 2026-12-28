@@ -17,6 +17,7 @@ use reasonix_core::{filelock, fileutil};
 use reasonix_contract::skill_name::skill_name_key;
 
 use crate::paths::{clean_path, reasonix_home_dir};
+use crate::plugin::{PluginEntry, PluginSource};
 use crate::project_grants::path_fingerprint;
 
 /// The record under the Reasonix home.
@@ -261,7 +262,7 @@ impl ActivationStore {
         root: &str,
     ) -> Result<ActivationDecision, ActivationError> {
         let file = self.load()?;
-        Ok(match deciding_row(&file.overrides, &want, root) {
+        Ok(match deciding_row(&file.overrides, &want, root, false) {
             Some(row) => {
                 if row.enabled {
                     ActivationDecision::Enabled
@@ -341,66 +342,93 @@ impl ActivationStore {
         Ok(self.skill_resolver_for(root)?.scope(name))
     }
 
-    /// Whether one MCP server is on in `root`; `declared` is what its own
-    /// declaration asks for when nothing overrides it.
-    pub fn mcp_enabled(
-        &self,
-        name: &str,
-        root: &str,
-        declared: bool,
-    ) -> Result<bool, ActivationError> {
-        Ok(self
-            .mcp_decision(name, root)?
-            .decide(declared))
-    }
-
-    /// The verdict governing `name` in `root`, or `Undecided` when no row does.
-    /// A caller that has to put the prior state back needs this rather than a
-    /// bool: an absent row and an explicit `false` are different rollbacks.
+    /// The verdict governing `entry` in `root`, and whether it may start while
+    /// undecided (Go `ServerDecision`). A repository-declared server answers
+    /// `false` there: a clone chose its command, so nobody has agreed to it yet.
     pub fn mcp_decision(
         &self,
-        name: &str,
+        entry: &PluginEntry,
         root: &str,
-    ) -> Result<ActivationDecision, ActivationError> {
+    ) -> Result<(ActivationDecision, bool), ActivationError> {
+        let pinned = mcp_identity(entry).0;
         let file = self.load()?;
-        Ok(match deciding_row(&file.overrides, &mcp_probe(name), root) {
-            Some(row) if row.enabled => ActivationDecision::Enabled,
-            Some(_) => ActivationDecision::Disabled,
-            None => ActivationDecision::Undecided,
+        let row = deciding_row(&file.overrides, &mcp_override_for(entry, root, ActivationScope::Global), root, pinned);
+        Ok(match row {
+            Some(row) if row.enabled => (ActivationDecision::Enabled, declared_default_on(entry)),
+            Some(_) => (ActivationDecision::Disabled, declared_default_on(entry)),
+            None => (ActivationDecision::Undecided, declared_default_on(entry)),
         })
     }
 
-    /// Records a durable MCP decision for `name` at `scope`.
+    /// Whether one MCP server is on in `root`, resolving its declaration only
+    /// when no durable row answers for it (Go `IsEnabled`).
+    pub fn mcp_enabled(&self, entry: &PluginEntry, root: &str) -> Result<bool, ActivationError> {
+        let (decision, default_on) = self.mcp_decision(entry, root)?;
+        Ok(match decision {
+            ActivationDecision::Enabled => true,
+            ActivationDecision::Disabled => false,
+            ActivationDecision::Undecided => default_on,
+        })
+    }
+
+    /// A server that is off without the user having turned it off (Go
+    /// `AwaitingDecision`): a surface that cannot tell those apart reports a
+    /// project's MCP as simply missing.
+    pub fn mcp_awaiting_decision(&self, entry: &PluginEntry, root: &str) -> bool {
+        match self.mcp_decision(entry, root) {
+            Ok((ActivationDecision::Undecided, default_on)) => !default_on,
+            Err(_) => !declared_default_on(entry),
+            Ok(_) => false,
+        }
+    }
+
+    /// Records a durable MCP decision for `entry` at `scope`.
     pub fn set_mcp_enabled(
         &self,
-        name: &str,
+        entry: &PluginEntry,
         root: &str,
         scope: ActivationScope,
         enabled: bool,
     ) -> Result<(), ActivationError> {
-        let mut override_ = mcp_override_for(name, root, scope);
+        let mut override_ = mcp_override_for(entry, root, scope);
         override_.enabled = enabled;
         self.set_override(override_)
     }
 
-    /// Removes `name`'s MCP decision at `scope`, restoring what it inherits.
+    /// Removes `entry`'s MCP decision at `scope`, restoring what it inherits.
     pub fn clear_mcp(
         &self,
-        name: &str,
+        entry: &PluginEntry,
         root: &str,
         scope: ActivationScope,
     ) -> Result<(), ActivationError> {
-        self.clear_override(mcp_override_for(name, root, scope))
+        let override_ = mcp_override_for(entry, root, scope);
+        self.clear_override(override_)
     }
 
-    /// Where the MCP decision currently governing `name` in `root` lives.
+    /// Drops `entry`'s rows at both layers. Uninstall uses this: a row left
+    /// behind would silently govern a same-named server installed later.
+    pub fn clear_mcp_everywhere(
+        &self,
+        entry: &PluginEntry,
+        root: &str,
+    ) -> Result<(), ActivationError> {
+        self.clear_mcp(entry, root, ActivationScope::Global)?;
+        self.clear_mcp(entry, root, ActivationScope::Project)
+    }
+
+    /// Where the MCP decision currently governing `entry` in `root` lives.
     pub fn mcp_override_scope(
         &self,
-        name: &str,
+        entry: &PluginEntry,
         root: &str,
     ) -> Result<Option<ActivationScope>, ActivationError> {
+        let pinned = mcp_identity(entry).0;
         let file = self.load()?;
-        Ok(deciding_row(&file.overrides, &mcp_probe(name), root).map(|row| row.scope))
+        Ok(
+            deciding_row(&file.overrides, &mcp_override_for(entry, root, ActivationScope::Global), root, pinned)
+                .map(|row| row.scope),
+        )
     }
 
     /// One locked read-modify-write transaction.
@@ -588,27 +616,49 @@ pub fn skill_override_for(name: &str, root: &str, scope: ActivationScope) -> Act
     )
 }
 
-/// The override identity for an MCP server `name` at `scope`. A server is named
-/// exactly as declared, so unlike a skill the name needs no key folding.
-pub fn mcp_override_for(name: &str, root: &str, scope: ActivationScope) -> ActivationOverride {
+/// The fixed part of a server's override identity (Go `mcpIdentity`): whether the
+/// row is pinned to one project, then the source and owner that keep two
+/// same-named servers apart.
+fn mcp_identity(entry: &PluginEntry) -> (bool, String, String) {
+    let source = entry.source.as_str().trim().to_owned();
+    if entry.source == PluginSource::PluginPackage {
+        return (false, source.clone(), source);
+    }
+    // A declaration that arrives with the workspace is pinned to it: a global row
+    // would reach another project's same-named server. Unknown provenance counts
+    // as repository-declared, because the source survives only a merge that ran.
+    let pinned = entry.source.is_project_scoped()
+        || source.is_empty()
+        || source == "workspace_config"
+        || source == "project"
+        || source == ".mcp.json";
+    (pinned, source, String::new())
+}
+
+/// What a server does when the store holds no row for it (Go `DeclaredDefaultOn`).
+/// A repository-declared server is off, so an error fallback must not read
+/// `auto_start` and re-enable exactly the servers the gate exists for.
+pub fn declared_default_on(entry: &PluginEntry) -> bool {
+    !mcp_identity(entry).0 && entry.auto_start.unwrap_or(true)
+}
+
+/// The override identity for one MCP server at `scope`. A server declared by the
+/// repository is pinned to its project whatever was asked for, and carries its
+/// source so two packages exposing one short name stay apart.
+pub fn mcp_override_for(entry: &PluginEntry, root: &str, scope: ActivationScope) -> ActivationOverride {
+    let (pinned, source, owner) = mcp_identity(entry);
+    let scope = if pinned { ActivationScope::Project } else { scope };
     place_project_row(
         ActivationOverride {
             kind: CapabilityKind::Mcp,
             scope,
-            name: name.trim().to_owned(),
+            source,
+            owner,
+            name: entry.name.trim().to_owned(),
             ..Default::default()
         },
         root,
     )
-}
-
-/// The probe that finds whichever row governs `name`, project layer first.
-fn mcp_probe(name: &str) -> ActivationOverride {
-    ActivationOverride {
-        kind: CapabilityKind::Mcp,
-        name: name.trim().to_owned(),
-        ..Default::default()
-    }
 }
 
 /// Files a project row under `root`, falling back to the global layer when
@@ -824,6 +874,7 @@ fn deciding_row(
     rows: &[ActivationOverride],
     want: &ActivationOverride,
     root: &str,
+    project_only: bool,
 ) -> Option<ActivationOverride> {
     let want = normalize_override(want.clone());
     for key in project_keys(root) {
@@ -836,6 +887,11 @@ fn deciding_row(
         if let Some(row) = rows.iter().find(|row| override_key(row) == probe_key) {
             return Some(row.clone());
         }
+    }
+    // A row pinned to its project never inherits the user's global verdict: that
+    // would let one enable govern a same-named server in every workspace.
+    if project_only {
+        return None;
     }
     let probe = ActivationOverride {
         scope: ActivationScope::Global,
@@ -854,7 +910,7 @@ fn resolve_in(
     root: &str,
     declared: bool,
 ) -> bool {
-    deciding_row(rows, &want, root)
+    deciding_row(rows, &want, root, false)
         .map(|row| row.enabled)
         .unwrap_or(declared)
 }

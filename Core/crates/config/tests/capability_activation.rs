@@ -4,10 +4,11 @@
 use std::path::Path;
 
 use reasonix_config::capability_activation::{
-    ActivationDecision, ActivationError, ActivationFile, ActivationOverride, ActivationScope,
+    ActivationDecision, ActivationError, ActivationFile, ActivationScope,
     ActivationStore, CapabilityKind, FILE_NAME, PATH_PREFIX, REPO_PREFIX, mcp_override_for,
     project_key, skill_override_for,
 };
+use reasonix_config::plugin::{PluginEntry, PluginSource};
 use reasonix_config::project_grants::path_fingerprint;
 
 /// Renders one record the way the store writes it, so a read is tested against
@@ -302,21 +303,24 @@ fn switches_lists_the_names_discovery_cannot_ask_for() {
     assert_eq!(on, vec!["on-one".to_owned()]);
 }
 
-// ---------------------------------------------------------------------------
-// CONFIG-027: the MCP arm of the same store. A server switch is a `kind: mcp`
-// row, so it must resolve, persist and clear exactly the way a skill row does.
-// ---------------------------------------------------------------------------
+/// One server declaration, named as the store will key it.
+fn server(name: &str, source: PluginSource, auto_start: Option<bool>) -> PluginEntry {
+    PluginEntry {
+        name: name.to_owned(),
+        source,
+        auto_start,
+        ..Default::default()
+    }
+}
 
 #[test]
-fn an_mcp_row_is_written_as_the_mcp_kind_and_read_back() {
+fn an_mcp_row_is_written_with_its_source_and_read_back() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir()
-        .expect("cwd")
-        .to_string_lossy()
-        .into_owned();
+    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
     let store = ActivationStore::new(home.path());
+    let entry = server("demo", PluginSource::UserConfig, None);
     store
-        .set_mcp_enabled("demo", &root, ActivationScope::Global, false)
+        .set_mcp_enabled(&entry, &root, ActivationScope::Global, false)
         .expect("switch off");
 
     let on_disk = std::fs::read_to_string(home.path().join(FILE_NAME)).expect("file");
@@ -324,36 +328,35 @@ fn an_mcp_row_is_written_as_the_mcp_kind_and_read_back() {
         on_disk.contains("\"kind\": \"mcp\""),
         "the row must not be filed as a skill: {on_disk}"
     );
-    assert!(!store.mcp_enabled("demo", &root, true).expect("read"));
+    assert!(
+        on_disk.contains("\"source\": \"user_config\""),
+        "the row names the source it governs: {on_disk}"
+    );
+    assert!(!store.mcp_enabled(&entry, &root).expect("read"));
     assert_eq!(
-        store.mcp_override_scope("demo", &root).expect("scope"),
+        store.mcp_override_scope(&entry, &root).expect("scope"),
         Some(ActivationScope::Global)
     );
 }
 
 #[test]
-fn an_mcp_project_row_beats_the_global_row_then_the_declared_default() {
+fn an_mcp_project_row_beats_the_global_row() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir()
-        .expect("cwd")
-        .to_string_lossy()
-        .into_owned();
-    let key = project_key(&root);
-    write_rows(
-        home.path(),
-        2,
-        &[
-            ("mcp", "global", "", true),
-            ("mcp", "project", &key, false),
-        ],
-    );
+    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
     let store = ActivationStore::new(home.path());
+    let entry = server("review", PluginSource::UserConfig, None);
+    store
+        .set_mcp_enabled(&entry, &root, ActivationScope::Global, true)
+        .expect("global on");
+    store
+        .set_mcp_enabled(&entry, &root, ActivationScope::Project, false)
+        .expect("project off");
     assert!(
-        !store.mcp_enabled("review", &root, true).expect("read"),
+        !store.mcp_enabled(&entry, &root).expect("read"),
         "the project exception governs this workspace"
     );
     assert_eq!(
-        store.mcp_override_scope("review", &root).expect("scope"),
+        store.mcp_override_scope(&entry, &root).expect("scope"),
         Some(ActivationScope::Project)
     );
 }
@@ -361,64 +364,118 @@ fn an_mcp_project_row_beats_the_global_row_then_the_declared_default() {
 #[test]
 fn clearing_an_mcp_row_makes_the_server_inherit_again() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir()
-        .expect("cwd")
-        .to_string_lossy()
-        .into_owned();
+    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
     let store = ActivationStore::new(home.path());
+    let entry = server("demo", PluginSource::UserConfig, Some(true));
     store
-        .set_mcp_enabled("demo", &root, ActivationScope::Global, false)
+        .set_mcp_enabled(&entry, &root, ActivationScope::Global, false)
         .expect("switch off");
     store
-        .clear_mcp("demo", &root, ActivationScope::Global)
+        .clear_mcp(&entry, &root, ActivationScope::Global)
         .expect("clear");
-    assert!(store.mcp_enabled("demo", &root, true).expect("re-resolved"));
-    assert_eq!(
-        store.mcp_override_scope("demo", &root).expect("scope"),
-        None
+    assert!(store.mcp_enabled(&entry, &root).expect("re-resolved"));
+    assert_eq!(store.mcp_override_scope(&entry, &root).expect("scope"), None);
+}
+
+#[test]
+fn clearing_every_row_leaves_nothing_to_govern_a_later_install() {
+    let home = tempfile::tempdir().expect("home");
+    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let store = ActivationStore::new(home.path());
+    let entry = server("demo", PluginSource::UserConfig, None);
+    store
+        .set_mcp_enabled(&entry, &root, ActivationScope::Global, false)
+        .expect("global row");
+    store
+        .set_mcp_enabled(&entry, &root, ActivationScope::Project, true)
+        .expect("project row");
+    store.clear_mcp_everywhere(&entry, &root).expect("uninstall");
+    let on_disk = std::fs::read_to_string(home.path().join(FILE_NAME)).expect("file");
+    assert!(
+        !on_disk.contains("\"name\": \"demo\""),
+        "a leftover row would silently govern a same-named install: {on_disk}"
     );
 }
 
-/// The rollback arm Go keeps apart as `ErrSwitchNotUndone`: the caller needs the
-/// row it is about to overwrite in order to put it back, so an absent row reads
-/// as undecided rather than as `false`.
+/// Go keeps `ErrSwitchNotUndone` for a caller that has to put the prior state
+/// back: an absent row and an explicit `false` are different rollbacks, so an
+/// undecided server must not read as one the user turned off.
 #[test]
 fn an_undecided_mcp_row_reads_as_no_verdict_at_all() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir()
-        .expect("cwd")
-        .to_string_lossy()
-        .into_owned();
+    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
     let store = ActivationStore::new(home.path());
+    let entry = server("demo", PluginSource::UserConfig, None);
     assert_eq!(
-        store.mcp_decision("demo", &root).expect("decision"),
+        store.mcp_decision(&entry, &root).expect("decision").0,
         ActivationDecision::Undecided,
         "no row is not a verdict"
     );
+    assert!(
+        !store.mcp_awaiting_decision(&entry, &root),
+        "a user's own server that starts by default is not waiting on anyone"
+    );
     store
-        .set_mcp_enabled("demo", &root, ActivationScope::Project, false)
+        .set_mcp_enabled(&entry, &root, ActivationScope::Project, false)
         .expect("switch off");
-    let row: ActivationOverride = mcp_override_for("demo", &root, ActivationScope::Project);
     assert_eq!(
-        store.mcp_decision(&row.name, &root).expect("decision"),
+        store.mcp_decision(&entry, &root).expect("decision").0,
         ActivationDecision::Disabled
     );
-    assert_eq!(row.kind, CapabilityKind::Mcp);
 }
 
-/// A local install declares globally and switches the server off everywhere but
-/// here; that switch is a project row, which is what makes the scope honest.
+/// A declaration that arrives with the workspace is someone else's choice of
+/// command, so it stays off until answered here, and never inherits the user's
+/// global verdict for a same-named server.
 #[test]
-fn an_mcp_local_install_row_answers_only_its_own_workspace() {
+fn a_repository_declared_server_is_pinned_to_the_project_that_declares_it() {
     let home = tempfile::tempdir().expect("home");
     let here = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
     let store = ActivationStore::new(home.path());
-    store
-        .set_mcp_enabled("demo", &here, ActivationScope::Project, false)
-        .expect("local switch");
-    assert!(!store.mcp_enabled("demo", &here, true).expect("here"));
+    let entry = server("demo", PluginSource::ProjectMcpJson, None);
     assert!(
-        store.mcp_enabled("demo", "", true).expect("elsewhere"),
-        "a project row must not silence the server in another workspace"
+        store.mcp_awaiting_decision(&entry, &here),
+        "a cloned server is off without being switched off"
     );
+    assert!(
+        !store.mcp_enabled(&entry, &here).expect("read"),
+        "auto_start alone never starts a repository's server"
+    );
+
+    store
+        .set_mcp_enabled(&entry, &here, ActivationScope::Global, true)
+        .expect("agree for this workspace");
+    let on_disk = std::fs::read_to_string(home.path().join(FILE_NAME)).expect("file");
+    assert!(
+        on_disk.contains(&format!("\"key\": \"{}\"", project_key(&here))),
+        "a repository row is written as a project row whatever was asked for: {on_disk}"
+    );
+    assert!(store.mcp_enabled(&entry, &here).expect("read here"));
+
+    // Another workspace declaring the same name is untouched by that agreement.
+    let elsewhere = std::env::temp_dir().to_string_lossy().into_owned();
+    assert!(
+        !store.mcp_enabled(&entry, &elsewhere).expect("read there"),
+        "one workspace must not enable another clone's same-named server"
+    );
+}
+
+/// Two packages exposing one short server name are two capabilities: the row
+/// carries the owning package, so agreeing about one says nothing about the other.
+#[test]
+fn a_package_server_row_names_the_package_that_owns_it() {
+    let home = tempfile::tempdir().expect("home");
+    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let store = ActivationStore::new(home.path());
+    let first = server("demo", PluginSource::PluginPackage, None);
+    let row = mcp_override_for(&first, &root, ActivationScope::Global);
+    assert_eq!(
+        (row.source.as_str(), row.owner.as_str()),
+        ("plugin_package", "plugin_package"),
+        "a package row is keyed by the package that ships it"
+    );
+    store
+        .set_mcp_enabled(&first, &root, ActivationScope::Global, false)
+        .expect("switch off");
+    assert!(!store.mcp_enabled(&first, &root).expect("read"));
 }
