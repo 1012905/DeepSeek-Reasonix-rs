@@ -199,3 +199,36 @@ fn the_boot_armed_child_reports_both_vectors() {
         held(&tool, reasonix_core::secrets::AGENT_CHILD_ENV)
     );
 }
+
+// The collapse's oracle: a second static in the tool would not move when the
+// boot writes core's flag, and a second registry would drop a name on one
+// consumer's side only.
+#[test]
+fn the_tool_reads_the_boot_flag_and_not_a_private_copy() {
+    let was = reasonix_core::secrets::filter_subprocess_env();
+    for probe in [!was, was] {
+        reasonix_core::secrets::set_filter_subprocess_env(probe);
+        assert_eq!(
+            reasonix_tools::builtin::bash_env::filter_subprocess_env(),
+            probe,
+            "the tool's env builder answers to the armed flag"
+        );
+    }
+    reasonix_core::secrets::set_filter_subprocess_env(was);
+
+    let name = format!("REASONIX_LANE_RELAY_{}", std::process::id());
+    let env = vec![format!("{name}=value")];
+    assert!(
+        reasonix_core::secrets::filter_env(&env).contains(&env[0]),
+        "an unregistered operational name stays"
+    );
+    reasonix_tools::builtin::bash_env::register_credential_env_keys(&[name.to_lowercase()]);
+    assert!(
+        reasonix_core::secrets::filter_env(&env).is_empty(),
+        "a registration through the tool's path reaches core's registry"
+    );
+    assert!(
+        reasonix_tools::builtin::filter_env(&env).is_empty(),
+        "and the tool filters with the same one"
+    );
+}

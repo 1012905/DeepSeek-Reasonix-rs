@@ -12,7 +12,10 @@ use std::collections::BTreeMap;
 
 // The toggle and the registry live in core so one arm at boot reaches every
 // child builder; a second copy here could stay un-armed.
-pub use reasonix_core::secrets::{AGENT_CHILD_ENV, env_key_sensitive, filter_env, process_env};
+pub use reasonix_core::secrets::{
+    AGENT_CHILD_ENV, env_key_sensitive, filter_env, filter_subprocess_env, process_env,
+    register_credential_env_keys, set_filter_subprocess_env,
+};
 
 /// The environment every shell command runs in. Windows returns the process
 /// env unchanged; the login-shell PATH merge is the shellrun slice's
