@@ -308,6 +308,9 @@ const PUBLISHED_SC: &str = "Core/crates/serve/testdata/minisig/published-sc.json
 /// The asset the leg downloads for the prehash check. An entry measuring another file
 /// leaves the leg comparing a digest to bytes it never fetched.
 const BOOTSTRAP_ASSET: &str = "ReasonixStudio-windows-amd64-bootstrap.exe";
+/// The key an entry carries in place of a digest it cannot hold yet: the tag it sits
+/// under, so a marker is a self-named declaration and not a flag that outlives its cut.
+const PENDING_KEY: &str = "pending_publish";
 
 /// How the published-prehash manifest falls behind the release the line pins.
 #[derive(Debug, PartialEq, Eq)]
@@ -318,6 +321,10 @@ pub enum ScDrift {
     Stale { tag: String, asset: String },
     /// The entry is there, but a field it must carry is missing or malformed.
     Malformed { tag: String, field: &'static str },
+    /// An entry still declares its digest owed for a release this line no longer carries.
+    PendingSuperseded { tag: String },
+    /// One entry declares itself pending and carries a digest beside the declaration.
+    PendingWithDigest { tag: String },
 }
 
 impl fmt::Display for ScDrift {
@@ -336,19 +343,29 @@ impl fmt::Display for ScDrift {
                     "{PUBLISHED_SC} entry \"{tag}\" carries no usable {field}"
                 )
             }
+            ScDrift::PendingSuperseded { tag } => write!(
+                f,
+                "{PUBLISHED_SC} entry \"{tag}\" declares {PENDING_KEY} for a release this line does not carry"
+            ),
+            ScDrift::PendingWithDigest { tag } => write!(
+                f,
+                "{PUBLISHED_SC} entry \"{tag}\" declares {PENDING_KEY} beside a digest: one entry, one state"
+            ),
         }
     }
 }
 
 /// The manifest findings for one line version: an entry keyed to `studio-v<version>`,
-/// recording the asset the leg downloads and 128 lowercase hex characters. Read with no
-/// network, so the drift a live download would catch is caught in every PR instead.
+/// recording the asset the leg downloads and 128 lowercase hex characters, or declaring
+/// that digest owed. Read with no network, so the drift a live download would catch is
+/// caught in every PR instead.
 pub fn check_prehash(manifest: &str, version: &str) -> Vec<ScDrift> {
     let tag = format!("{STUDIO_TAG_PREFIX}{version}");
+    let mut drift = pending_outside_the_cut(manifest, &tag);
     let Some(entry) = json_object(manifest, &tag) else {
-        return vec![ScDrift::Absent { tag }];
+        drift.push(ScDrift::Absent { tag });
+        return drift;
     };
-    let mut drift = Vec::new();
     match json_field(&entry, "asset") {
         Some(asset) if asset == BOOTSTRAP_ASSET => {}
         Some(asset) => drift.push(ScDrift::Stale {
@@ -360,13 +377,93 @@ pub fn check_prehash(manifest: &str, version: &str) -> Vec<ScDrift> {
             field: "asset",
         }),
     }
-    if !json_field(&entry, "blake2b_512_hex").is_some_and(|hex| is_prehash_hex(&hex)) {
-        drift.push(ScDrift::Malformed {
+    let pending = declares_pending(&entry, &tag);
+    match (pending, json_field(&entry, "blake2b_512_hex")) {
+        (true, Some(_)) => drift.push(ScDrift::PendingWithDigest { tag }),
+        (true, None) => {}
+        (false, Some(hex)) if is_prehash_hex(&hex) => {}
+        (false, _) => drift.push(ScDrift::Malformed {
             tag,
             field: "blake2b_512_hex",
-        });
+        }),
     }
     drift
+}
+
+/// Whether one entry declares its digest owed for `tag`. The marker is a string naming
+/// the entry it sits under, so a boolean or a borrowed tag reads as no declaration.
+fn declares_pending(entry: &[String], tag: &str) -> bool {
+    json_field(entry, PENDING_KEY).is_some_and(|marker| marker == tag)
+}
+
+/// Entries that still declare a pending digest after the line moved past them. The cut
+/// advances at each bump, so a marker nobody replaces fails the bump that follows it.
+fn pending_outside_the_cut(manifest: &str, cut: &str) -> Vec<ScDrift> {
+    let Some(entries) = json_object(manifest, "entries") else {
+        return Vec::new();
+    };
+    entry_tags(&entries)
+        .filter(|tag| *tag != cut)
+        .filter(|tag| json_object(manifest, tag).is_some_and(|entry| declares_pending(&entry, tag)))
+        .map(|tag| ScDrift::PendingSuperseded {
+            tag: tag.to_string(),
+        })
+        .collect()
+}
+
+/// The keys of an `entries` block, taken from the lines that open an object, so no entry
+/// hides in a block the check never reads.
+fn entry_tags(entries: &[String]) -> impl Iterator<Item = &str> {
+    entries
+        .iter()
+        .filter(|line| line.ends_with('{'))
+        .filter_map(|line| quoted(line.split_once(':')?.0.trim()))
+}
+
+/// Whether the studio line is clean only because its own entry declares the digest owed.
+fn pending_acceptance(manifest: &str, version: &str) -> bool {
+    if !check_prehash(manifest, version).is_empty() {
+        return false;
+    }
+    let tag = format!("{STUDIO_TAG_PREFIX}{version}");
+    json_object(manifest, &tag).is_some_and(|entry| declares_pending(&entry, &tag))
+}
+
+/// The terminal line a pending acceptance owes: a gate that passes without naming the
+/// digest it left unwritten reads the same as a gate that never ran.
+fn owed_digest_note(version: &str) -> String {
+    format!(
+        "xtask release: {STUDIO_TAG_PREFIX}{version} is declared pending in {PUBLISHED_SC}; \
+         its blake2b_512_hex is owed after the release publishes"
+    )
+}
+
+/// The terminal lines for a check that came out clean, one per line, plus the owed digest
+/// a pending acceptance has to say out loud.
+pub fn success_reports(lines: &[Line<'_>]) -> Vec<String> {
+    let mut reports = Vec::new();
+    for line in lines {
+        let Some(version) = line.version else {
+            reports.push(format!(
+                "xtask release: line {} is not in this tree, nothing to check",
+                line.name
+            ));
+            continue;
+        };
+        reports.push(format!(
+            "xtask release: line {} OK (version {version}, {} mirrors, {NOTES_ROOT}/{}/{}.md)",
+            line.name,
+            line.mirrors.len(),
+            line.name,
+            version
+        ));
+        if let Some(manifest) = line.prehash
+            && pending_acceptance(manifest, version)
+        {
+            reports.push(owed_digest_note(version));
+        }
+    }
+    reports
 }
 
 /// A BLAKE2b-512 prehash in the form the manifest and the leg both read: 128
@@ -658,21 +755,8 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    for line in &lines {
-        let Some(version) = line.version else {
-            println!(
-                "xtask release: line {} is not in this tree, nothing to check",
-                line.name
-            );
-            continue;
-        };
-        println!(
-            "xtask release: line {} OK (version {version}, {} mirrors, {NOTES_ROOT}/{}/{}.md)",
-            line.name,
-            line.mirrors.len(),
-            line.name,
-            version
-        );
+    for report in success_reports(&lines) {
+        println!("{report}");
     }
     ExitCode::SUCCESS
 }
@@ -1034,16 +1118,243 @@ mod tests {
 
     /// A manifest in the shape the committed file writes, from `(tag, asset, digest)`.
     fn prehash(entries: &[(&str, &str, &str)]) -> String {
-        let body = entries
+        let blocks: Vec<String> = entries
             .iter()
-            .map(|(tag, asset, digest)| {
-                format!("    \"{tag}\": {{\n      \"asset\": \"{asset}\",\n      \"blake2b_512_hex\": \"{digest}\"\n    }}")
-            })
-            .collect::<Vec<_>>()
-            .join(",\n");
+            .map(|(tag, asset, digest)| entry_block(tag, asset, Some(digest), None))
+            .collect();
+        manifest_of(&blocks)
+    }
+
+    /// The manifest the entries of one release line sit in.
+    fn manifest_of(entries: &[String]) -> String {
         format!(
-            "{{\n  \"schema\": \"reasonix-published-prehash-v1\",\n  \"entries\": {{\n{body}\n  }}\n}}\n"
+            "{{\n  \"schema\": \"reasonix-published-prehash-v1\",\n  \"entries\": {{\n{}\n  }}\n}}\n",
+            entries.join(",\n")
         )
+    }
+
+    /// One entry block in each shape the reader can see: measured, declared owed, or
+    /// both. `marker` is the declaration's value, so a test can name another tag or none.
+    fn entry_block(tag: &str, asset: &str, digest: Option<&str>, marker: Option<&str>) -> String {
+        let mut fields = vec![format!("      \"asset\": \"{asset}\"")];
+        if let Some(digest) = digest {
+            fields.push(format!("      \"blake2b_512_hex\": \"{digest}\""));
+        }
+        if let Some(marker) = marker {
+            fields.push(format!("      \"{PENDING_KEY}\": \"{marker}\""));
+        }
+        format!("    \"{tag}\": {{\n{}\n    }}", fields.join(",\n"))
+    }
+
+    /// An entry that declares its own digest owed.
+    fn pending(tag: &str, asset: &str) -> String {
+        entry_block(tag, asset, None, Some(tag))
+    }
+
+    /// The whole line as `run` builds it once the identities agree.
+    fn studio_manifest<'a>(version: &'a str, notes: &'a [String], manifest: &'a str) -> Line<'a> {
+        Line {
+            prehash: Some(manifest),
+            ..studio(version, &[], notes)
+        }
+    }
+
+    #[test]
+    fn the_cut_can_declare_its_digest_owed() {
+        let manifest = manifest_of(&[pending("studio-v1.0.0-alpha.9", BOOTSTRAP_ASSET)]);
+        assert!(
+            check_prehash(&manifest, "1.0.0-alpha.9").is_empty(),
+            "the line's own release could not declare its digest owed"
+        );
+        // The declaration is the only thing keeping the digest rule off this entry.
+        let unmarked = manifest.replace(&format!("\"{PENDING_KEY}\":"), "\"unused\":");
+        let drift = check_prehash(&unmarked, "1.0.0-alpha.9");
+        assert!(
+            matches!(
+                &drift[..],
+                [ScDrift::Malformed {
+                    field: "blake2b_512_hex",
+                    ..
+                }]
+            ),
+            "{drift:?}"
+        );
+    }
+
+    #[test]
+    fn a_marker_that_names_another_tag_declares_nothing() {
+        let manifest = manifest_of(&[entry_block(
+            "studio-v1.0.0-alpha.9",
+            BOOTSTRAP_ASSET,
+            None,
+            Some("studio-v1.0.0-alpha.8"),
+        )]);
+        let drift = check_prehash(&manifest, "1.0.0-alpha.9");
+        assert!(
+            matches!(
+                &drift[..],
+                [ScDrift::Malformed {
+                    field: "blake2b_512_hex",
+                    ..
+                }]
+            ),
+            "{drift:?}"
+        );
+    }
+
+    #[test]
+    fn a_marker_that_is_not_a_string_declares_nothing() {
+        let manifest = manifest_of(&[pending("studio-v1.0.0-alpha.9", BOOTSTRAP_ASSET)]).replace(
+            &format!("\"{PENDING_KEY}\": \"studio-v1.0.0-alpha.9\""),
+            &format!("\"{PENDING_KEY}\": true"),
+        );
+        let drift = check_prehash(&manifest, "1.0.0-alpha.9");
+        assert!(
+            matches!(
+                &drift[..],
+                [ScDrift::Malformed {
+                    field: "blake2b_512_hex",
+                    ..
+                }]
+            ),
+            "{drift:?}"
+        );
+    }
+
+    #[test]
+    fn a_forgotten_marker_fails_the_bump_that_supersedes_it() {
+        let hex = digest('b');
+        let manifest = manifest_of(&[
+            pending("studio-v1.0.0-alpha.8", BOOTSTRAP_ASSET),
+            entry_block("studio-v1.0.0-alpha.9", BOOTSTRAP_ASSET, Some(&hex), None),
+        ]);
+        let drift = check_prehash(&manifest, "1.0.0-alpha.9");
+        assert_eq!(
+            drift.len(),
+            1,
+            "the cut reads clean over a stale marker: {drift:?}"
+        );
+        assert_eq!(
+            drift[0],
+            ScDrift::PendingSuperseded {
+                tag: "studio-v1.0.0-alpha.8".to_string(),
+            }
+        );
+        let report = drift[0].to_string();
+        assert!(
+            report.contains(PUBLISHED_SC) && report.contains(PENDING_KEY),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn every_entry_of_the_manifest_is_counted() {
+        let hex = digest('c');
+        let manifest = manifest_of(&[
+            pending("studio-v1.0.0-alpha.7", BOOTSTRAP_ASSET),
+            pending("studio-v1.0.0-alpha.8", BOOTSTRAP_ASSET),
+            entry_block("studio-v1.0.0-alpha.9", BOOTSTRAP_ASSET, Some(&hex), None),
+        ]);
+        let drift = check_prehash(&manifest, "1.0.0-alpha.9");
+        assert_eq!(
+            drift.len(),
+            2,
+            "a marker hid in an entry the check never opened: {drift:?}"
+        );
+    }
+
+    #[test]
+    fn a_declaration_beside_a_digest_is_one_entry_in_two_states() {
+        let hex = digest('a');
+        let manifest = manifest_of(&[entry_block(
+            "studio-v1.0.0-alpha.9",
+            BOOTSTRAP_ASSET,
+            Some(&hex),
+            Some("studio-v1.0.0-alpha.9"),
+        )]);
+        let drift = check_prehash(&manifest, "1.0.0-alpha.9");
+        assert_eq!(
+            drift,
+            vec![ScDrift::PendingWithDigest {
+                tag: "studio-v1.0.0-alpha.9".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_pending_entry_measuring_another_asset_is_stale() {
+        let manifest = manifest_of(&[pending(
+            "studio-v1.0.0-alpha.9",
+            "ReasonixStudio-windows-amd64-installer.exe",
+        )]);
+        let drift = check_prehash(&manifest, "1.0.0-alpha.9");
+        assert!(matches!(&drift[..], [ScDrift::Stale { .. }]), "{drift:?}");
+    }
+
+    #[test]
+    fn a_marker_elsewhere_does_not_answer_for_a_missing_entry() {
+        let manifest = manifest_of(&[pending("studio-v1.0.0-alpha.8", BOOTSTRAP_ASSET)]);
+        let drift = check_prehash(&manifest, "1.0.0-alpha.9");
+        assert!(
+            matches!(
+                &drift[..],
+                [ScDrift::PendingSuperseded { .. }, ScDrift::Absent { .. }]
+            ),
+            "{drift:?}"
+        );
+    }
+
+    #[test]
+    fn a_declared_owed_digest_is_printed() {
+        let version = "1.0.0-alpha.9";
+        let notes = vec![version.to_string()];
+        let manifest = manifest_of(&[pending("studio-v1.0.0-alpha.9", BOOTSTRAP_ASSET)]);
+        let tui_notes: Vec<String> = vec![];
+        let reports = success_reports(&[
+            studio_manifest(version, &notes, &manifest),
+            tui(None, &tui_notes),
+        ]);
+        assert_eq!(reports.len(), 3, "{reports:?}");
+        assert!(reports[0].contains("line studio OK"), "{}", reports[0]);
+        assert_eq!(
+            reports[1],
+            "xtask release: studio-v1.0.0-alpha.9 is declared pending in \
+             Core/crates/serve/testdata/minisig/published-sc.json; its blake2b_512_hex is \
+             owed after the release publishes"
+        );
+        assert_eq!(
+            reports[2],
+            "xtask release: line tui is not in this tree, nothing to check"
+        );
+    }
+
+    #[test]
+    fn a_measured_digest_owes_no_line() {
+        let version = "1.0.0-alpha.9";
+        let notes = vec![version.to_string()];
+        let manifest = prehash(&[("studio-v1.0.0-alpha.9", BOOTSTRAP_ASSET, &digest('a'))]);
+        let reports = success_reports(&[studio_manifest(version, &notes, &manifest)]);
+        assert_eq!(reports.len(), 1, "{reports:?}");
+    }
+
+    /// The committed cut carries its measurement, so this tree's run prints no owed
+    /// digest. A bump that declares the cut pending instead must arrive with this
+    /// premise changed, not with the print removed.
+    #[test]
+    fn the_committed_manifest_owes_no_line() {
+        let manifest = include_str!("../../Core/crates/serve/testdata/minisig/published-sc.json");
+        let version = table_version(include_str!("../../Cargo.toml"), "[workspace.package]")
+            .expect("the kernel workspace states its version");
+        let entry = json_object(manifest, &format!("{STUDIO_TAG_PREFIX}{version}"))
+            .expect("the committed manifest carries the cut");
+        assert!(
+            json_field(&entry, "blake2b_512_hex").is_some(),
+            "the committed cut declares itself pending"
+        );
+        let notes = vec![version.clone()];
+        let reports = success_reports(&[studio_manifest(&version, &notes, manifest)]);
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert!(reports[0].contains("line studio OK"), "{}", reports[0]);
     }
 
     /// A whole BLAKE2b-512 digest in the recorded form, so each test varies one

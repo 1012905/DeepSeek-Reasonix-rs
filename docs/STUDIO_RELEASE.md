@@ -35,7 +35,7 @@ operator's procedure: how to cut a release, and which checks say it landed.
 | --- | --- | --- |
 | P1 | The release commit is the fetched head of `origin/main`. | `git fetch origin main && git rev-parse origin/main` |
 | P2 | `CI` succeeded on that commit — it runs on every push to `main`. `studio-tauri` ran there too when the commit touched `GUI/desktop-tauri/**` or the eventwire contract, since it is path-filtered; `dsh-plugin` answers on the pull request, not on the merged commit. A flaky job is rerun, not ignored. | `gh run list --branch main --commit <sha> --json name,conclusion` |
-| P3 | The six identity files agree and the notes for that version exist. `cargo xtask release` takes the workspace `[workspace.package]` version from `Cargo.toml` and compares it against the version mirrored in `GUI/desktop-tauri/src-tauri/Cargo.toml`, `GUI/desktop-tauri/src-tauri/tauri.conf.json` and `GUI/desktop-tauri/package.json`; against the two `studio-v<version>` pins in `.github/workflows/studio-live-published-sidecar.yml`, the `tag` dispatch default and the `STUDIO_TAG` fallback a scheduled run reads; and against the `studio-v<version>` entry in `Core/crates/serve/testdata/minisig/published-sc.json`, which is judged by that entry being present rather than by a number matching: it records the release's bootstrap asset name and a 128-character BLAKE2b-512 digest, and the file carries no `version` field. It requires `release-notes/studio/<version>.md`, fails when a note is newer than the workspace version, and fails outright when any of the six cannot be read. | `cargo xtask release` |
+| P3 | The six identity files agree and the notes for that version exist. `cargo xtask release` takes the workspace `[workspace.package]` version from `Cargo.toml` and compares it against the version mirrored in `GUI/desktop-tauri/src-tauri/Cargo.toml`, `GUI/desktop-tauri/src-tauri/tauri.conf.json` and `GUI/desktop-tauri/package.json`; against the two `studio-v<version>` pins in `.github/workflows/studio-live-published-sidecar.yml`, the `tag` dispatch default and the `STUDIO_TAG` fallback a scheduled run reads; and against the `studio-v<version>` entry in `Core/crates/serve/testdata/minisig/published-sc.json`, which is judged by the state that entry declares rather than by a number matching: either a 128-character BLAKE2b-512 digest over the release's bootstrap asset, or — for this line's own tag alone — `pending_publish` naming that tag and no digest, which the run prints as owed to a commit after the release publishes. A declaration beside a digest, or on a tag this line no longer carries, is a violation, and the file carries no `version` field. It requires `release-notes/studio/<version>.md`, fails when a note is newer than the workspace version, and fails outright when any of the six cannot be read. | `cargo xtask release` |
 | P4 | The version is valid semver with no leading `v`, and the tag will be `studio-v` plus it. A prerelease segment (`-alpha.N`) is read by the workflow as a candidate. | `git tag -l 'studio-v*' --sort=-v:refname \| head -1` |
 | P5 | The notes pass the standards gate: the `release-note` rule holds their headings and references, `doc-prose` their width. | `cargo xtask lint --only release-notes/studio/X.Y.Z.md` (whole tree: `make check`) |
 | P6 | The `studio-release` environment and the two minisign secrets exist. `publish` cannot start without the environment's approval, and signing fails without the pair. | `gh api repos/1012905/DeepSeek-Reasonix-rs/actions/environments --jq '.environments[].name'`; `gh secret list \| grep MINISIGN` |
@@ -45,10 +45,16 @@ operator's procedure: how to cut a release, and which checks say it landed.
 
 1. Write `release-notes/studio/X.Y.Z.md` (format in section 6) and set the version to `X.Y.Z` in the
    same commit, in the five identity files P3 names that carry it — the two live-sidecar pins spell
-   it `studio-vX.Y.Z`. The sixth takes it as a key only: the entry in
-   `Core/crates/serve/testdata/minisig/published-sc.json` holds a digest measured over a bootstrap
-   GitHub has already published, so this commit cannot write it (`docs/UPDATE.md`).
-   Push it to `main`.
+   it `studio-vX.Y.Z`. The sixth takes it as a key only: its digest is measured over a bootstrap
+   GitHub has already published, so this commit cannot write it (`docs/UPDATE.md`). Write that entry
+   as a declaration instead, then push it to `main`.
+   - `Core/crates/serve/testdata/minisig/published-sc.json` gains a `studio-vX.Y.Z` entry carrying
+     the bootstrap asset name and `"pending_publish"` set to that same tag, with no
+     `blake2b_512_hex`. `cargo xtask release` accepts that shape for the line's own tag alone and
+     prints the digest as owed.
+   - Once the tag publishes, a later commit replaces the declaration with `blake2b_512_hex`, the
+     `b2sum -l 512` over the published bootstrap. A declaration left on a superseded tag fails the
+     bump that supersedes it, so an owed digest cannot pile up behind a moved pin.
 2. Wait until P2 holds for that commit.
 3. Tag the verified commit and push the tag:
 
