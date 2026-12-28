@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bwrap;
 pub mod shell;
 
 pub use shell::{
@@ -39,6 +40,9 @@ pub struct Spec {
     /// Directories the command may write to. Confinement itself is the OS
     /// backend's job; the spec only carries the roots to it.
     pub write_roots: Vec<String>,
+    /// Device-node globs the command may reach (Go `Spec.AllowDevices`),
+    /// narrowed to real nodes under `/dev` by the backend.
+    pub allow_devices: Vec<String>,
     /// Allows external egress. Loopback stays open: a command must be able
     /// to reach its own listeners.
     pub network: bool,
@@ -155,14 +159,19 @@ pub fn session_temp_env_map(session_temp: &str, linux_sandboxed: bool) -> BTreeM
         .collect()
 }
 
+/// The leading sentence every unavailable report carries (Go
+/// `unavailableMessage`'s prefix, `sandbox.go:135-137`).
+pub const UNAVAILABLE_PREFIX: &str =
+    "bash sandbox requested but unavailable on this host; refusing to run unconfined. ";
+
 /// Why an enforced bash sandbox cannot run and the remediation. Without a
 /// backend wired the host has no platform-specific fault to name, so the
 /// message stays generic.
 pub fn unavailable_message() -> String {
-    "bash sandbox requested but unavailable on this host; refusing to run unconfined. \
-     Set [sandbox] bash = \"off\" in config.toml / Settings -> Sandbox to run shell commands \
-     unconfined, or install the OS sandbox backend for this platform."
-        .to_owned()
+    format!(
+        "{UNAVAILABLE_PREFIX}Set [sandbox] bash = \"off\" in config.toml / Settings -> Sandbox \
+         to run shell commands unconfined, or install the OS sandbox backend for this platform."
+    )
 }
 
 #[cfg(test)]
