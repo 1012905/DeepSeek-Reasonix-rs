@@ -227,10 +227,9 @@ mod tests {
         assert!(!got.contains(&String::from("AWS_SECRET_ACCESS_KEY=abcd")));
     }
 
-    // The tool's env is built through the core seam, so the boot arm reaches
-    // `command_env` and `platform::git::env::git_env` from one flag; the
-    // armed-state round trip is pinned across both consumers in
-    // `serve/tests/secrets_arm_effect.rs`.
+    // The tool's env is built through the core seam, so one boot arm reaches
+    // both child builders; the armed round trip across `command_env` and
+    // `git_env` is pinned in the serve effect test at that boundary.
     #[test]
     fn the_tool_env_is_the_core_process_view() {
         assert_eq!(command_env(), process_env());
