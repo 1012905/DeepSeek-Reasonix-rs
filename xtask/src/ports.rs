@@ -903,8 +903,8 @@ pub fn frontend_routes(root: &Path) -> BTreeSet<String> {
     out
 }
 
-/// The same tree read as call sites: paths passed to a port verb, the shape
-/// the shell uses to address the kernel. The reverse direction's minuend,
+/// The same tree read as call sites: paths passed to a port verb or handed to a
+/// stream opener, the shape the shell uses to address the kernel. The reverse direction's minuend,
 /// where a bare literal (`"utf-8"`, a slashed sentence) reads as a phantom port.
 pub fn frontend_ports(root: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -1031,11 +1031,13 @@ fn is_base_spelling(route: &str) -> bool {
 }
 
 fn scan_frontend_calls(dir: &Path, out: &mut BTreeSet<String>) {
+    let openers = openers_in(dir);
     for_each_port_module(dir, &mut |_, body| {
         let scopes = Scopes::new(body);
         for site in verb_call_args(body)
             .into_iter()
             .chain(request_call_args(body))
+            .chain(opener_call_args(body, &openers))
         {
             for raw in scopes.candidates(&site) {
                 let route = canonical(&raw);
@@ -1081,9 +1083,12 @@ struct Binding {
     rhs: (usize, usize),
 }
 
-/// A function a same-module call piece can resolve to, with its body range.
+/// A function a same-module call piece can resolve to, with its declared
+/// parameter list and body ranges.
 struct Callable {
     name: String,
+    /// Char range inside the declared parameter list.
+    params: (usize, usize),
     /// Char range between the body's braces.
     body: (usize, usize),
 }
@@ -1296,36 +1301,10 @@ impl Scopes {
     /// nested closure's return answers the closure, not the caller, so it is
     /// not read.
     fn returned(&self, body: (usize, usize)) -> Vec<Vec<char>> {
-        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-        let mut out = Vec::new();
-        let mut depth = 0isize;
-        let mut p = body.0;
-        while p < body.1 {
-            if matches!(self.chars[p], '"' | '\'' | '`') {
-                p = end_of_literal(&self.chars, p) + 1;
-                continue;
-            }
-            match self.chars[p] {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth -= 1,
-                _ => {}
-            }
-            if depth == 0
-                && self.chars[p..].starts_with(&['r', 'e', 't', 'u', 'r', 'n'])
-                && (p == body.0 || !word(self.chars[p - 1]))
-                && self.chars.get(p + 6).is_none_or(|c| !word(*c))
-            {
-                let from = skip_ws(&self.chars, p + 6);
-                let (start, end) = rhs_range(&self.chars, from);
-                if end > start {
-                    out.push(self.chars[start..end].to_vec());
-                }
-                p = end;
-                continue;
-            }
-            p += 1;
-        }
-        out
+        returns_at(&self.chars, body)
+            .into_iter()
+            .map(|r| self.chars[r.0..r.1].to_vec())
+            .collect()
     }
 
     /// The nearest preceding binding of a name inside the call's own function
@@ -1350,6 +1329,41 @@ impl Scopes {
             .filter(|b| b.name == name && b.at < at && bound.0 <= b.at && b.at < bound.1)
             .max_by_key(|b| b.at)
     }
+}
+
+/// The `return` ranges a body hands at its own brace depth, as ranges of the
+/// text it was read from.
+fn returns_at(chars: &[char], body: (usize, usize)) -> Vec<(usize, usize)> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = Vec::new();
+    let mut depth = 0isize;
+    let mut p = body.0;
+    while p < body.1 {
+        if matches!(chars[p], '"' | '\'' | '`') {
+            p = end_of_literal(chars, p) + 1;
+            continue;
+        }
+        match chars[p] {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0
+            && chars[p..].starts_with(&['r', 'e', 't', 'u', 'r', 'n'])
+            && (p == body.0 || !word(chars[p - 1]))
+            && chars.get(p + 6).is_none_or(|c| !word(*c))
+        {
+            let from = skip_ws(chars, p + 6);
+            let (start, end) = rhs_range(chars, from);
+            if end > start {
+                out.push((start, end));
+            }
+            p = end;
+            continue;
+        }
+        p += 1;
+    }
+    out
 }
 
 /// The whole argument as one identifier, rejecting a member or call expression:
@@ -1813,6 +1827,211 @@ fn request_call_args(body: &str) -> Vec<ArgSite> {
     out
 }
 
+/// One slot a frontend function hands to a request global: which parameter the
+/// global reads, and whether it calls that parameter or takes it whole.
+struct Opener {
+    name: String,
+    /// Index into the callee's declared parameter list.
+    index: usize,
+    /// The global calls the slot, so the caller supplies the target's supplier.
+    thunk: bool,
+}
+
+/// Every request-target opener the scanned frontend declares, each read from its
+/// own module. A name a calling module declares as something that opens nothing
+/// resolves to that declaration, which `opener_call_args` checks locally: a
+/// callee declared elsewhere in the tree may not be the one this call reaches.
+fn openers_in(dir: &Path) -> Vec<Opener> {
+    let mut slots = Vec::new();
+    for_each_port_module(dir, &mut |_, body| {
+        slots.extend(openers_of(body).0);
+    });
+    slots
+}
+
+/// One module's opener slots and the callables in it that open no request.
+fn openers_of(body: &str) -> (Vec<Opener>, BTreeSet<String>) {
+    let chars: Vec<char> = body.chars().collect();
+    let blocks = brace_blocks(&chars);
+    let sites = request_call_args(body);
+    let mut slots = Vec::new();
+    let mut plain = BTreeSet::new();
+    for callable in callables(&chars, &blocks) {
+        let names = param_names(&chars, callable.params);
+        let mut opened = false;
+        for site in &sites {
+            if site.at < callable.body.0 || site.at >= callable.body.1 {
+                continue;
+            }
+            let Some((index, thunk)) = slot_for(&site.text, &names) else {
+                continue;
+            };
+            slots.push(Opener {
+                name: callable.name.clone(),
+                index,
+                thunk,
+            });
+            opened = true;
+        }
+        if !opened {
+            plain.insert(callable.name);
+        }
+    }
+    (slots, plain)
+}
+
+/// Which parameter a request global reads: the slot it names, called or taken
+/// whole. Anything else — a member chain, the callee's own concatenation — is
+/// text the opener owns, so the caller supplies nothing.
+fn slot_for(arg: &str, names: &[String]) -> Option<(usize, bool)> {
+    let text: String = arg.chars().filter(|c| !c.is_whitespace()).collect();
+    let (head, thunk) = match text.strip_suffix("()") {
+        Some(rest) => (rest, true),
+        None => (text.as_str(), false),
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut chars = head.chars();
+    let first = chars.next()?;
+    if !word(first) || first.is_ascii_digit() || !chars.all(word) {
+        return None;
+    }
+    Some((names.iter().position(|n| n == head)?, thunk))
+}
+
+/// The declared parameter names of a signature, in call order. A destructured or
+/// rest slot names no identifier, so it reads as an empty candidate while still
+/// holding its index.
+fn param_names(chars: &[char], range: (usize, usize)) -> Vec<String> {
+    split_top(&chars[range.0..range.1], ',')
+        .iter()
+        .map(|piece| {
+            piece
+                .iter()
+                .filter(|c| !c.is_whitespace())
+                .take_while(|c| c.is_alphanumeric() || **c == '_' || **c == '$')
+                .collect()
+        })
+        .collect()
+}
+
+/// The first-argument sites a call to a frontend opener hands over: the actual
+/// filling the slot the global reads, at the caller's own offsets, so bindings
+/// and closed union sets resolve in the calling module.
+fn opener_call_args(body: &str, openers: &[Opener]) -> Vec<ArgSite> {
+    let chars: Vec<char> = body.chars().collect();
+    let (opened, plain) = openers_of(body);
+    // A name this module declares for a function that opens nothing answers its
+    // own calls, so crediting the tree's opener of that name would invent a port.
+    let shadows: BTreeSet<String> = plain
+        .into_iter()
+        .filter(|name| !opened.iter().any(|o| &o.name == name))
+        .collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let Some((name, after)) = ident_text(&chars, i) else {
+            i += 1;
+            continue;
+        };
+        if shadows.contains(&name) {
+            i = after;
+            continue;
+        }
+        let slots: Vec<&Opener> = openers.iter().filter(|o| o.name == name).collect();
+        if slots.is_empty() {
+            i = after;
+            continue;
+        }
+        let prev = if i == 0 { ' ' } else { chars[i - 1] };
+        if prev.is_alphanumeric() || prev == '_' || prev == '$' || prev == '.' {
+            i = after;
+            continue;
+        }
+        let mut open = skip_ws(&chars, after);
+        if chars.get(open) == Some(&'<') {
+            let Some(end) = skip_generics(&chars, open) else {
+                i = after;
+                continue;
+            };
+            open = skip_ws(&chars, end);
+        }
+        if chars.get(open) != Some(&'(') {
+            i = after;
+            continue;
+        }
+        let Some(close) = match_paren(&chars, open) else {
+            i = open;
+            continue;
+        };
+        let base = open + 1;
+        for (index, piece) in split_top_ranges(&chars[base..close], ',')
+            .into_iter()
+            .enumerate()
+        {
+            let Some(slot) = slots.iter().find(|s| s.index == index) else {
+                continue;
+            };
+            let span = if slot.thunk {
+                produced(&chars, base + piece.0, base + piece.1)
+            } else {
+                vec![(base + piece.0, base + piece.1)]
+            };
+            for (start, end) in span {
+                let at = skip_ws(&chars, start);
+                if at >= end {
+                    continue;
+                }
+                out.push(ArgSite {
+                    at,
+                    text: chars[at..end].iter().collect(),
+                });
+            }
+        }
+        i = close;
+    }
+    out
+}
+
+/// What a function value hands back: its expression body, or every `return` of a
+/// block body, as ranges of the module text.
+fn produced(chars: &[char], at: usize, end: usize) -> Vec<(usize, usize)> {
+    let mut depth = [0isize; 3];
+    let mut p = at;
+    while p < end {
+        let c = chars[p];
+        if matches!(c, '"' | '\'' | '`') {
+            p = end_of_literal(chars, p).min(end - 1) + 1;
+            continue;
+        }
+        let top = depth.iter().all(|d| *d == 0);
+        match c {
+            '(' => depth[0] += 1,
+            ')' => depth[0] -= 1,
+            '[' => depth[1] += 1,
+            ']' => depth[1] -= 1,
+            '{' => depth[2] += 1,
+            '}' => depth[2] -= 1,
+            _ => {}
+        }
+        if depth.iter().any(|d| *d < 0) {
+            return Vec::new();
+        }
+        if top && c == '=' && p + 1 < end && chars[p + 1] == '>' {
+            let open = skip_ws(chars, p + 2);
+            return if chars.get(open) == Some(&'{') {
+                returns_at(chars, (open + 1, end))
+            } else {
+                vec![(open, end)]
+            };
+        }
+        if top && c == '{' && opens_body(chars, p) {
+            return returns_at(chars, (p + 1, end));
+        }
+        p += 1;
+    }
+    Vec::new()
+}
+
 fn skip_ws(chars: &[char], mut at: usize) -> usize {
     while chars.get(at).is_some_and(|c| c.is_whitespace()) {
         at += 1;
@@ -1934,18 +2153,17 @@ fn first_arg(chars: &[char]) -> String {
         .unwrap_or_default()
 }
 
-/// Split on `sep` only where nesting and literals make it a top-level operator.
-fn split_top(chars: &[char], sep: char) -> Vec<Vec<char>> {
-    let mut parts: Vec<Vec<char>> = Vec::new();
-    let mut cur: Vec<char> = Vec::new();
+/// Split on `sep` only where nesting and literals make it a top-level operator,
+/// keeping the range of each piece so a caller can read the offsets too.
+fn split_top_ranges(chars: &[char], sep: char) -> Vec<(usize, usize)> {
+    let mut parts: Vec<(usize, usize)> = Vec::new();
     let mut depth = [0isize; 3];
+    let mut start = 0;
     let mut p = 0;
     while p < chars.len() {
         let c = chars[p];
         if c == '"' || c == '\'' || c == '`' {
-            let end = end_of_literal(chars, p).min(chars.len() - 1);
-            cur.extend(chars[p..=end].iter());
-            p = end + 1;
+            p = end_of_literal(chars, p).min(chars.len() - 1) + 1;
             continue;
         }
         match c {
@@ -1959,14 +2177,21 @@ fn split_top(chars: &[char], sep: char) -> Vec<Vec<char>> {
         }
         let top = depth.iter().all(|d| *d <= 0);
         if top && c == sep {
-            parts.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(c);
+            parts.push((start, p));
+            start = p + 1;
         }
         p += 1;
     }
-    parts.push(cur);
+    parts.push((start, chars.len()));
     parts
+}
+
+/// Everything `split_top_ranges` cuts, as text.
+fn split_top(chars: &[char], sep: char) -> Vec<Vec<char>> {
+    split_top_ranges(chars, sep)
+        .into_iter()
+        .map(|(start, end)| chars[start..end].to_vec())
+        .collect()
 }
 
 /// The callee a whole piece names when it is a plain call: `name(...)` or
@@ -2082,6 +2307,7 @@ fn callables(chars: &[char], blocks: &[Block]) -> Vec<Callable> {
         if let Some(block) = blocks.iter().find(|b| b.0 == brace) {
             out.push(Callable {
                 name,
+                params: (after + 1, close),
                 body: (brace + 1, block.1.saturating_sub(1)),
             });
         }
@@ -2802,6 +3028,189 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The shared stream opener. It opens `EventSource` on a parameter of its
+    /// own, inside a closure, so no module that only calls it names a path.
+    fn stream_opener_module(dir: &Path) {
+        fs::write(
+            dir.join(FRONTEND_DIR).join("livestream.ts"),
+            "export function openLiveStream(url: () => string, onData: (raw: string) => void) {\n  \
+             const open = () => {\n    \
+             const next = new EventSource(url(), { withCredentials: true });\n    \
+             next.onmessage = (m) => onData(m.data);\n  };\n  open();\n}\n",
+        )
+        .unwrap();
+    }
+
+    /// Both slot forms, in the shapes the tree spells: `muxclient.ts` hands the
+    /// stream target as a thunk, and a `fetch` forwarder takes it whole, so the
+    /// port belongs to the caller and to no verb or request site of its own.
+    #[test]
+    fn a_stream_openers_thunk_argument_names_the_port() {
+        let dir = temp_fixture("opener-thunk");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        fs::create_dir_all(dir.join(FRONTEND_DIR)).unwrap();
+        fs::write(
+            dir.join(HOST_DIR).join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        stream_opener_module(&dir);
+        fs::write(
+            dir.join(FRONTEND_DIR).join("muxclient.ts"),
+            "class M {\n  \
+             sync() {\n    \
+             this.stream = openLiveStream(() => \"/events/mux\", (raw) => this.hear(raw));\n  \
+             }\n}\n",
+        )
+        .unwrap();
+        // The same rule with the slot taken whole: a forwarder that hands its
+        // parameter to `fetch` credits its caller's argument, not its own text.
+        fs::write(
+            dir.join(FRONTEND_DIR).join("http.ts"),
+            "function getJson(p: string) {\n  \
+             return fetch(p, { credentials: \"same-origin\" });\n}\n\
+             class G {\n  \
+             load() {\n    return getJson(\"/direct/poll\");\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/events/mux"),
+            "a thunk-fed stream target was missed: {ports:?}"
+        );
+        assert!(
+            ports.contains("/direct/poll"),
+            "a forwarded fetch target was missed: {ports:?}"
+        );
+        // The second actual feeds the stream, it does not address one.
+        assert!(
+            !ports.contains("/hear"),
+            "a data handler read as a port: {ports:?}"
+        );
+        // The forwarder's own parameter names no path.
+        assert!(
+            !ports.contains("/p"),
+            "an opener's own slot read as a port: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The shape `tree_events.ts` spells: a thunk whose target is literal-headed
+    /// concatenation, read by the same expression reader a verb call uses.
+    #[test]
+    fn a_thunk_that_concatenates_names_the_route_it_builds() {
+        let dir = temp_fixture("opener-thunk-concat");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        fs::create_dir_all(dir.join(FRONTEND_DIR)).unwrap();
+        fs::write(
+            dir.join(HOST_DIR).join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        stream_opener_module(&dir);
+        fs::write(
+            dir.join(FRONTEND_DIR).join("tree_events.ts"),
+            "export function watchTree(onChanged: () => void): () => void {\n  \
+             let seen: number | null = null;\n  \
+             return openLiveStream(\n    \
+             () => \"/tree/events\" + (seen === null ? \"\" : `?lastEventId=${seen}`),\n    \
+             (raw) => onChanged(),\n  );\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/tree/events"),
+            "a concatenated thunk target was missed: {ports:?}"
+        );
+        assert!(
+            !ports.contains("/tree/events/:param"),
+            "a query tail read as a segment: {ports:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The widening reads an argument, not a promise: a slot with no closed
+    /// literal set stays dynamic through an opener exactly as it does through a
+    /// verb, and a name the tree also declares as something that opens nothing
+    /// credits no target.
+    #[test]
+    fn an_opener_argument_with_no_closed_set_stays_dynamic() {
+        let dir = temp_fixture("opener-dynamic");
+        fs::create_dir_all(dir.join(HOST_DIR)).unwrap();
+        fs::create_dir_all(dir.join(FRONTEND_DIR)).unwrap();
+        fs::write(
+            dir.join(HOST_DIR).join("router.rs"),
+            "fn build() -> Router { Router::new() }\n",
+        )
+        .unwrap();
+        stream_opener_module(&dir);
+        fs::write(
+            dir.join(FRONTEND_DIR).join("sse_boundary.ts"),
+            "type Side = \"nowhere\";\n\
+             class B {\n  \
+             open(id: string, verb: string) {\n    \
+             return openLiveStream(() => `/streams/${id}/${verb}`, this.feed);\n  \
+             }\n  \
+             mixed(verb: \"pause\" | Side) {\n    \
+             return openLiveStream(() => `/labels/${verb}`, this.feed);\n  \
+             }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join(FRONTEND_DIR).join("poller.ts"),
+            "function openLiveStream(next: () => string) {\n  return next();\n}\n\
+             class P {\n  \
+             go() {\n    return openLiveStream(() => \"/invented\");\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        for invented in [
+            "/streams/:param/pause",
+            "/labels/pause",
+            "/labels/nowhere",
+            "/invented",
+        ] {
+            assert!(
+                !ports.contains(invented),
+                "a slot with no closed set was credited: {invented} in {ports:?}"
+            );
+        }
+        for dynamic in ["/streams/:param/:param", "/labels/:param"] {
+            assert!(
+                ports.contains(dynamic),
+                "the dynamic spelling was lost: {dynamic} in {ports:?}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The mux stream on the tree it belongs to: a port the shell requests and
+    /// the kernel answers with nothing, so the reverse direction owes a row.
+    #[test]
+    fn the_mux_stream_reads_as_an_unmounted_port_on_the_real_tree() {
+        let root = repo_root();
+        let host = host_routes(&root);
+        let ports = frontend_ports(&root);
+        for path in ["/events/mux", "/tree/events"] {
+            assert!(ports.contains(path), "the shell's call is not read: {path}");
+        }
+        let gaps = unmounted(&host, &ports);
+        assert!(
+            gaps.contains("/events/mux"),
+            "/events/mux is reported as mounted"
+        );
+        assert!(
+            !gaps.contains("/tree/events"),
+            "/tree/events is reported as unmounted"
+        );
     }
 
     #[test]
