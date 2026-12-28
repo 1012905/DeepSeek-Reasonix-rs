@@ -295,29 +295,91 @@ fn nested_roots_collapse_to_the_outermost_bind() {
     );
 }
 
+/// A real directory the test owns, under whatever the host calls its temp root:
+/// the bind rules need an existing directory, not a path spelling.
+fn created_dir(label: &str) -> String {
+    let unique = format!("reasonix-bwrap-{}-{}", label, std::process::id());
+    let dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&dir).expect("the fixture directory is created");
+    dir.to_string_lossy().into_owned()
+}
+
+/// Whether one bound root grants `root`: it is that directory or an ancestor.
+fn bind_grants(bound: &str, root: &str) -> bool {
+    bound == root || path_within(bound, root)
+}
+
 #[test]
 fn write_binds_drop_missing_roots_and_the_replaced_tmp() {
-    let here = std::env::temp_dir().to_string_lossy().into_owned();
+    let existing = created_dir("bind");
     let gone = "/definitely/not/a/directory/reasonix-bwrap";
     let spec = Spec {
-        write_roots: strs(&[here.as_str(), gone, VIRTUAL_TEMP, here.as_str()]),
+        write_roots: strs(&[existing.as_str(), gone, VIRTUAL_TEMP, existing.as_str()]),
         ..Spec::default()
     };
     let binds = write_binds(&spec);
+    let named: Vec<&str> = binds.iter().map(|b| b.as_str()).collect();
+    let granted: Vec<&str> = named
+        .iter()
+        .filter(|b| bind_grants(b, &existing))
+        .copied()
+        .collect();
 
-    assert!(binds.contains(&here), "an existing directory is bound");
+    assert_eq!(
+        granted.len(),
+        1,
+        "an existing directory binds once, as itself or as the outermost root covering it"
+    );
+    if backend_write_dirs()
+        .iter()
+        .any(|d| d != &existing && path_within(d, existing.as_str()))
+    {
+        assert!(
+            !named.contains(&existing.as_str()),
+            "a root inside a cache the backend already binds collapses to that cache"
+        );
+    } else {
+        assert!(
+            named.contains(&existing.as_str()),
+            "an existing directory binds under the name it was given"
+        );
+    }
     assert!(
-        !binds.iter().any(|b| b == gone),
+        !named.contains(&gone),
         "a root that is not a directory binds nothing"
     );
     assert!(
-        !binds.iter().any(|b| b == VIRTUAL_TEMP),
+        !named.contains(&VIRTUAL_TEMP),
         "the session temp owns /tmp; a host /tmp bind would undo the replacement"
     );
-    assert_eq!(
-        binds.iter().filter(|b| **b == here).count(),
-        1,
-        "a root listed twice binds once"
+    let _ = std::fs::remove_dir_all(&existing);
+}
+
+/// The case the temp root's own identity was standing in for: the replaced
+/// directory is excluded by rule, and the shipped argv carries its replacement.
+#[test]
+fn the_replaced_temp_root_binds_nothing_and_the_argv_mounts_a_tmpfs_instead() {
+    let spec = Spec {
+        write_roots: strs(&[VIRTUAL_TEMP, "/definitely/not/a/directory/reasonix-bwrap"]),
+        ..Spec::default()
+    };
+    let binds = write_binds(&spec);
+    assert!(
+        !binds.iter().any(|b| b == VIRTUAL_TEMP),
+        "the root the engine replaces is never a write bind"
+    );
+
+    let argv = wrap("/usr/bin/bwrap", &spec, &sh(), "cat a > /tmp/b");
+    assert!(
+        argv.windows(2)
+            .any(|w| w[0] == "--tmpfs" && w[1] == VIRTUAL_TEMP),
+        "the composed argv replaces the temp root with a private tmpfs"
+    );
+    assert!(
+        !argv
+            .windows(3)
+            .any(|w| w[0] == "--bind" && w[2] == VIRTUAL_TEMP),
+        "and binds no host directory over that mount, which would reopen it"
     );
 }
 
@@ -740,6 +802,16 @@ fn a_program_that_never_started_is_not_a_refused_namespace() {
         Fault::Unrunnable,
         "a deadline that expired and a socket that closed are one fault here"
     );
+    assert_eq!(
+        classify(Some(false), false).unwrap_err(),
+        Fault::NamespaceDenied,
+        "an exit that was asked for no network namespace names the base one"
+    );
+    assert_eq!(
+        classify(Some(false), true).unwrap_err(),
+        Fault::NetworkDenied,
+        "the same exit, asked for a network namespace, is the other fault"
+    );
 }
 
 #[derive(Default)]
@@ -803,6 +875,10 @@ mod real_probe {
         let host = ProcessHost::new();
         let refused = script("bwrap", "#!/bin/sh\nexit 1\n");
         let usable = script("bwrap-ok", "#!/bin/sh\nexit 0\n");
+        let net_only = script(
+            "bwrap-net-only",
+            "#!/bin/sh\ncase \"$*\" in *--unshare-net*) exit 1;; *) exit 0;; esac\n",
+        );
         let hung = script("bwrap-hung", "#!/bin/sh\nwhile :; do :; done\n");
         let started = Instant::now();
 
@@ -812,6 +888,11 @@ mod real_probe {
         );
         assert_eq!(
             host.resolve_at(refused.to_str(), true).unwrap_err(),
+            Fault::NamespaceDenied,
+            "a base probe that failed answers for the network request too, which never runs"
+        );
+        assert_eq!(
+            host.resolve_at(net_only.to_str(), true).unwrap_err(),
             Fault::NetworkDenied,
             "one exit status is a different fault when the request was the network"
         );
