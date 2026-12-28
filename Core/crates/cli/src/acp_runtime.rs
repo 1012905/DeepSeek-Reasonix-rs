@@ -377,6 +377,8 @@ pub(crate) fn build_runtime(
         &entry.cwd,
         &provider_entry.model,
         &config.agent.system_prompt,
+        // The child borrows this entry's client, so it runs at this posture.
+        &provider_entry.effort,
         // This seam is the table's only reader: the ACP lane builds its runtime
         // per session and never through the hub's open path.
         Arc::new(reasonix_session::delegation::SubagentRunTable::default()),

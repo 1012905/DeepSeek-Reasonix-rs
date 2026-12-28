@@ -141,6 +141,8 @@ pub struct HubDelegation {
     workspace_root: String,
     model_ref: String,
     system_prompt: String,
+    /// The posture the open wired on its client, which is what the child runs at.
+    effort: String,
     runtime: RwLock<Option<ChildRuntime>>,
     /// The runs this process is executing, and the conversation each is writing.
     runs: Arc<SubagentRunTable>,
@@ -155,12 +157,14 @@ impl HubDelegation {
         workspace_root: &str,
         model_ref: &str,
         system_prompt: &str,
+        effort: &str,
         runs: Arc<SubagentRunTable>,
     ) -> Arc<Self> {
         Arc::new(Self {
             workspace_root: workspace_root.to_owned(),
             model_ref: model_ref.to_owned(),
             system_prompt: system_prompt.to_owned(),
+            effort: effort.to_owned(),
             runtime: RwLock::new(None),
             runs,
         })
@@ -304,9 +308,7 @@ impl HubDelegation {
             tool_scope: identity.scope.clone(),
             tool_schema_hash: identity.schema_hash.clone(),
             model: self.model_ref.trim().to_owned(),
-            // Go's effort is a boot-resolved child identity; the hub receives a
-            // model ref alone, so no resolved effort exists to write here.
-            effort: String::new(),
+            effort: self.effort.trim().to_owned(),
             parent_session: lineage.parent_session.clone(),
             parent_tool_call_id: lineage.parent_tool_call_id.clone(),
             ..ContextCapsule::default()
