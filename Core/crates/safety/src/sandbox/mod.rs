@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bwrap;
+pub mod seatbelt;
 pub mod shell;
 
 pub use shell::{
