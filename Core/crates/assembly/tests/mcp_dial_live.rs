@@ -22,14 +22,14 @@ use reasonix_assembly::host::HostProviderSpec;
 use reasonix_assembly::mcp_dial::{DialError, DialOutcome, McpDial};
 use reasonix_assembly::mcp_host::McpHostAssembly;
 use reasonix_assembly::mcp_runtime::McpRuntimeStore;
-use reasonix_session::hub::{
-    CallContext, Hub, HubOptions, HubPaths, McpCallFailure, ResolveCall, RuntimeKit,
-    RuntimeKitFactory, mcp_destructive_hint_of, mcp_server_authorized_of,
-};
 use reasonix_serve::boot::reasonix_config::capability_activation::{
     ActivationScope, ActivationStore,
 };
 use reasonix_serve::boot::reasonix_config::plugin::{PluginEntry, PluginSource};
+use reasonix_session::hub::{
+    CallContext, Hub, HubOptions, HubPaths, McpCallFailure, ResolveCall, RuntimeKit,
+    RuntimeKitFactory, mcp_destructive_hint_of, mcp_server_authorized_of,
+};
 use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 use reasonix_session::turns::TurnController;
 use tokio::net::TcpListener;
@@ -758,7 +758,11 @@ fn serve_stream(mut socket: TcpStream, epoch: &SseEpoch) {
         b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n",
     );
     let _ = socket.write_all(
-        format!("event: endpoint\r\ndata: /messages?session=e{}\r\n\r\n", epoch.number).as_bytes(),
+        format!(
+            "event: endpoint\r\ndata: /messages?session=e{}\r\n\r\n",
+            epoch.number
+        )
+        .as_bytes(),
     );
     let _ = socket.flush();
     let mut guard = epoch
@@ -819,9 +823,15 @@ fn sse_reply_for(body: &str, epoch: usize) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let result = match method {
-        "initialize" => json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"sse-peer","version":"1"}}),
-        "tools/list" => json!({"tools":[{"name":"echo","description":"Echo one phrase back.","inputSchema":{"type":"object"}}]}),
-        _ => json!({"content":[{"type":"text","text":format!("epoch {epoch} answered")}],"isError":false}),
+        "initialize" => {
+            json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"sse-peer","version":"1"}})
+        }
+        "tools/list" => {
+            json!({"tools":[{"name":"echo","description":"Echo one phrase back.","inputSchema":{"type":"object"}}]})
+        }
+        _ => {
+            json!({"content":[{"type":"text","text":format!("epoch {epoch} answered")}],"isError":false})
+        }
     };
     json!({"jsonrpc":"2.0","id":id,"result":result}).to_string()
 }

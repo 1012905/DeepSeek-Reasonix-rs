@@ -265,14 +265,14 @@ impl McpDial {
     /// connection: Go wraps every client the same way (`plugin.go:1236`), so a
     /// server that restarted between calls is recovered by the next call rather
     /// than staying dead until somebody presses reconnect.
-    fn start(&self, spec: &Spec) -> Result<(LiveServer, Arc<dyn OwnedTransport + Send + Sync>), DialError> {
+    fn start(
+        &self,
+        spec: &Spec,
+    ) -> Result<(LiveServer, Arc<dyn OwnedTransport + Send + Sync>), DialError> {
         let name = spec.name.clone();
         let (transport, redial) = open_transport(spec, &name)?;
         let handle: Arc<dyn OwnedTransport + Send + Sync> =
-            Arc::new(ReconnectingTransport::new(
-                transport,
-                Arc::new(move || redial()),
-            ));
+            Arc::new(ReconnectingTransport::new(transport, Arc::new(redial)));
         let server = self
             .host
             .connect_live(LiveStart {
@@ -290,12 +290,10 @@ impl McpDial {
     /// reaches the caller holding the handle rather than a freshly dialed peer, so
     /// this crosses the same object the dispatch port routes through.
     pub fn redial_probe(&self, name: &str) -> Result<String, DialError> {
-        let transport = self
-            .handle(name)
-            .ok_or_else(|| DialError::Endpoint {
-                server: name.to_owned(),
-                detail: "no live row".to_owned(),
-            })?;
+        let transport = self.handle(name).ok_or_else(|| DialError::Endpoint {
+            server: name.to_owned(),
+            detail: "no live row".to_owned(),
+        })?;
         let reply = transport
             .call(
                 "tools/call",
@@ -392,6 +390,10 @@ fn starts_when_dialed(store: &ActivationStore, entry: &PluginEntry, root: &str) 
         .unwrap_or_else(|_| declared_default_on(entry))
 }
 
+/// Produces the replacement connection one dial's own declaration names.
+type Redial =
+    Box<dyn Fn() -> Result<Box<dyn OwnedTransport + Send + Sync>, TransportError> + Send + Sync>;
+
 /// Opens the connection one declaration names, with the same call repeated to
 /// produce a replacement. stdio stays a typed refusal: the process launcher is a
 /// separate slice, and it is refused here rather than wrapped, so no handle ever
@@ -399,13 +401,7 @@ fn starts_when_dialed(store: &ActivationStore, entry: &PluginEntry, root: &str) 
 fn open_transport(
     spec: &Spec,
     name: &str,
-) -> Result<
-    (
-        Arc<dyn OwnedTransport + Send + Sync>,
-        Box<dyn Fn() -> Result<Box<dyn OwnedTransport + Send + Sync>, TransportError> + Send + Sync>,
-    ),
-    DialError,
-> {
+) -> Result<(Arc<dyn OwnedTransport + Send + Sync>, Redial), DialError> {
     let kind = spec
         .transport_kind()
         .map_err(|error| DialError::Declaration {
@@ -430,9 +426,7 @@ fn open_transport(
             };
             let open = move || -> Result<_, TransportError> {
                 StreamableHttpTransport::connect(config.clone())
-                    .map(|transport| {
-                        Box::new(transport) as Box<dyn OwnedTransport + Send + Sync>
-                    })
+                    .map(|transport| Box::new(transport) as Box<dyn OwnedTransport + Send + Sync>)
                     .map_err(|error| TransportError::Io(error.to_string()))
             };
             // The first attempt keeps the dial's own class; a replacement reports
@@ -457,9 +451,7 @@ fn open_transport(
             };
             let open = move || -> Result<_, TransportError> {
                 LegacySseTransport::connect(config.clone())
-                    .map(|transport| {
-                        Box::new(transport) as Box<dyn OwnedTransport + Send + Sync>
-                    })
+                    .map(|transport| Box::new(transport) as Box<dyn OwnedTransport + Send + Sync>)
                     .map_err(|error| TransportError::Io(error.to_string()))
             };
             let first = open().map_err(|error| DialError::Endpoint {

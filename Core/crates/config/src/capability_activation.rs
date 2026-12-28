@@ -352,7 +352,12 @@ impl ActivationStore {
     ) -> Result<(ActivationDecision, bool), ActivationError> {
         let pinned = mcp_identity(entry).0;
         let file = self.load()?;
-        let row = deciding_row(&file.overrides, &mcp_override_for(entry, root, ActivationScope::Global), root, pinned);
+        let row = deciding_row(
+            &file.overrides,
+            &mcp_override_for(entry, root, ActivationScope::Global),
+            root,
+            pinned,
+        );
         Ok(match row {
             Some(row) if row.enabled => (ActivationDecision::Enabled, declared_default_on(entry)),
             Some(_) => (ActivationDecision::Disabled, declared_default_on(entry)),
@@ -425,10 +430,13 @@ impl ActivationStore {
     ) -> Result<Option<ActivationScope>, ActivationError> {
         let pinned = mcp_identity(entry).0;
         let file = self.load()?;
-        Ok(
-            deciding_row(&file.overrides, &mcp_override_for(entry, root, ActivationScope::Global), root, pinned)
-                .map(|row| row.scope),
+        Ok(deciding_row(
+            &file.overrides,
+            &mcp_override_for(entry, root, ActivationScope::Global),
+            root,
+            pinned,
         )
+        .map(|row| row.scope))
     }
 
     /// One locked read-modify-write transaction.
@@ -645,9 +653,17 @@ pub fn declared_default_on(entry: &PluginEntry) -> bool {
 /// The override identity for one MCP server at `scope`. A server declared by the
 /// repository is pinned to its project whatever was asked for, and carries its
 /// source so two packages exposing one short name stay apart.
-pub fn mcp_override_for(entry: &PluginEntry, root: &str, scope: ActivationScope) -> ActivationOverride {
+pub fn mcp_override_for(
+    entry: &PluginEntry,
+    root: &str,
+    scope: ActivationScope,
+) -> ActivationOverride {
     let (pinned, source, owner) = mcp_identity(entry);
-    let scope = if pinned { ActivationScope::Project } else { scope };
+    let scope = if pinned {
+        ActivationScope::Project
+    } else {
+        scope
+    };
     place_project_row(
         ActivationOverride {
             kind: CapabilityKind::Mcp,

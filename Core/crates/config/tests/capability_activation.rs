@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use reasonix_config::capability_activation::{
-    ActivationDecision, ActivationError, ActivationFile, ActivationScope,
-    ActivationStore, CapabilityKind, FILE_NAME, PATH_PREFIX, REPO_PREFIX, mcp_override_for,
-    project_key, skill_override_for,
+    ActivationDecision, ActivationError, ActivationFile, ActivationScope, ActivationStore,
+    CapabilityKind, FILE_NAME, PATH_PREFIX, REPO_PREFIX, mcp_override_for, project_key,
+    skill_override_for,
 };
 use reasonix_config::plugin::{PluginEntry, PluginSource};
 use reasonix_config::project_grants::path_fingerprint;
@@ -316,7 +316,10 @@ fn server(name: &str, source: PluginSource, auto_start: Option<bool>) -> PluginE
 #[test]
 fn an_mcp_row_is_written_with_its_source_and_read_back() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
     let store = ActivationStore::new(home.path());
     let entry = server("demo", PluginSource::UserConfig, None);
     store
@@ -342,7 +345,10 @@ fn an_mcp_row_is_written_with_its_source_and_read_back() {
 #[test]
 fn an_mcp_project_row_beats_the_global_row() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
     let store = ActivationStore::new(home.path());
     let entry = server("review", PluginSource::UserConfig, None);
     store
@@ -364,7 +370,10 @@ fn an_mcp_project_row_beats_the_global_row() {
 #[test]
 fn clearing_an_mcp_row_makes_the_server_inherit_again() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
     let store = ActivationStore::new(home.path());
     let entry = server("demo", PluginSource::UserConfig, Some(true));
     store
@@ -374,13 +383,19 @@ fn clearing_an_mcp_row_makes_the_server_inherit_again() {
         .clear_mcp(&entry, &root, ActivationScope::Global)
         .expect("clear");
     assert!(store.mcp_enabled(&entry, &root).expect("re-resolved"));
-    assert_eq!(store.mcp_override_scope(&entry, &root).expect("scope"), None);
+    assert_eq!(
+        store.mcp_override_scope(&entry, &root).expect("scope"),
+        None
+    );
 }
 
 #[test]
 fn clearing_every_row_leaves_nothing_to_govern_a_later_install() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
     let store = ActivationStore::new(home.path());
     let entry = server("demo", PluginSource::UserConfig, None);
     store
@@ -389,7 +404,9 @@ fn clearing_every_row_leaves_nothing_to_govern_a_later_install() {
     store
         .set_mcp_enabled(&entry, &root, ActivationScope::Project, true)
         .expect("project row");
-    store.clear_mcp_everywhere(&entry, &root).expect("uninstall");
+    store
+        .clear_mcp_everywhere(&entry, &root)
+        .expect("uninstall");
     let on_disk = std::fs::read_to_string(home.path().join(FILE_NAME)).expect("file");
     assert!(
         !on_disk.contains("\"name\": \"demo\""),
@@ -403,7 +420,10 @@ fn clearing_every_row_leaves_nothing_to_govern_a_later_install() {
 #[test]
 fn an_undecided_mcp_row_reads_as_no_verdict_at_all() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
     let store = ActivationStore::new(home.path());
     let entry = server("demo", PluginSource::UserConfig, None);
     assert_eq!(
@@ -430,7 +450,10 @@ fn an_undecided_mcp_row_reads_as_no_verdict_at_all() {
 #[test]
 fn a_repository_declared_server_is_pinned_to_the_project_that_declares_it() {
     let home = tempfile::tempdir().expect("home");
-    let here = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let here = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
     let store = ActivationStore::new(home.path());
     let entry = server("demo", PluginSource::ProjectMcpJson, None);
     assert!(
@@ -465,7 +488,10 @@ fn a_repository_declared_server_is_pinned_to_the_project_that_declares_it() {
 #[test]
 fn a_package_server_row_names_the_package_that_owns_it() {
     let home = tempfile::tempdir().expect("home");
-    let root = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
     let store = ActivationStore::new(home.path());
     let first = server("demo", PluginSource::PluginPackage, None);
     let row = mcp_override_for(&first, &root, ActivationScope::Global);
