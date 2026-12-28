@@ -182,6 +182,12 @@ fn execute(args: &[String]) -> Result<ExitCode, String> {
         refusal::recorded_count(&root),
         refusal::ORPHAN_TABLE
     );
+    println!(
+        "xtask lint: {} route rows whose carriage is unproven are recorded debt in {}, an \
+         array that only shrinks",
+        wireparity::carriage_recorded_count(&root),
+        wireparity::CARRIAGE_TABLE
+    );
     let (over, mut overruns) = baseline.exceeded(&findings);
     if let Some(list) = only {
         let paths = split_paths(&list);

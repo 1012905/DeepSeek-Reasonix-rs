@@ -142,7 +142,7 @@ fn finding(file: &str, line: usize, rule: &'static str, message: String, weight:
 // ---- wire parity ------------------------------------------------------------
 
 fn check_wire_parity(root: &Path) -> Vec<Finding> {
-    wireparity_table::READY
+    let mut out: Vec<Finding> = wireparity_table::READY
         .iter()
         .flat_map(|pair| {
             let view = PairView {
@@ -156,7 +156,9 @@ fn check_wire_parity(root: &Path) -> Vec<Finding> {
             };
             wireparity::compare_pair(root, &view)
         })
-        .collect()
+        .collect();
+    out.extend(wireparity::carriage_findings(root));
+    out
 }
 
 // ---- stray files -----------------------------------------------------------
