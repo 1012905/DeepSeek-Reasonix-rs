@@ -94,8 +94,8 @@ pub struct Config {
     pub plugins: Vec<PluginEntry>,
     pub billing: BillingSection,
     pub serve: ServeSection,
-    /// [secrets]: the read-tool denylist toggles. User-global — a workspace
-    /// file never gets to arm them.
+    /// [secrets]: the credential-protection toggles the read tools and the
+    /// child environment answer to. User-global — a workspace file never arms.
     pub secrets: SecretsSection,
     pub memory: MemorySection,
     pub lsp: LspSection,
