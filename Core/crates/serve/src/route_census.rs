@@ -1152,15 +1152,21 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/backups/file",
     },
-    // the preset reads (agent_presets.go:19-49, :170-179): the three reads Go
-    // registers on the host mux. Go's four mutation verbs and the
-    // `/agent-composition` pair stay unmounted with this build, so a write to
-    // a mounted path answers the typed 405 and an unmounted path falls to the
-    // hub's default; HOST-078 carries the split.
+    // the preset family (agent_presets.go:19-49, :48, :170-179): the three reads
+    // Go registers on the host mux plus the default write, which rides the
+    // provider-edit grant row. Go's remaining mutation verbs and the
+    // `/agent-composition` pair stay unmounted with this build, so a write to a
+    // mounted path answers the typed 405 and an unmounted path falls to the
+    // hub's default; HOST-078 carries the read split, HOST-113 the write.
     CensusEntry {
         family: "presets",
         methods: &["GET"],
         path: "/agent-presets",
+    },
+    CensusEntry {
+        family: "presets",
+        methods: &["POST"],
+        path: "/agent-presets/default",
     },
     CensusEntry {
         family: "presets",
@@ -1603,7 +1609,7 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty-four families, two hundred sixty-nine
+        // The matrix this wave freezes: forty-four families, two hundred seventy
         // mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
@@ -1629,7 +1635,7 @@ mod tests {
                 ("peers", 2),
                 ("permissions", 3),
                 ("plugins", 7),
-                ("presets", 3),
+                ("presets", 4),
                 ("providers", 11),
                 ("readmodels", 9),
                 ("remote", 13),

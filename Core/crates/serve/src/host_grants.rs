@@ -355,6 +355,15 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         CONFIG_EDITING_DISABLED,
         CONFIG_EDITING_MSG,
     ),
+    // agent_presets.go:59-77: `agentPresetEdit` gates every preset mutation on
+    // providerEdit and refuses with `config.editing_disabled`, because the chosen
+    // default is the composition every later turn of this machine runs.
+    gated(
+        "/agent-presets/default",
+        GrantField::ProviderEdit,
+        CONFIG_EDITING_DISABLED,
+        CONFIG_EDITING_MSG,
+    ),
     // observability.go:26 gates on providerEdit: turning the export on or
     // moving it decides where a run's structure is sent, which a networked
     // client must not do.

@@ -6,7 +6,6 @@
   ],
   "unmounted": [
     "/agent-composition",
-    "/agent-presets/default",
     "/agent-presets/import",
     "/asks",
     "/asks/:param/answer",

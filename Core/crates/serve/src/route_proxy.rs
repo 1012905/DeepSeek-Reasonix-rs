@@ -323,11 +323,13 @@ mod tests {
         // The backup-file catalog (`backup_file.go:46`): the one mounted arm of
         // the family; export, preview and apply have no kernel producer.
         "/backups/file",
-        // The preset reads (agent_presets.go:19-49, :170-179): the catalog, one
-        // identity's version, and its export. Writes stay unmounted (HOST-078).
+        // The preset family (agent_presets.go:19-49, :48, :170-179): the three
+        // reads and the default write; Go's other mutations stay unmounted
+        // (HOST-078, HOST-113).
         "/agent-presets",
         "/agent-presets/{id}",
         "/agent-presets/{id}/export",
+        "/agent-presets/default",
         // Remote panes (hub.go:560-572, remote_session_flags.go:9-12): mounted,
         // and every verb answers the unconfigured-arm refusal.
         "/remotes",

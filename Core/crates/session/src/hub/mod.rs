@@ -247,6 +247,20 @@ impl Hub {
             .ok_or(AgentPresetRefusal::NotListed)
     }
 
+    /// Go `Controller.SetDefaultAgentPreset` (`composition.go:61-63`): a bare
+    /// pass-through, because every judgement of the write — the identity has to
+    /// be listed, a project preset is never the global default — lives in the
+    /// store, and the hub only supplies the resolved roots.
+    pub fn set_default_agent_preset(
+        &self,
+        id: &str,
+        workspace: bool,
+    ) -> Result<(), AgentPresetRefusal> {
+        self.preset_store()
+            .set_default(id, workspace)
+            .map_err(AgentPresetRefusal::Store)
+    }
+
     /// Go `Controller.PresetStore`, with the roots already resolved: this crate
     /// may not reach the config crate, and the hub owns the state root.
     fn preset_store(&self) -> Store {
