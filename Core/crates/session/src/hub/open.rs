@@ -349,8 +349,8 @@ impl Hub {
         let Some(source) = source else {
             return Ok(None);
         };
-        // No per-session effort reaches a runtime open, so a plugin ref runs
-        // under the effort its sidecar declares.
+        // The spec's posture is the configured endpoint's; a plugin ref passes no
+        // effort, so it runs under what its own sidecar declares.
         source
             .hosted_provider(reference, "")
             .map_err(|err| HubRefusal::ProviderConfig {
@@ -428,7 +428,7 @@ impl Hub {
         // step 8, but a child needs the authority the controller holds, so it
         // binds after assembly (Go `NewRunner` inside `NewController`).
         let runs = spec.subagent_runs.clone();
-        let delegation = HubDelegation::new(&root, &model, &spec.system_prompt, runs);
+        let delegation = HubDelegation::new(&root, &model, &spec.system_prompt, &spec.effort, runs);
         let peers = peer_cards(spec, session_path, &root);
         let assembled = open_registry(
             memory.clone(),

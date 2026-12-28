@@ -134,6 +134,16 @@ struct Spawned {
 /// `note.txt` and answers. The relay answers in request order: the parent's
 /// call, the child's call, the child's answer, the parent's close.
 async fn spawn_one_child(state_root: &std::path::Path, workspace: &std::path::Path) -> Spawned {
+    spawn_one_child_postured(state_root, workspace, "").await
+}
+
+/// The same spawn under a declared reasoning posture: the record's `effort`
+/// column is written from the posture the open resolved for its client.
+async fn spawn_one_child_postured(
+    state_root: &std::path::Path,
+    workspace: &std::path::Path,
+    effort: &str,
+) -> Spawned {
     let note = workspace.join("note.txt");
     std::fs::write(&note, "seven").expect("note");
     let note_path = note.to_string_lossy().replace('\\', "/");
@@ -179,6 +189,7 @@ async fn spawn_one_child(state_root: &std::path::Path, workspace: &std::path::Pa
                 model: "m".to_owned(),
                 system_prompt: "You are the hub kernel.".to_owned(),
                 workspace_root: workspace.to_string_lossy().into_owned(),
+                effort: effort.to_owned(),
                 ..RuntimeSpec::default()
             },
             kit: Arc::new(PaneKit(Arc::new(Recorder::default()))),
@@ -933,5 +944,108 @@ async fn the_archived_capsule_agrees_with_the_columns_it_digests() {
         "{stored}"
     );
     assert_eq!(stored["capsuleHash"], record.capsule_hash.as_str());
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// The record's `effort` column is the posture the open wired onto the provider
+/// client (`hub/open.rs`), read back off the sidecar the hub's own delegation
+/// seam archived — not a value the spawn card could name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_archived_record_carries_the_effort_the_open_wired_on_the_client() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child_postured(tmp.path(), &workspace, "high").await;
+    assert!(run.receipt.error.is_none(), "{:?}", run.receipt.error);
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let record = meta(&run.dir, &reference);
+    let stored = stored_record(&run.dir, &reference);
+    assert_eq!(
+        record.effort, "high",
+        "the posture the open resolved reaches the record: {stored}"
+    );
+    assert_eq!(stored["effort"], "high", "{stored}");
+    assert_eq!(
+        record.capsule.effort, record.effort,
+        "the capsule digests the column it reports"
+    );
+    let encoded = reasonix_contract::gojson::marshal(&record.capsule).expect("marshals");
+    assert_eq!(
+        record.capsule_hash,
+        hex_sha256(encoded.as_bytes()),
+        "the effort is inside the hashed identity"
+    );
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// An undeclared posture stays empty rather than borrowing the parent's: the
+/// column reports what the open carried, and nothing else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_undeclared_posture_leaves_the_records_effort_empty() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let record = meta(&run.dir, &reference);
+    assert!(
+        record.effort.is_empty() && record.capsule.effort.is_empty(),
+        "no posture, no column: {record:?}"
+    );
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// `forked_from` has no writer in either tree: Go declares the field and never
+/// assigns it, so an empty column is the parity answer. This pin is against a
+/// future reader "filling" it with something Go never produced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_archived_record_leaves_forked_from_empty_as_go_never_writes_it() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child_postured(tmp.path(), &workspace, "high").await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let record = meta(&run.dir, &reference);
+    let stored = stored_record(&run.dir, &reference);
+    assert!(record.forked_from.is_empty(), "{record:?}");
+    assert!(
+        stored.get("forkedFrom").is_none(),
+        "Go's `omitempty` keeps an unwritten column off the wire: {stored}"
+    );
+    run.hub.close_runtime(&run.id).expect("runtime closed");
+}
+
+/// The turn arm at this boundary: the spawn ran inside a turn, so the archived
+/// record names that turn and not the call that opened it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_archived_record_names_the_turn_the_spawn_ran_inside() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let workspace = tmp.path().join("proj");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let run = spawn_one_child(tmp.path(), &workspace).await;
+    let reference = run.body["agents"][0]["ref"]
+        .as_str()
+        .expect("an archived ref")
+        .to_owned();
+    let record = meta(&run.dir, &reference);
+    let stored = stored_record(&run.dir, &reference);
+    assert!(
+        !record.parent_turn.is_empty(),
+        "the record does not say which turn spawned it: {stored}"
+    );
+    assert_eq!(stored["parentTurn"], record.parent_turn.as_str());
+    assert_ne!(
+        record.parent_turn, record.parent_tool_call_id,
+        "a turn id and a call id are different names: {stored}"
+    );
     run.hub.close_runtime(&run.id).expect("runtime closed");
 }
