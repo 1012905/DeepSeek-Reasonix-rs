@@ -59,7 +59,7 @@ const GO_TOP_LEVEL: &[(&str, Kind, &str)] = &[
     (
         "secrets",
         Table,
-        "[secrets]\nprotect_sensitive_files = true\n",
+        "[secrets]\nfilter_subprocess_env = true\nprotect_sensitive_files = true\n",
     ),
     ("remote", Table, "[remote]\nimport_ssh_config = true\n"),
     ("auto_submit", Bool, "auto_submit = true\n"),
@@ -118,7 +118,7 @@ fn observed(config: &Config, key: &str) -> bool {
             .is_some_and(|value| value),
         "serve" => config.serve.share_port == 8080,
         "attachments" => config.attachments.max_stream_bytes == Some(1024),
-        "secrets" => config.secrets.protect_sensitive_files,
+        "secrets" => config.secrets.filter_subprocess_env && config.secrets.protect_sensitive_files,
         "remote" => config.remote.import_ssh_config,
         "auto_submit" => config.auto_submit,
         "peers" => config.peers.max_dispatch_depth == 3,
