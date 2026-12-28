@@ -280,20 +280,6 @@ impl McpDial {
         Ok((server, handle))
     }
 
-    /// Forces one server's next call onto a fresh connection, standing in for
-    /// the endpoint dropping it. The row stays published: only the wire under it
-    /// is cut, which is the state a restarted server actually leaves.
-    pub fn close_connection(&self, name: &str) -> bool {
-        let held = self.handle(name);
-        match held {
-            Some(transport) => {
-                transport.close();
-                true
-            }
-            None => false,
-        }
-    }
-
     /// Sends one `tools/call` through the handle this dialer built, returning the
     /// text the model would read. The recovery a wrap buys is only real if it
     /// reaches the caller holding the handle rather than a freshly dialed peer, so
