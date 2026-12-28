@@ -32,8 +32,9 @@ use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, ProviderPosture, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
 };
 use reasonix_session::model::OpenRuntimeRequest;
-use reasonix_session::peers::spool::session_peer_key;
-use reasonix_session::peers::{PeerHost, PeerHub, PeerSwitches};
+use reasonix_session::peers::mail::SEND_BURST;
+use reasonix_session::peers::spool::{Live, MAX_BODY_BYTES, Spool, now_rfc3339, session_peer_key};
+use reasonix_session::peers::{PeerHost, PeerHub, PeerSwitches, open_spool};
 use serde_json::Value;
 use tempfile::TempDir;
 use tower::ServiceExt as _;
@@ -45,6 +46,11 @@ const PEER_DISABLED: &str = "peer.disabled";
 const PEER_SELF: &str = "peer.self";
 const PEER_EMPTY: &str = "peer.empty";
 const PEER_NOT_FOUND: &str = "peer.not_found";
+const PEER_AMBIGUOUS: &str = "peer.ambiguous";
+const PEER_REFUSED: &str = "peer.refused";
+const PEER_RATE_LIMITED: &str = "peer.rate_limited";
+const PEER_TOO_LARGE: &str = "peer.too_large";
+const PEER_SEND_FAILED: &str = "peer.send_failed";
 
 struct NullSink;
 
@@ -107,7 +113,36 @@ struct Panel {
     receiver: String,
     sender_key: String,
     receiver_key: String,
+    /// The launch, so a test can add a runtime to it rather than build a second one.
+    hub: Arc<Hub>,
+    /// A second handle on the machine's spool: what another process files there.
+    spool: Arc<Spool>,
+    dir: PathBuf,
+    state: PathBuf,
     _scratch: TempDir,
+}
+
+impl Panel {
+    /// Opens one more runtime on this launch and answers with the address it
+    /// publishes. `session_file` may name a subdirectory of the state root, which
+    /// is how two sessions share a title (`branch_id` is the file stem) while
+    /// keeping distinct addresses.
+    fn open_extra(&self, folder: &str, session_file: &str) -> String {
+        let root = self.dir.join(folder);
+        let session = self.state.join(session_file);
+        std::fs::create_dir_all(&root).expect("create runtime folder");
+        std::fs::create_dir_all(session.parent().expect("session has a folder"))
+            .expect("create session folder");
+        let path = session.to_string_lossy().into_owned();
+        self.hub
+            .open_runtime(OpenRuntimeRequest {
+                root: root.to_string_lossy().into_owned(),
+                session_path: path.clone(),
+                ..OpenRuntimeRequest::default()
+            })
+            .expect("the runtime opens");
+        session_peer_key(&path)
+    }
 }
 
 /// A launch with two runtimes over one peer spool (`RouterConfig::peers` is the
@@ -116,12 +151,8 @@ struct Panel {
 fn panel(name: &str, switches: Option<PeerSwitches>, grants: HostGrants) -> Panel {
     let scratch = scratch(name);
     let state = scratch.path().join("state");
-    let peers = switches.map(|switches| {
-        Arc::new(PeerHost::new(
-            reasonix_session::peers::open_spool(&PeerHub::root(&state)).expect("spool opens"),
-            switches,
-        ))
-    });
+    let spool = open_spool(&PeerHub::root(&state)).expect("the spool opens");
+    let peers = switches.map(|switches| Arc::new(PeerHost::new(spool.clone(), switches)));
     let folder = |name: &str| {
         let path = scratch.path().join(name);
         std::fs::create_dir_all(&path).expect("create runtime folder");
@@ -179,6 +210,10 @@ fn panel(name: &str, switches: Option<PeerSwitches>, grants: HostGrants) -> Pane
         receiver,
         sender_key: session_peer_key(&sender_path),
         receiver_key: session_peer_key(&receiver_path),
+        hub,
+        spool,
+        dir: scratch.path().to_path_buf(),
+        state,
         _scratch: scratch,
     }
 }
@@ -483,4 +518,202 @@ async fn the_mount_covers_the_list_and_send_but_not_the_held_card() {
             "{method} {path} -> {json}"
         );
     }
+}
+
+/// Posts one send body through the mounted verb on the sender's runtime.
+async fn send(panel: &Panel, body: &str) -> (StatusCode, Value) {
+    ask(
+        &panel.app,
+        Method::POST,
+        &format!("/rt/{}/peers/send", panel.sender),
+        body,
+    )
+    .await
+}
+
+/// Waits out the ingest tick until the sender lists `key` as a peer it can address.
+async fn listed(panel: &Panel, key: &str) -> Value {
+    settle(&panel.app, &format!("/rt/{}/peers", panel.sender), |body| {
+        body["peers"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["key"] == key))
+    })
+    .await
+}
+
+/// Files one live record the way the session it describes would. The spool is the
+/// machine's and `live_is_valid` admits exactly `hold` and `refuse`, so a receiver's
+/// own answer to a send reaches the sender as a record rather than as a call.
+fn published_live(spool: &Spool, session_id: &str, title: &str, inbound: &str) {
+    let beat = now_rfc3339();
+    spool
+        .publish_live(&Live {
+            session_id: session_id.to_owned(),
+            instance: "i-foreign".to_owned(),
+            writer_id: String::new(),
+            session_path: format!("/state/sessions/{session_id}.jsonl"),
+            pid: std::process::id() as i32,
+            hostname: String::new(),
+            title: title.to_owned(),
+            project: "foreign".to_owned(),
+            started_at: beat.clone(),
+            beat_at: beat,
+            inbound: inbound.to_owned(),
+        })
+        .expect("the record files");
+}
+
+/// `refusePeer`'s ambiguous arm (`peers.go:143-144`): a name more than one live
+/// session answers to is refused, never guessed. Both records come from runtimes of
+/// this launch, so no fixture stands in for a peer.
+#[tokio::test]
+async fn a_name_two_sessions_answer_to_is_refused_not_guessed() {
+    let panel = panel(
+        "peers-ambiguous",
+        Some(live_switches()),
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let twin_key = panel.open_extra("twin", "nested/20261227-110000-receiver.jsonl");
+    let listing = settle(&panel.app, &format!("/rt/{}/peers", panel.sender), |body| {
+        body["peers"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["key"] == twin_key))
+            && body["peers"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row["key"] == panel.receiver_key))
+    })
+    .await;
+    let titles = listing["peers"]
+        .as_array()
+        .expect("peers is a list")
+        .iter()
+        .filter(|row| row["key"] == twin_key || row["key"] == panel.receiver_key)
+        .map(|row| row["title"].as_str().unwrap_or_default().to_owned())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(titles.len(), 1, "two addresses under one name: {listing}");
+
+    let (status, json) = send(
+        &panel,
+        r#"{"to":"20261227-110000-receiver","text":"which one?"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], PEER_AMBIGUOUS);
+    assert_eq!(json["error"], "more than one session answers to that name");
+    assert!(json.get("params").is_none(), "{json}");
+}
+
+/// `refusePeer`'s refused arm (`peers.go:151-152`): the target's own live record
+/// says it does not accept messages, and the sender answers its status and sentence
+/// without reading the receiver's switches — which it cannot, across a process.
+#[tokio::test]
+async fn a_session_that_files_refuse_answers_the_conflict() {
+    let panel = panel(
+        "peers-refused",
+        Some(live_switches()),
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    published_live(&panel.spool, "s-refuser", "refuser", "refuse");
+    let (status, json) = send(&panel, r#"{"to":"s-refuser","text":"hello"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], PEER_REFUSED);
+    assert_eq!(json["error"], "that session does not accept messages");
+    assert!(json.get("params").is_none(), "{json}");
+}
+
+/// `refusePeer`'s rate-limited arm (`peers.go:153-154`): the window is spent by the
+/// sender's own directory, so `SEND_BURST` sends go out and the next one answers 429.
+#[tokio::test]
+async fn the_send_after_the_burst_is_spent_answers_too_many_requests() {
+    let panel = panel(
+        "peers-rate-limit",
+        Some(live_switches()),
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    listed(&panel, &panel.receiver_key).await;
+    let body = format!(r#"{{"to":"{}","text":"ping"}}"#, panel.receiver_key);
+    for _ in 0..SEND_BURST {
+        let (status, json) = send(&panel, &body).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+    }
+    let (status, json) = send(&panel, &body).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{json}");
+    assert_eq!(json["code"], PEER_RATE_LIMITED);
+    assert_eq!(json["error"], "too many messages sent in a short time");
+    assert!(json.get("params").is_none(), "{json}");
+}
+
+/// The two size caps are two answers. A body past the spool's own bound is
+/// `refusePeer`'s too_large arm (`peers.go:157-158`, `MAX_BODY_BYTES`), while a body
+/// past the route's read limit never reaches the directory at all and refuses as a
+/// bad body (`peers.go:96-99`, `SEND_BODY_LIMIT` at `Core/crates/serve/src/peers.rs:31`).
+#[tokio::test]
+async fn a_body_over_the_spools_cap_answers_too_large() {
+    let panel = panel(
+        "peers-too-large",
+        Some(live_switches()),
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    listed(&panel, &panel.receiver_key).await;
+    let (status, json) = send(
+        &panel,
+        &format!(
+            r#"{{"to":"{}","text":"{}"}}"#,
+            panel.receiver_key,
+            "x".repeat(MAX_BODY_BYTES + 1)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{json}");
+    assert_eq!(json["code"], PEER_TOO_LARGE);
+    assert_eq!(json["error"], "that message is too long");
+    assert!(json.get("params").is_none(), "{json}");
+
+    let (status, json) = send(
+        &panel,
+        &format!(
+            r#"{{"to":"{}","text":"{}"}}"#,
+            panel.receiver_key,
+            "y".repeat(256 * 1024 + 1)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], BAD_BODY);
+}
+
+/// `send_refusal`'s last arm is the only one whose body carries the cause: the
+/// spool's `Io` names the path it tried, and the handler writes that text as both
+/// `error` and `params.detail`, so a shell and a log cannot drift (`peers.go:165-166`).
+#[tokio::test]
+async fn a_spool_that_will_not_take_the_file_answers_with_the_cause() {
+    let panel = panel(
+        "peers-send-failed",
+        Some(live_switches()),
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    listed(&panel, &panel.receiver_key).await;
+    let occupied = panel.spool.root().join("spool").join(&panel.receiver_key);
+    assert!(
+        !occupied.exists(),
+        "the receiver files nothing before a send arrives"
+    );
+    std::fs::write(&occupied, b"occupied").expect("occupy the spool name");
+
+    let (status, json) = send(
+        &panel,
+        &format!(r#"{{"to":"{}","text":"hello"}}"#, panel.receiver_key),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    assert_eq!(json["code"], PEER_SEND_FAILED);
+    let detail = json["params"]["detail"]
+        .as_str()
+        .expect("the 500 carries the cause as detail");
+    assert!(detail.contains("could not spool the message"), "{detail}");
+    assert!(
+        detail.contains(&occupied.to_string_lossy().into_owned()),
+        "the cause names the path that failed: {detail}"
+    );
+    assert_eq!(json["error"], detail, "one text, two fields: {json}");
 }
