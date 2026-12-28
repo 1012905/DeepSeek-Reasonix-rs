@@ -332,7 +332,7 @@ fn write_binds_drop_missing_roots_and_the_replaced_tmp() {
     );
     if backend_write_dirs()
         .iter()
-        .any(|d| d != &existing && path_within(d, existing.as_str()))
+        .any(|d| d != &existing && d != VIRTUAL_TEMP && path_within(d, existing.as_str()))
     {
         assert!(
             !named.contains(&existing.as_str()),
