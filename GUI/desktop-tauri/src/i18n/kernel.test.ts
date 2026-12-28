@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { boot, STORAGE } from "./index";
 import { MESSAGES } from "./msg";
-import { ACCOUNT_SIGNIN_DISABLED, PROVIDER_EDIT_DISABLED, SAVED_NOT_APPLIED, codes, reason } from "./kernel";
+import { ACCOUNT_SIGNIN_DISABLED, PROVIDER_EDIT_DISABLED, SAVED_NOT_APPLIED, codes, reason, savedNotApplied } from "./kernel";
 import { DeliveryError, HttpError } from "../port/port";
 
 // Pinned, not defaulted: with nothing stored the window follows the machine, so
@@ -247,6 +247,14 @@ describe("codes a caller branches on", () => {
 
   it("spells the saved-but-not-applied answers the same in the constant and the catalogue", () => {
     for (const code of SAVED_NOT_APPLIED) expect(codes[code]).toBeTruthy();
+  });
+
+  // The /shell save writes the config and then refuses for want of an in-place
+  // rebuild (boundary.rs:852-862), so the file holds the new interpreter and the
+  // running session does not. A save that never landed stays an error.
+  it("reads the shell's persist-only refusal as saved but not applied", () => {
+    expect(savedNotApplied(coded("fixture fallback", "shell.rebuild_unavailable"))).toBe(true);
+    expect(savedNotApplied(coded("fixture fallback", "shell.save_failed", { detail: "disk full" }))).toBe(false);
   });
 });
 
