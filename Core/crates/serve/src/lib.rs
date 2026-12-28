@@ -11,6 +11,7 @@ pub(crate) mod agent_presets;
 pub mod appearance;
 pub mod auth;
 pub(crate) mod auto_archive;
+pub(crate) mod backups;
 pub mod balance;
 pub mod bind;
 pub mod boot;
