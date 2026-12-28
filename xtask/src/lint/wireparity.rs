@@ -73,8 +73,8 @@ impl Emitter {
     }
 }
 
-/// Why a surface claim does not hold: three absences a reader must not have to
-/// tell apart from one another by their sentences.
+/// Why a surface claim does not hold: absences a reader must not have to tell
+/// apart from one another by their sentences.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SurfaceGap {
     /// The pattern is not in the mounted inventory.
@@ -88,6 +88,16 @@ pub enum SurfaceGap {
         site: &'static str,
         type_name: String,
     },
+    /// The pattern is mounted and no arm behind it hands a value to an encoder.
+    RouteRefuses { handler: String },
+    /// The only payload an arm encodes is a `json!` literal, so no Rust type owns
+    /// the field set the row declares.
+    HandBuiltBody { handler: String, type_name: String },
+    /// An arm encodes a value, and nowhere the handler lives does that value carry
+    /// the row's type, so the tie between the route and the pair is unproven.
+    RouteShapeUnproven { handler: String, type_name: String },
+    /// Nothing in the host registers this pattern with a handler this tree defines.
+    NoRouteHandler(&'static str),
     /// The authority could not be read, so the claim is unproven, not false.
     AuthorityUnavailable(&'static str),
 }
@@ -253,15 +263,614 @@ fn shapes_type(source: &str, type_name: &str) -> bool {
     false
 }
 
+/// The sources the kernel's route table is written in — the tree `cargo xtask
+/// ports` walks, so a row cannot claim a handler the host never compiles.
+const HOST_SRC: &str = "Core/crates/serve/src";
+const ROUTE_CALL: &str = ".route(";
+/// The routing helpers that bind a handler to the pattern. `fallback` stays out:
+/// it answers the verbs the row does not claim.
+const SERVICES: [&str; 6] = ["get", "post", "put", "patch", "delete", "any"];
+/// The calls that hand a value to the JSON encoder.
+const WRITERS: [&str; 6] = [
+    "write_json(",
+    "write_json_at(",
+    "write_json_cached(",
+    "serde_json::to_vec",
+    "serde_json::to_value",
+    "serde_json::to_string",
+];
+/// A payload spelled out at the call site instead of declared as a Rust type.
+const JSON_LITERAL: &str = "json!(";
+/// The calls that put bytes into a declared type. A route that decodes a body
+/// carries the row's fields inbound, never outbound.
+const READERS: [&str; 4] = [
+    "decode_body::<",
+    "serde_json::from_slice::<",
+    "serde_json::from_str::<",
+    "serde_json::from_value::<",
+];
+/// Route rows whose carriage the arm cannot prove: recorded debt, one per line,
+/// an array that only shrinks.
+pub const CARRIAGE_TABLE: &str = "xtask/wireparity-carriage-baseline.json";
+
+/// What a mounted arm does where its pattern answers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Carriage {
+    /// No value reaches an encoder: the arm can only refuse or answer a status.
+    Silent,
+    /// Only a `json!` literal reaches one, so no Rust type owns the field set.
+    HandBuilt,
+    /// A value reaches one.
+    Writes,
+}
+
+/// Comments blanked, strings and their offsets kept, so a pattern in prose is not
+/// read as a registration and one inside a `r#"…"#` is not lost with the code
+/// around it.
+fn code_text(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if let Some(stop) = comment_end(bytes, index) {
+            for byte in &bytes[index..stop] {
+                out.push(if *byte == b'\n' { b'\n' } else { b' ' });
+            }
+            index = stop;
+            continue;
+        }
+        if let Some(stop) = literal_end(bytes, index) {
+            out.extend_from_slice(&bytes[index..stop]);
+            index = stop;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The offset past the comment at `start`, which is the whole line for `//` and
+/// the group for `/*`, nesting counted the way the language counts it.
+fn comment_end(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes[start..].starts_with(b"//") {
+        let mut at = start + 2;
+        while at < bytes.len() && bytes[at] != b'\n' {
+            at += 1;
+        }
+        return Some(at);
+    }
+    if !bytes[start..].starts_with(b"/*") {
+        return None;
+    }
+    let mut at = start + 2;
+    let mut depth = 1;
+    while at < bytes.len() {
+        if bytes[at..].starts_with(b"*/") {
+            depth -= 1;
+            at += 2;
+            if depth == 0 {
+                return Some(at);
+            }
+            continue;
+        }
+        if bytes[at..].starts_with(b"/*") {
+            depth += 1;
+            at += 2;
+            continue;
+        }
+        at += 1;
+    }
+    Some(bytes.len())
+}
+
+/// The offset past the literal starting at `start`, when a literal starts there.
+/// A lifetime spells the same opening quote and closes nothing, so `&'a str`
+/// stays visible while a char, a byte string, and a `r#"…"#` are stepped whole.
+fn literal_end(bytes: &[u8], start: usize) -> Option<usize> {
+    match bytes[start] {
+        b'"' => plain_literal(bytes, start),
+        b'\'' => char_literal(bytes, start),
+        b'r' => raw_literal(bytes, start + 1),
+        b'b' => {
+            let after = start + 1;
+            if bytes.get(after) == Some(&b'"') {
+                plain_literal(bytes, after)
+            } else if matches!(bytes.get(after), Some(&b'r')) {
+                raw_literal(bytes, after + 1)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The offset past a raw string, given the offset of its first `#` or `"`.
+fn raw_literal(bytes: &[u8], at: usize) -> Option<usize> {
+    let mut hashes = 0;
+    while bytes.get(at + hashes) == Some(&b'#') {
+        hashes += 1;
+    }
+    if bytes.get(at + hashes) != Some(&b'"') {
+        return None;
+    }
+    let mut index = at + hashes + 1;
+    while index < bytes.len() {
+        if bytes[index] == b'"' {
+            let mut trail = 0;
+            while trail < hashes && bytes.get(index + 1 + trail) == Some(&b'#') {
+                trail += 1;
+            }
+            if trail == hashes {
+                return Some(index + 1 + trail);
+            }
+        }
+        index += 1;
+    }
+    Some(bytes.len())
+}
+
+/// The offset past a `"`-delimited string whose opening quote is at `open`.
+fn plain_literal(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut at = open + 1;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 2,
+            b'"' => return Some(at + 1),
+            _ => at += 1,
+        }
+    }
+    Some(at)
+}
+
+/// The offset past a `'`-delimited character literal, or `None` when the quote
+/// opens a lifetime.
+fn char_literal(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut at = open + 1;
+    if bytes.get(at) == Some(&b'\\') {
+        at += 2;
+    } else {
+        at += 1;
+    }
+    if bytes.get(at) == Some(&b'\'') {
+        return Some(at + 1);
+    }
+    None
+}
+
+/// The serve sources, comment-blanked and cached: the carriage walk asks once per
+/// row and each read opens every handler in the host.
+fn serve_sources(root: &Path) -> Result<Vec<(String, String)>, ()> {
+    static CACHE: Mutex<BTreeMap<String, Vec<(String, String)>>> = Mutex::new(BTreeMap::new());
+    let key = root.display().to_string();
+    if let Some(guard) = locked(&CACHE)
+        && let Some(found) = guard.get(&key)
+    {
+        return Ok(found.clone());
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![root.join(HOST_SRC)];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name.ends_with("_test.rs") {
+                continue;
+            }
+            let Ok(body) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(path.as_path())
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, code_text(&body.replace("\r\n", "\n"))));
+        }
+    }
+    if out.is_empty() {
+        return Err(());
+    }
+    out.sort();
+    locked(&CACHE).ok_or(())?.insert(key, out.clone());
+    Ok(out)
+}
+
+/// One `.route("…", get(h).post(h))` arm that contributes a mounted pattern.
+struct Registration {
+    file: String,
+    handlers: Vec<String>,
+}
+
+fn registrations(root: &Path, pattern: &str) -> Result<Vec<Registration>, ()> {
+    let want = crate::ports::canonical(pattern);
+    let mut out = Vec::new();
+    for (file, source) in serve_sources(root)? {
+        for open in route_calls(&source) {
+            let Some(args) = paren_span(&source, open) else {
+                continue;
+            };
+            let Some(literal) = first_string(&source[args.0..args.1]) else {
+                continue;
+            };
+            if crate::ports::canonical(&literal) != want {
+                continue;
+            }
+            let handlers = verb_handlers(&source[args.0..args.1]);
+            if !handlers.is_empty() {
+                out.push(Registration {
+                    file: file.clone(),
+                    handlers,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The `(` of every `.route(` call, with literals stepped over so a pattern
+/// spelled inside a string registers nothing.
+fn route_calls(source: &str) -> Vec<usize> {
+    let bytes = source.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if let Some(stop) = literal_end(bytes, index) {
+            index = stop;
+            continue;
+        }
+        if bytes[index..].starts_with(ROUTE_CALL.as_bytes()) {
+            out.push(index + ROUTE_CALL.len() - 1);
+            index += ROUTE_CALL.len();
+            continue;
+        }
+        index += 1;
+    }
+    out
+}
+
+/// An identifier character before an offset makes `.route(` part of a longer word.
+fn word_before(source: &str, at: usize) -> bool {
+    let before = source[..at].chars().next_back();
+    before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+}
+
+/// The contents of the `(` opened at `open`, as a byte range. Literals are
+/// stepped whole, so a `)` written as `')'` cannot close a call.
+fn paren_span(source: &str, open: usize) -> Option<(usize, usize)> {
+    let bytes = source.as_bytes();
+    let mut depth = 0usize;
+    let mut index = open;
+    while index < bytes.len() {
+        if let Some(stop) = literal_end(bytes, index) {
+            index = stop;
+            continue;
+        }
+        match bytes[index] {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some((open + 1, index));
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// The first double-quoted literal in a span.
+fn first_string(span: &str) -> Option<String> {
+    let open = span.find('"')?;
+    let rest = &span[open + 1..];
+    let close = rest.find('"')?;
+    Some(rest[..close].to_string())
+}
+
+/// The handlers a service expression binds, ignoring the `fallback` arm, which
+/// answers a verb the row does not claim.
+fn verb_handlers(service: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for verb in SERVICES {
+        let needle = format!("{verb}(");
+        let mut from = 0;
+        while let Some(found) = service[from..].find(&needle) {
+            let at = from + found;
+            from = at + needle.len();
+            if word_before(service, at) {
+                continue;
+            }
+            let Some(end) = paren_span(service, at + verb.len()) else {
+                continue;
+            };
+            let inner = service[end.0..end.1].trim();
+            let head = inner.split(&['(', '.', ' '][..]).next().unwrap_or("");
+            if head.split("::").any(is_ident) && head != "method_not_allowed_response" {
+                out.push(head.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Where a handler path is defined, and its body. A path spells its own module
+/// file first, the registering file next, and a bare name that no candidate
+/// holds is resolved only when one host file defines it: two spellings leave the
+/// site undetermined, and an undetermined site is a finding, not a guess.
+fn handler_def(root: &Path, file: &str, handler: &str) -> Option<(String, usize, String)> {
+    let sources = serve_sources(root).ok()?;
+    let name = handler.rsplit("::").next()?;
+    let module = handler.rsplit_once("::").map(|(path, _)| {
+        let path = path.strip_prefix("crate::").unwrap_or(path);
+        path.replace("::", "/")
+    });
+    let dir = file
+        .rsplit_once('/')
+        .map(|(dir, _)| dir)
+        .unwrap_or(HOST_SRC);
+    let mut order = Vec::new();
+    if let Some(module) = module {
+        order.push(format!("{dir}/{module}.rs"));
+        order.push(format!("{dir}/{module}/mod.rs"));
+        order.push(format!("{HOST_SRC}/{module}.rs"));
+        order.push(format!("{HOST_SRC}/{module}/mod.rs"));
+    }
+    order.push(file.to_string());
+    for guess in &order {
+        let Some((site, source)) = sources.iter().find(|(f, _)| f == guess) else {
+            continue;
+        };
+        if let Some((line, body)) = fn_definition(source, name) {
+            return Some((site.clone(), line, body));
+        }
+    }
+    let found: Vec<(String, usize, String)> = sources
+        .iter()
+        .filter_map(|(site, source)| {
+            fn_definition(source, name).map(|(line, body)| (site.clone(), line, body))
+        })
+        .collect();
+    if found.len() != 1 {
+        return None;
+    }
+    found.into_iter().next()
+}
+
+/// The line and body of `fn name(…)` in a comment-blanked source.
+fn fn_definition(source: &str, name: &str) -> Option<(usize, String)> {
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let rest = strip_visibility(trimmed);
+        let rest = rest.strip_prefix("async ").unwrap_or(rest);
+        let head = format!("fn {name}");
+        if rest.starts_with(&head)
+            && !rest[head.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        {
+            let open = body_open(source, offset)?;
+            let close = brace_span(source, open)?;
+            return Some((
+                source[..offset].lines().count(),
+                source[open + 1..close].to_string(),
+            ));
+        }
+        offset += line.len();
+    }
+    None
+}
+
+/// The `{` that opens the body: the first brace outside every parameter list, so
+/// a destructuring parameter `Path { id }` is not mistaken for one. A `;` at that
+/// level is a trait declaration with no body to read.
+fn body_open(source: &str, from: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut depth = 0i32;
+    let mut index = from;
+    while index < bytes.len() {
+        if let Some(stop) = literal_end(bytes, index) {
+            index = stop;
+            continue;
+        }
+        match bytes[index] {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b';' if depth == 0 => return None,
+            b'{' if depth == 0 => return Some(index),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// The offset of the `}` closing the `{` opened at `open`.
+fn brace_span(source: &str, open: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut depth = 0usize;
+    let mut index = open;
+    while index < bytes.len() {
+        if let Some(stop) = literal_end(bytes, index) {
+            index = stop;
+            continue;
+        }
+        match bytes[index] {
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// What the handler's arm does with a payload, following one hop into a helper in
+/// the same file, which is where this tree puts its encoders.
+fn carriage_of(root: &Path, file: &str, body: &str) -> Carriage {
+    if let Some(carriage) = carriage_of_body(body) {
+        return carriage;
+    }
+    let mut helpers = BTreeSet::new();
+    for (name, _) in called_fns(body) {
+        if name == "write_json" || !helpers.insert(name.clone()) {
+            continue;
+        }
+        if let Some((_, _, helper)) = handler_def(root, file, &name)
+            && let Some(carriage) = carriage_of_body(&helper)
+        {
+            return carriage;
+        }
+    }
+    Carriage::Silent
+}
+
+/// The types a body decodes a request into, read off the codec's own argument.
+fn decoded_types(body: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for needle in READERS {
+        let mut from = 0;
+        while let Some(found) = body[from..].find(needle) {
+            let at = from + found + needle.len();
+            from = at;
+            let Some(close) = body[at..].find('>') else {
+                continue;
+            };
+            let name = body[at..at + close].trim();
+            if is_ident(name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// `None` when the body reaches no encoder at all.
+fn carriage_of_body(body: &str) -> Option<Carriage> {
+    let mut typed = false;
+    let mut literal = false;
+    for arg in writer_args(body) {
+        if arg.contains(JSON_LITERAL) {
+            literal = true;
+        } else {
+            typed = true;
+        }
+    }
+    if typed {
+        return Some(Carriage::Writes);
+    }
+    literal.then_some(Carriage::HandBuilt)
+}
+
+/// The argument expressions handed to each encoder call.
+fn writer_args(body: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for needle in WRITERS {
+        let mut from = 0;
+        while let Some(found) = body[from..].find(needle) {
+            let at = from + found;
+            from = at + needle.len();
+            let open = if needle.ends_with('(') {
+                at + needle.len() - 1
+            } else {
+                match body[at + needle.len()..].find('(') {
+                    Some(paren) => at + needle.len() + paren,
+                    None => continue,
+                }
+            };
+            let Some(end) = paren_span(body, open) else {
+                continue;
+            };
+            for part in split_top_commas(&body[end.0..end.1]) {
+                let part = part.trim().to_string();
+                if !part.is_empty() && !part.starts_with("StatusCode::") {
+                    out.push(part);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every `name(` call in a body, with the shortest spelling first.
+fn called_fns(body: &str) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let bytes = body.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !bytes[index].is_ascii_alphabetic() && bytes[index] != b'_' {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < bytes.len()
+            && (bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'_' | b':'))
+        {
+            index += 1;
+        }
+        let word = &body[start..index];
+        let call = bytes.get(index) == Some(&b'(');
+        let method = body[..start].trim_end().ends_with('.');
+        if call && !method && word.len() > 2 && is_ident(word) {
+            out.push((word.to_string(), start));
+        }
+    }
+    out
+}
+
+/// Whether this source holds the declared type as data, including the constructor
+/// path a handler writes through: `write_json(&View::from_model(&m))`.
+fn shapes_value(source: &str, type_name: &str) -> bool {
+    if shapes_type(source, type_name) {
+        return true;
+    }
+    let head = format!("{type_name}::");
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") || trimmed.starts_with('*') {
+            continue;
+        }
+        let mut at = 0;
+        while let Some(found) = trimmed[at..].find(&head) {
+            let start = at + found;
+            at = start + head.len();
+            let before = trimmed[..start].chars().next_back();
+            let after = trimmed[at..].chars().next();
+            let path_word = before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == ':');
+            let assoc = after
+                .map(|c| c.is_alphanumeric() || c == '_')
+                .unwrap_or(false);
+            if !path_word && assoc {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Judge one row's surface claim against the authorities. `None` means the claim
 /// holds: something mounted really carries these bytes.
 pub fn surface_gap(root: &Path, emitter: &Emitter, type_name: &str) -> Option<SurfaceGap> {
     match emitter {
-        Emitter::Route(pattern) => match mounted_routes(root) {
-            Err(()) => Some(SurfaceGap::AuthorityUnavailable("mounted-route inventory")),
-            Ok(routes) if routes.contains(&crate::ports::canonical(pattern)) => None,
-            Ok(_) => Some(SurfaceGap::Unmounted(pattern)),
-        },
+        Emitter::Route(pattern) => route_gap(root, pattern, type_name),
         Emitter::Frame(kind) => kind_gap(root, kind),
         Emitter::Card { frame, site } => {
             if let Some(gap) = kind_gap(root, frame) {
@@ -279,6 +888,73 @@ pub fn surface_gap(root: &Path, emitter: &Emitter, type_name: &str) -> Option<Su
     }
 }
 
+/// A mounted pattern is only half of a wire: the arm behind it has to hand the
+/// row's type to an encoder, or the row describes bytes nothing sends.
+fn route_gap(root: &Path, pattern: &'static str, type_name: &str) -> Option<SurfaceGap> {
+    let routes = match mounted_routes(root) {
+        Err(()) => return Some(SurfaceGap::AuthorityUnavailable("mounted-route inventory")),
+        Ok(routes) => routes,
+    };
+    if !routes.contains(&crate::ports::canonical(pattern)) {
+        return Some(SurfaceGap::Unmounted(pattern));
+    }
+    let found = match registrations(root, pattern) {
+        Err(()) => return Some(SurfaceGap::AuthorityUnavailable("route registrations")),
+        Ok(found) => found,
+    };
+    let mut best: Option<SurfaceGap> = None;
+    for reg in &found {
+        for name in &reg.handlers {
+            let Some((file, line, body)) = handler_def(root, &reg.file, name) else {
+                continue;
+            };
+            let handler = format!("{file}:{line}");
+            if decoded_types(&body).iter().any(|name| name == type_name) {
+                return None;
+            }
+            match carriage_of(root, &file, &body) {
+                Carriage::Silent => keep(&mut best, SurfaceGap::RouteRefuses { handler }),
+                Carriage::HandBuilt => keep(
+                    &mut best,
+                    SurfaceGap::HandBuiltBody {
+                        handler,
+                        type_name: type_name.to_string(),
+                    },
+                ),
+                Carriage::Writes => {
+                    let shaped = fs::read_to_string(root.join(&file))
+                        .ok()
+                        .is_some_and(|source| shapes_value(&source, type_name));
+                    if shaped {
+                        return None;
+                    }
+                    keep(
+                        &mut best,
+                        SurfaceGap::RouteShapeUnproven {
+                            handler,
+                            type_name: type_name.to_string(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+    best.or(Some(SurfaceGap::NoRouteHandler(pattern)))
+}
+
+/// The first gap the walk found: `Silent` says more than `HandBuilt`, which says
+/// more than a type the reader cannot tie to the arm.
+fn keep(slot: &mut Option<SurfaceGap>, gap: SurfaceGap) {
+    let rank = |gap: &SurfaceGap| match gap {
+        SurfaceGap::RouteRefuses { .. } => 3,
+        SurfaceGap::HandBuiltBody { .. } => 2,
+        _ => 1,
+    };
+    if slot.as_ref().is_none_or(|held| rank(&gap) > rank(held)) {
+        *slot = Some(gap);
+    }
+}
+
 fn kind_gap(root: &Path, kind: &'static str) -> Option<SurfaceGap> {
     match frame_kinds(root) {
         Err(()) => Some(SurfaceGap::AuthorityUnavailable("frame-kind taxonomy")),
@@ -291,11 +967,197 @@ fn kind_gap(root: &Path, kind: &'static str) -> Option<SurfaceGap> {
     }
 }
 
+/// One line of the recorded carriage debt: the pattern and type it excuses, and
+/// the reason the row gives.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CarriageRecord {
+    pub pattern: String,
+    pub type_name: String,
+    pub reason: String,
+    pub line: usize,
+}
+
+/// What the recorded array keys a row by. Spelled here so the table and the
+/// report cannot drift apart.
+fn carriage_key(pattern: &str, type_name: &str) -> String {
+    format!("{pattern} | {type_name}")
+}
+
+/// The rows a route arm leaves unproven, as opposed to the ones that say the
+/// surface is missing or unreadable — recorded debt excuses the first kind only.
+fn unproven_carriage(gap: &Option<SurfaceGap>) -> bool {
+    matches!(
+        gap,
+        Some(SurfaceGap::RouteRefuses { .. })
+            | Some(SurfaceGap::HandBuiltBody { .. })
+            | Some(SurfaceGap::RouteShapeUnproven { .. })
+    )
+}
+
+/// The recorded rows, read one per line without a JSON dependency the way
+/// `refusal` reads its table. `None` means the file could not be opened at all;
+/// an empty `Vec` means the debt is gone, which is a different answer.
+fn load_carriage(root: &Path) -> Option<Vec<CarriageRecord>> {
+    let text = fs::read_to_string(root.join(CARRIAGE_TABLE)).ok()?;
+    let mut rows = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let Some(row) = array_row(raw.trim_start()) else {
+            continue;
+        };
+        let mut parts = row.splitn(3, '|').map(str::trim);
+        rows.push(CarriageRecord {
+            pattern: parts.next().unwrap_or("").to_string(),
+            type_name: parts.next().unwrap_or("").to_string(),
+            reason: parts.next().unwrap_or("").to_string(),
+            line: index + 1,
+        });
+    }
+    Some(rows)
+}
+
+/// What the recorded array says about one row's outcome. A row that carries its
+/// bytes has to leave the array; a row still unproven is tolerated; a row missing
+/// from the array leaves its gap as new debt.
+#[derive(Debug, PartialEq, Eq)]
+enum CarriageVerdict {
+    Held,
+    Retired { line: usize, key: String },
+    Unrecorded,
+}
+
+fn carriage_verdict(
+    record: Option<&CarriageRecord>,
+    gap: &Option<SurfaceGap>,
+) -> Option<CarriageVerdict> {
+    let record = record?;
+    if gap.is_none() {
+        return Some(CarriageVerdict::Retired {
+            line: record.line,
+            key: carriage_key(&record.pattern, &record.type_name),
+        });
+    }
+    if unproven_carriage(gap) {
+        return Some(CarriageVerdict::Held);
+    }
+    Some(CarriageVerdict::Unrecorded)
+}
+
+/// The contents of a JSON string element that starts a line, or `None` for a
+/// line holding no element: the array is read by shape, without a parser.
+fn array_row(line: &str) -> Option<String> {
+    let end = line.find('"')?;
+    if !line[..end].bytes().all(|byte| byte.is_ascii_whitespace()) {
+        return None;
+    }
+    let mut index = end + 1;
+    while index < line.len() {
+        match line.as_bytes()[index] {
+            b'\\' => index += 2,
+            b'"' => return Some(line[end + 1..index].to_string()),
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn find_carriage(root: &Path, pattern: &str, type_name: &str) -> Option<CarriageRecord> {
+    load_carriage(root)?
+        .into_iter()
+        .find(|row| row.pattern == pattern && row.type_name == type_name)
+}
+
+fn table_finding(line: usize, message: String) -> Finding {
+    Finding {
+        file: CARRIAGE_TABLE.to_string(),
+        line,
+        rule: RULE,
+        message,
+        weight: 1,
+    }
+}
+
+/// The recorded array against the live table: a row that cannot be read as
+/// `pattern | type | reason`, one naming no READY route row, and one repeated
+/// are all defects, because each lets a missing claim look like a retired one.
+pub fn carriage_findings(root: &Path) -> Vec<Finding> {
+    let Some(rows) = load_carriage(root) else {
+        return vec![table_finding(
+            1,
+            format!(
+                "{CARRIAGE_TABLE} cannot be read, so the carriage arm has no recorded debt \
+                    to compare against"
+            ),
+        )];
+    };
+    let live: BTreeSet<String> = wireparity_table::READY
+        .iter()
+        .filter_map(|row| match row.emitter {
+            Emitter::Route(pattern) => Some(carriage_key(pattern, row.rust_type)),
+            _ => None,
+        })
+        .collect();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out = Vec::new();
+    for row in &rows {
+        if row.pattern.is_empty()
+            || !row.pattern.starts_with('/')
+            || row.type_name.is_empty()
+            || row.reason.is_empty()
+        {
+            out.push(table_finding(
+                row.line,
+                format!(
+                    "row {:?} is not `pattern | rust type | reason`, so nothing can retire it \
+                     by name",
+                    row
+                ),
+            ));
+            continue;
+        }
+        let key = carriage_key(&row.pattern, &row.type_name);
+        if !seen.insert(key.clone()) {
+            out.push(table_finding(
+                row.line,
+                format!(
+                    "{key} is recorded twice, so a row the edit lost reads like a row the \
+                        burn-down retired"
+                ),
+            ));
+        }
+        if !live.contains(&key) {
+            out.push(table_finding(
+                row.line,
+                format!("{key} is recorded and no READY route row names it any more"),
+            ));
+        }
+    }
+    out
+}
+
+/// How much recorded carriage debt the tree still carries, for the verdict line.
+pub fn carriage_recorded_count(root: &Path) -> usize {
+    load_carriage(root).map_or(0, |rows| rows.len())
+}
+
 /// The surface finding for one row, which is owed whether or not its shapes agree:
 /// an agreeing pair on an unmounted surface is the finding this gate exists to
 /// catch, and the shapes tell a reader nothing about it.
 fn surface_findings(root: &Path, pair: &PairView, emitter: &Emitter) -> Vec<Finding> {
-    let Some(gap) = surface_gap(root, emitter, pair.rust_type) else {
+    let gap = surface_gap(root, emitter, pair.rust_type);
+    if let Emitter::Route(pattern) = emitter {
+        let record = find_carriage(root, pattern, pair.rust_type);
+        match carriage_verdict(record.as_ref(), &gap) {
+            Some(CarriageVerdict::Retired { line, key }) => {
+                return vec![table_finding(
+                    line,
+                    format!("{key} carries its row now: the array only shrinks"),
+                )];
+            }
+            Some(CarriageVerdict::Held) => return Vec::new(),
+            _ => {}
+        }
+    }
+    let Some(gap) = gap else {
         return Vec::new();
     };
     let message = match &gap {
@@ -316,6 +1178,28 @@ fn surface_findings(root: &Path, pair: &PairView, emitter: &Emitter) -> Vec<Find
         ),
         SurfaceGap::NoShapeAtSite { site, type_name } => format!(
             "{} claims a card shaped at {site:?}, which never handles {type_name} as a value",
+            pair.rust_type
+        ),
+        SurfaceGap::RouteRefuses { handler } => format!(
+            "{} claims {} and {handler:?} answers it with no payload: mounted is not carried",
+            pair.rust_type,
+            emitter.claim()
+        ),
+        SurfaceGap::HandBuiltBody { handler, type_name } => format!(
+            "{} claims {} and the only bytes at {handler:?} are a json! literal {type_name} does \
+             not own",
+            pair.rust_type,
+            emitter.claim()
+        ),
+        SurfaceGap::RouteShapeUnproven { handler, type_name } => format!(
+            "{} claims {} and no value at {handler:?} is tied to {type_name}, so the route's \
+             bytes are this row's on paper only",
+            pair.rust_type,
+            emitter.claim()
+        ),
+        SurfaceGap::NoRouteHandler(pattern) => format!(
+            "{} claims {pattern:?}, which is mounted with no handler defined in the host, so \
+             the claim has no site to check",
             pair.rust_type
         ),
         SurfaceGap::AuthorityUnavailable(authority) => format!(
@@ -1513,14 +2397,139 @@ use crate::other::Spec;
         let unproven: Vec<String> = wireparity_table::READY
             .iter()
             .filter_map(|row| {
-                surface_gap(&root(), &row.emitter, row.rust_type)
-                    .map(|gap| format!("{}:{} → {gap:?}", row.rust_file, row.rust_type))
+                let view = PairView {
+                    go_file: row.go_file,
+                    go_type: row.go_type,
+                    ts_file: row.ts_file,
+                    ts_type: row.ts_type,
+                    rust_file: row.rust_file,
+                    rust_type: row.rust_type,
+                    fields: row.fields,
+                };
+                surface_findings(&root(), &view, &row.emitter)
+                    .into_iter()
+                    .map(|finding| {
+                        format!("{}:{} → {}", row.rust_file, row.rust_type, finding.message)
+                    })
+                    .next()
             })
             .collect();
         assert!(
             unproven.is_empty(),
-            "READY rows with no mounted emitter:\n{}",
+            "READY rows with an unproven, unrecorded emitter:\n{}",
             unproven.join("\n")
         );
+    }
+
+    /// A mounted pattern whose every arm refuses carries nothing, whatever its
+    /// shapes agree about: this is the row the old arm passed on mounting alone.
+    #[test]
+    fn a_mounted_pattern_that_only_refuses_is_not_carriage() {
+        assert_eq!(
+            surface_gap(&root(), &Emitter::Route("/device"), "DeviceView"),
+            Some(SurfaceGap::RouteRefuses {
+                handler: "Core/crates/serve/src/router.rs:669".to_string()
+            })
+        );
+    }
+
+    /// `json!` bytes are a payload no declared Rust type owns, so the row's field
+    /// set is not what the route sends.
+    #[test]
+    fn a_json_literal_is_not_a_carried_type() {
+        assert_eq!(
+            surface_gap(&root(), &Emitter::Route("/skills"), "SkillEntry"),
+            Some(SurfaceGap::HandBuiltBody {
+                handler: "Core/crates/serve/src/skill_routes.rs:98".to_string(),
+                type_name: "SkillEntry".to_string()
+            })
+        );
+    }
+
+    /// A body that decodes the row's type carries it inbound: an arm answering a
+    /// status is not a refusal to carry.
+    #[test]
+    fn a_decoded_request_body_is_carriage() {
+        assert_eq!(
+            surface_gap(&root(), &Emitter::Route("/changes/stage"), "StageBody"),
+            None
+        );
+    }
+
+    /// Recorded debt is tolerated while it holds, has to leave the array once the
+    /// route carries, and never excuses a surface that is missing outright.
+    #[test]
+    fn recorded_carriage_debt_only_covers_what_it_records() {
+        let record = CarriageRecord {
+            pattern: "/x".to_string(),
+            type_name: "Row".to_string(),
+            reason: "unproven".to_string(),
+            line: 3,
+        };
+        let refuses = Some(SurfaceGap::RouteRefuses {
+            handler: "f.rs:1".to_string(),
+        });
+        assert_eq!(
+            carriage_verdict(Some(&record), &refuses),
+            Some(CarriageVerdict::Held)
+        );
+        assert_eq!(
+            carriage_verdict(Some(&record), &None),
+            Some(CarriageVerdict::Retired {
+                line: 3,
+                key: "/x | Row".to_string()
+            })
+        );
+        assert_eq!(
+            carriage_verdict(Some(&record), &Some(SurfaceGap::Unmounted("/x"))),
+            Some(CarriageVerdict::Unrecorded)
+        );
+        assert_eq!(carriage_verdict(None, &refuses), None);
+    }
+
+    /// The committed array is read the way the gate reads it: every row parses, is
+    /// unique, names a live READY pair, and its route is mounted.
+    #[test]
+    fn the_committed_carriage_array_is_credible() {
+        let r = root();
+        assert!(
+            carriage_findings(&r).is_empty(),
+            "recorded carriage debt is not readable: {:?}",
+            carriage_findings(&r)
+        );
+        let rows = load_carriage(&r).expect("the array is committed");
+        assert_eq!(carriage_recorded_count(&r), rows.len());
+        let mounted = mounted_routes(&r).expect("the mounted inventory reads");
+        for row in &rows {
+            assert!(
+                mounted.contains(&crate::ports::canonical(&row.pattern)),
+                "{} is recorded and not mounted",
+                row.pattern
+            );
+        }
+    }
+
+    /// A table that cannot be read, a row shaped wrong, and a row no live pair
+    /// names are each a finding: an absent array must not read as a paid one.
+    #[test]
+    fn an_unreadable_or_stale_carriage_array_reports_itself() {
+        let paid = fixture_root("carriage-paid");
+        let unreadable = carriage_findings(&paid);
+        assert_eq!(unreadable.len(), 1, "{unreadable:?}");
+        assert_eq!(unreadable[0].file, CARRIAGE_TABLE);
+        write(&paid, CARRIAGE_TABLE, "[\n]\n");
+        assert!(
+            carriage_findings(&paid).is_empty(),
+            "an empty array is a debt paid in full"
+        );
+
+        let stale = fixture_root("carriage-stale");
+        write(
+            &stale,
+            CARRIAGE_TABLE,
+            "[\n  \"/no/such/pair | Ghost | nothing behind it\",\n  \"no-split-line\"\n]\n",
+        );
+        let found = carriage_findings(&stale);
+        assert_eq!(found.len(), 2, "{found:?}");
     }
 }
