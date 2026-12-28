@@ -851,8 +851,9 @@ mod tests {
 
     /// Why a release's recorded prehash could not be read, or did not hold: an
     /// unlisted tag is a bump that left the fixture behind, a malformed field is a
-    /// manifest that stopped being one, and a stale digest is a release whose asset
-    /// changed under its own tag. Each is a different thing to fix.
+    /// manifest that stopped being one, a stale digest is a release whose asset
+    /// changed under its own tag, and a pending entry is a release that has not
+    /// published yet. Each is a different thing to fix.
     #[derive(Debug, PartialEq, Eq, thiserror::Error)]
     enum ScFault {
         #[error("{0} is unset: no release tag pins which prehash to check")]
@@ -863,13 +864,27 @@ mod tests {
         Malformed(String, &'static str),
         #[error("the prehash recorded for {0} is not this published file's digest")]
         Stale(String),
+        #[error(
+            "published-sc.json declares {0} pending — measure the digest after the release publishes"
+        )]
+        Pending(String),
     }
+
+    /// The key an entry carries in place of a digest: its own tag, so a declaration
+    /// cannot be copied to another entry and a non-string is no declaration.
+    const PENDING_KEY: &str = "pending_publish";
 
     /// The manifest entry recorded for `tag`: the asset name its digest was measured
     /// over, and the hex itself.
     fn published_fields(tag: &str) -> Result<(String, String), ScFault> {
-        let root = serde_json::from_str::<serde_json::Value>(PUBLISHED_SC_FILE)
-            .expect("the committed prehash manifest is JSON");
+        entry_fields(PUBLISHED_SC_FILE, tag)
+    }
+
+    /// One entry of one manifest text. A declared-pending entry has no digest to hand
+    /// back, so it refuses with its own cause instead of a missing-field fault.
+    fn entry_fields(manifest: &str, tag: &str) -> Result<(String, String), ScFault> {
+        let root =
+            serde_json::from_str::<serde_json::Value>(manifest).expect("the manifest is JSON");
         let Some(entries) = root.get("entries") else {
             return Err(ScFault::Malformed(tag.to_string(), "entries"));
         };
@@ -882,9 +897,103 @@ mod tests {
             .ok_or_else(|| ScFault::Malformed(tag.to_string(), "asset"))?;
         let hex = entry
             .get("blake2b_512_hex")
-            .and_then(|value| value.as_str())
-            .ok_or_else(|| ScFault::Malformed(tag.to_string(), "blake2b_512_hex"))?;
-        Ok((asset.to_string(), hex.to_string()))
+            .and_then(|value| value.as_str());
+        if entry.get(PENDING_KEY).and_then(|value| value.as_str()) != Some(tag) {
+            let hex = hex.ok_or_else(|| ScFault::Malformed(tag.to_string(), "blake2b_512_hex"))?;
+            return Ok((asset.to_string(), hex.to_string()));
+        }
+        Err(match hex {
+            Some(_) => ScFault::Malformed(tag.to_string(), PENDING_KEY),
+            None => ScFault::Pending(tag.to_string()),
+        })
+    }
+
+    /// A one-entry manifest, so the declared shapes are judged without a second
+    /// committed fixture.
+    fn sc_manifest(tag: &str, entry: serde_json::Value) -> String {
+        serde_json::json!({
+            "schema": "reasonix-published-prehash-v1",
+            "entries": { tag: entry },
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_declared_pending_release_names_its_own_cause() {
+        let tag = "studio-v9.9.9";
+        let manifest = sc_manifest(
+            tag,
+            serde_json::json!({"asset": PUBLISHED_ARTIFACT, PENDING_KEY: tag}),
+        );
+        assert_eq!(
+            entry_fields(&manifest, tag),
+            Err(ScFault::Pending(tag.into())),
+            "a pending release read as a field it does not carry"
+        );
+    }
+
+    #[test]
+    fn a_pending_declaration_says_so_and_not_that_the_field_is_missing() {
+        let tag = "studio-v9.9.9";
+        let manifest = sc_manifest(
+            tag,
+            serde_json::json!({"asset": PUBLISHED_ARTIFACT, PENDING_KEY: tag}),
+        );
+        let fault = entry_fields(&manifest, tag).expect_err("the pending entry has no digest");
+        let said = fault.to_string();
+        assert!(said.contains("pending"), "{said}");
+        assert!(
+            said.contains("after the release publishes"),
+            "{said} does not say when the digest exists"
+        );
+        assert!(
+            !said.contains("no usable"),
+            "{said} reuses the malformed-field cause"
+        );
+    }
+
+    #[test]
+    fn a_declaration_beside_a_digest_is_no_declaration() {
+        let tag = "studio-v9.9.9";
+        let manifest = sc_manifest(
+            tag,
+            serde_json::json!({
+                "asset": PUBLISHED_ARTIFACT,
+                "blake2b_512_hex": digest('a'),
+                PENDING_KEY: tag,
+            }),
+        );
+        assert_eq!(
+            entry_fields(&manifest, tag),
+            Err(ScFault::Malformed(tag.into(), PENDING_KEY)),
+            "one entry carried two states and read as the easier one"
+        );
+    }
+
+    #[test]
+    fn a_declaration_naming_another_tag_or_no_string_is_no_declaration() {
+        let tag = "studio-v9.9.9";
+        let borrowed = sc_manifest(
+            tag,
+            serde_json::json!({"asset": PUBLISHED_ARTIFACT, PENDING_KEY: "studio-v9.9.8"}),
+        );
+        let flag = sc_manifest(
+            tag,
+            serde_json::json!({"asset": PUBLISHED_ARTIFACT, PENDING_KEY: true}),
+        );
+        for manifest in [&borrowed, &flag] {
+            assert_eq!(
+                entry_fields(manifest, tag),
+                Err(ScFault::Malformed(tag.into(), "blake2b_512_hex")),
+                "a marker that does not name its own entry was read as one: {manifest}"
+            );
+        }
+    }
+
+    /// A whole BLAKE2b-512 digest in the recorded form, so a test varies one property
+    /// of it rather than carrying a 128-character literal.
+    fn digest(byte: char) -> String {
+        byte.to_string().repeat(128)
     }
 
     /// The committed pair's `sc`, read from the manifest under the tag its sidecar was
