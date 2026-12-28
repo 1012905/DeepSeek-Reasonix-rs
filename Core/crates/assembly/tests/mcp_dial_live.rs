@@ -5,7 +5,10 @@
 //! model and the status surface read them. Nothing here assigns the state: the
 //! bindings come from the real load, the real dial, and the real open.
 
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use axum::Json;
@@ -494,4 +497,298 @@ async fn a_stdio_declaration_is_refused_as_unlaunchable_rather_than_faked() {
         Err(McpRuntimeError::NoLauncher) => {}
         other => panic!("stdio must answer the launcher refusal, got {other:?}"),
     }
+}
+
+
+
+
+// ---------------------------------------------------------------------------
+// CONFIG-027: the dialer wraps what it dials. Go hands every client a
+// `newReconnectingTransport` (`plugin.go:1236`) so the *next call* after a drop
+// reconnects, and `transport_reconnect.go:79` bounds that to one replacement per
+// call. Unwrapped, a restarted server stays dead until somebody presses
+// reconnect.
+//
+// The oracle replays only a connection that died before the request was written
+// (`transport_sse.go:274`), which is why this drives the legacy-SSE transport:
+// its GET stream ending is exactly that death. Streamable HTTP answers a dead
+// endpoint with an unmarked I/O error and Go deliberately leaves it unreplayed.
+// ---------------------------------------------------------------------------
+
+/// One restartable legacy-SSE MCP peer on a fixed address. Each generation owns
+/// one mailbox: the long-lived GET stream drains it, and every POST drops its
+/// answer in and is accepted with no body — the framing the spec's legacy
+/// transport actually uses. Retiring a generation closes its stream, which is
+/// the state a server restart leaves a held connection in.
+struct SsePeer {
+    addr: std::net::SocketAddr,
+    streams: Arc<AtomicUsize>,
+    generations: Arc<Mutex<Vec<Arc<SseGeneration>>>>,
+}
+
+/// The live state of one peer generation.
+struct SseGeneration {
+    mailbox: Mutex<Vec<String>>,
+    woke: std::sync::Condvar,
+    retired: AtomicBool,
+}
+
+impl SseGeneration {
+    fn new() -> Self {
+        SseGeneration {
+            mailbox: Mutex::new(Vec::new()),
+            woke: std::sync::Condvar::new(),
+            retired: AtomicBool::new(false),
+        }
+    }
+}
+
+impl SsePeer {
+    /// Reserves an ephemeral port, releases it, and lets each generation re-bind
+    /// the same address so a redial reaches the successor at the same URL.
+    fn start() -> Self {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("peer probe bind");
+        let addr = probe.local_addr().unwrap();
+        drop(probe);
+        let peer = SsePeer {
+            addr,
+            streams: Arc::new(AtomicUsize::new(0)),
+            generations: Arc::new(Mutex::new(Vec::new())),
+        };
+        peer.open_generation();
+        peer
+    }
+
+    /// Binds one accept loop; a busy port retries until the predecessor frees it.
+    fn open_generation(&self) {
+        let generation = Arc::new(SseGeneration::new());
+        self.generations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(generation.clone());
+        let addr = self.addr;
+        let streams = self.streams.clone();
+        std::thread::spawn(move || {
+            for _ in 0..200 {
+                let Ok(listener) = std::net::TcpListener::bind(addr) else {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    continue;
+                };
+                accept_generation(&listener, &generation, &streams);
+                return;
+            }
+        });
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}/mcp", self.addr)
+    }
+
+    /// GET streams served across every generation: one per connection dialed.
+    fn stream_count(&self) -> usize {
+        self.streams.load(Ordering::SeqCst)
+    }
+
+    /// Waits for `want` streams to have been served.
+    fn await_streams(&self, want: usize) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while self.stream_count() < want && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            self.stream_count() >= want,
+            "expected {want} GET streams, saw {}",
+            self.stream_count()
+        );
+    }
+
+    /// Ends every live stream and opens a successor on the same address.
+    fn restart(&self) {
+        let live = self
+            .generations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        for generation in &live {
+            generation.retired.store(true, Ordering::SeqCst);
+            generation.woke.notify_all();
+        }
+        // The predecessor has to release the port before the successor binds.
+        let started = std::time::Instant::now();
+        while std::time::Instant::now() - started < std::time::Duration::from_secs(5) {
+            let Ok(probe) = std::net::TcpListener::bind(self.addr) else {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                continue;
+            };
+            drop(probe);
+            break;
+        }
+        self.open_generation();
+    }
+}
+
+/// Answers one generation's connections: the GET holds its stream and drains the
+/// mailbox; each POST queues its answer there and is accepted empty.
+fn accept_generation(
+    listener: &std::net::TcpListener,
+    generation: &Arc<SseGeneration>,
+    streams: &Arc<AtomicUsize>,
+) {
+    for incoming in listener.incoming() {
+        let Ok(socket) = incoming else { continue };
+        if generation.retired.load(Ordering::SeqCst) {
+            return;
+        }
+        let generation = generation.clone();
+        let streams = streams.clone();
+        std::thread::spawn(move || serve_connection(socket, &generation, &streams));
+    }
+}
+
+fn serve_connection(mut socket: TcpStream, generation: &SseGeneration, streams: &Arc<AtomicUsize>) {
+    let head = read_head(&mut socket);
+    eprintln!("PEER HEAD FULL:\n{head}");
+    let first_line = head.lines().next().unwrap_or("").to_string();
+    eprintln!("CONN {:?} -> {}", std::thread::current().id(), first_line);
+    if head.starts_with("GET ") {
+        streams.fetch_add(1, Ordering::SeqCst);
+        let _ = socket.write_all(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n",
+        );
+        let _ = socket.write_all(b"event: endpoint\r\ndata: /messages?session=sse\r\n\r\n");
+        let _ = socket.flush();
+        // Hold the stream until this generation retires, draining as it goes.
+        let mut guard = generation
+            .mailbox
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while !generation.retired.load(Ordering::SeqCst) {
+            if guard.is_empty() {
+                let (waited, _) = generation
+                    .woke
+                    .wait_timeout(guard, std::time::Duration::from_millis(50))
+                    .expect("mailbox condvar");
+                guard = waited;
+                continue;
+            }
+            let queued = std::mem::take(&mut *guard);
+            drop(guard);
+            for reply in queued {
+                let _ = socket
+                    .write_all(format!("event: message\r\ndata: {reply}\r\n\r\n").as_bytes());
+            }
+            let _ = socket.flush();
+            guard = generation
+                .mailbox
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        let _ = socket.shutdown(std::net::Shutdown::Both);
+        return;
+    }
+    let body = read_body(&head, &mut socket);
+    generation
+        .mailbox
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(sse_reply_for(&body));
+    generation.woke.notify_all();
+    eprintln!("PEER POST REPLY sent (gen retired={})", generation.retired.load(Ordering::SeqCst));
+    let _ = socket.write_all(
+        b"HTTP/1.1 202 Accepted\r\ncontent-type: application/json\r\ncontent-length: 0\r\n\r\n",
+    );
+    let _ = socket.flush();
+    let _ = socket.shutdown(std::net::Shutdown::Both);
+}
+
+/// The JSON-RPC answer one posted request deserves.
+fn sse_reply_for(body: &str) -> String {
+    let request = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let method = request
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let result = match method {
+        "initialize" => json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"sse-peer","version":"1"}}),
+        "tools/list" => json!({"tools":[{"name":"echo","description":"Echo one phrase back.","inputSchema":{"type":"object"}}]}),
+        _ => json!({"content":[{"type":"text","text":"sse peer answered"}],"isError":false}),
+    };
+    json!({"jsonrpc":"2.0","id":id,"result":result}).to_string()
+}
+
+fn read_head(socket: &mut TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    let mut blank_runs = 0;
+    while blank_runs < 2 && buf.len() < 16_384 {
+        match socket.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {
+                buf.push(byte[0]);
+                if byte[0] == b'\n' {
+                    blank_runs += 1;
+                } else if byte[0] != b'\r' {
+                    blank_runs = 0;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn read_body(head: &str, socket: &mut TcpStream) -> String {
+    let mut length = 0usize;
+    for line in head.lines() {
+        if line.to_ascii_lowercase().starts_with("content-length:") {
+            length = line
+                .split_once(':')
+                .map(|(_, rest)| rest.trim().parse().unwrap_or(0))
+                .unwrap_or(0);
+        }
+    }
+    let mut body = vec![0u8; length];
+    if length > 0 {
+        let _ = socket.read_exact(&mut body);
+    }
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+/// The dialer hands the host a reconnecting handle, so a dropped SSE stream is
+/// recovered by the next call instead of staying dead until a manual reconnect.
+#[test]
+fn a_dropped_sse_stream_is_recovered_by_the_next_call() {
+    let tmp = scratch("rewrap-sse");
+    let state_dir = tmp.join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let peer = SsePeer::start();
+
+    let host = Arc::new(McpHostAssembly::new());
+    let dial = McpDial::new(host.clone(), state_dir);
+    let entry = reasonix_serve::boot::reasonix_config::plugin::PluginEntry {
+        name: "sse-demo".to_owned(),
+        kind: "sse".to_owned(),
+        url: peer.url(),
+        ..Default::default()
+    };
+    let dialed = dial
+        .dial_one(&entry, &tmp)
+        .expect("the sse server dials and lists");
+    assert_eq!(dialed.listed, 1, "the peer publishes one tool");
+    peer.await_streams(1);
+
+    // Retire the generation: the open stream ends underneath the held handle.
+    peer.restart();
+
+    let answer = dial
+        .redial_probe("sse-demo")
+        .expect("the next call replays on a replacement connection");
+    assert_eq!(answer, "sse peer answered");
+    peer.await_streams(2);
+    assert_eq!(
+        peer.stream_count(),
+        2,
+        "exactly one replacement stream, never a redial loop"
+    );
 }

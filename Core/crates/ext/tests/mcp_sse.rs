@@ -349,3 +349,33 @@ fn deadline_exceeded_sends_cancelled_notification() {
             .any(|request| body_json(&request.body)["method"] == json!("notifications/cancelled"))
     });
 }
+
+/// CONFIG-027 probe: the wrapper only replays a connection that died *before*
+/// the request was written (Go `transport_sse.go:274`, whose comment names that
+/// case). Whether a restarted server is recoverable at all depends on this latch
+/// surviving into a later call, so the shape is measured rather than assumed.
+#[test]
+fn a_stream_that_ended_before_the_request_reports_the_gone_latch() {
+    let peer = HttpPeer::new(|req: &PeerRequest, conn: &mut PeerConn| {
+        if req.method == "GET" {
+            let mut sse = conn.start_sse();
+            sse.send_event("endpoint", "/messages");
+            return;
+        }
+        conn.respond(202, &[], b"");
+    });
+    let transport = connect(peer.base_url(), BTreeMap::new());
+    support::wait_until("stream ended", Duration::from_secs(3), || {
+        matches!(
+            transport.call("ping", None),
+            Err(TransportError::Gone) | Err(TransportError::Io(_))
+        )
+    });
+    let err = transport
+        .call("ping", None)
+        .expect_err("the stream is gone for good");
+    assert!(
+        matches!(err, TransportError::Gone),
+        "a pre-write death must be marked replayable, got {err:?}"
+    );
+}

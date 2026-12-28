@@ -95,6 +95,17 @@ pub enum ActivationDecision {
     Disabled,
 }
 
+impl ActivationDecision {
+    /// Falls back to what the capability declares when nothing overrides it.
+    pub fn decide(self, declared: bool) -> bool {
+        match self {
+            ActivationDecision::Enabled => true,
+            ActivationDecision::Disabled => false,
+            ActivationDecision::Undecided => declared,
+        }
+    }
+}
+
 /// One durable enable/disable decision (Go `config.ActivationOverride`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ActivationOverride {
@@ -330,6 +341,68 @@ impl ActivationStore {
         Ok(self.skill_resolver_for(root)?.scope(name))
     }
 
+    /// Whether one MCP server is on in `root`; `declared` is what its own
+    /// declaration asks for when nothing overrides it.
+    pub fn mcp_enabled(
+        &self,
+        name: &str,
+        root: &str,
+        declared: bool,
+    ) -> Result<bool, ActivationError> {
+        Ok(self
+            .mcp_decision(name, root)?
+            .decide(declared))
+    }
+
+    /// The verdict governing `name` in `root`, or `Undecided` when no row does.
+    /// A caller that has to put the prior state back needs this rather than a
+    /// bool: an absent row and an explicit `false` are different rollbacks.
+    pub fn mcp_decision(
+        &self,
+        name: &str,
+        root: &str,
+    ) -> Result<ActivationDecision, ActivationError> {
+        let file = self.load()?;
+        Ok(match deciding_row(&file.overrides, &mcp_probe(name), root) {
+            Some(row) if row.enabled => ActivationDecision::Enabled,
+            Some(_) => ActivationDecision::Disabled,
+            None => ActivationDecision::Undecided,
+        })
+    }
+
+    /// Records a durable MCP decision for `name` at `scope`.
+    pub fn set_mcp_enabled(
+        &self,
+        name: &str,
+        root: &str,
+        scope: ActivationScope,
+        enabled: bool,
+    ) -> Result<(), ActivationError> {
+        let mut override_ = mcp_override_for(name, root, scope);
+        override_.enabled = enabled;
+        self.set_override(override_)
+    }
+
+    /// Removes `name`'s MCP decision at `scope`, restoring what it inherits.
+    pub fn clear_mcp(
+        &self,
+        name: &str,
+        root: &str,
+        scope: ActivationScope,
+    ) -> Result<(), ActivationError> {
+        self.clear_override(mcp_override_for(name, root, scope))
+    }
+
+    /// Where the MCP decision currently governing `name` in `root` lives.
+    pub fn mcp_override_scope(
+        &self,
+        name: &str,
+        root: &str,
+    ) -> Result<Option<ActivationScope>, ActivationError> {
+        let file = self.load()?;
+        Ok(deciding_row(&file.overrides, &mcp_probe(name), root).map(|row| row.scope))
+    }
+
     /// One locked read-modify-write transaction.
     fn update(&self, mutate: impl FnOnce(&mut ActivationFile)) -> Result<(), ActivationError> {
         if self.path.as_os_str().is_empty() {
@@ -513,6 +586,29 @@ pub fn skill_override_for(name: &str, root: &str, scope: ActivationScope) -> Act
         },
         root,
     )
+}
+
+/// The override identity for an MCP server `name` at `scope`. A server is named
+/// exactly as declared, so unlike a skill the name needs no key folding.
+pub fn mcp_override_for(name: &str, root: &str, scope: ActivationScope) -> ActivationOverride {
+    place_project_row(
+        ActivationOverride {
+            kind: CapabilityKind::Mcp,
+            scope,
+            name: name.trim().to_owned(),
+            ..Default::default()
+        },
+        root,
+    )
+}
+
+/// The probe that finds whichever row governs `name`, project layer first.
+fn mcp_probe(name: &str) -> ActivationOverride {
+    ActivationOverride {
+        kind: CapabilityKind::Mcp,
+        name: name.trim().to_owned(),
+        ..Default::default()
+    }
 }
 
 /// Files a project row under `root`, falling back to the global layer when

@@ -20,7 +20,7 @@ use serde_json::Value;
 use super::cancellation::{CANCELLED_METHOD, CancelCause, cancel_request};
 use super::http::{EventStream, HttpClient, HttpClientConfig, HttpError, HttpReply};
 use super::http_headers::modern_request_headers;
-use super::seam::{Transport, TransportError};
+use super::seam::{OwnedTransport, Transport, TransportError};
 use super::version::Era;
 use super::wire::{
     InboundMessage, RpcRequest, decode_inbound_message, decode_rpc_response, is_notification_id,
@@ -241,6 +241,14 @@ impl StreamableHttpTransport {
             HttpReply::Json(bytes) => Self::decode_result(&bytes),
             HttpReply::Events(stream) => self.read_sse(stream, id),
         }
+    }
+}
+
+impl OwnedTransport for StreamableHttpTransport {
+    /// The inherent close: the session's DELETE then the client shutdown. It is
+    /// idempotent because a replacement dial closes its predecessor.
+    fn close(&self) {
+        StreamableHttpTransport::close(self);
     }
 }
 

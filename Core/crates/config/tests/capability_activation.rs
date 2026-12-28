@@ -4,8 +4,9 @@
 use std::path::Path;
 
 use reasonix_config::capability_activation::{
-    ActivationError, ActivationFile, ActivationScope, ActivationStore, CapabilityKind, FILE_NAME,
-    PATH_PREFIX, REPO_PREFIX, project_key, skill_override_for,
+    ActivationDecision, ActivationError, ActivationFile, ActivationOverride, ActivationScope,
+    ActivationStore, CapabilityKind, FILE_NAME, PATH_PREFIX, REPO_PREFIX, mcp_override_for,
+    project_key, skill_override_for,
 };
 use reasonix_config::project_grants::path_fingerprint;
 
@@ -299,4 +300,125 @@ fn switches_lists_the_names_discovery_cannot_ask_for() {
     let (off, on) = resolver.switches();
     assert!(off.contains(&"off-one".to_owned()) && off.contains(&"mine".to_owned()));
     assert_eq!(on, vec!["on-one".to_owned()]);
+}
+
+// ---------------------------------------------------------------------------
+// CONFIG-027: the MCP arm of the same store. A server switch is a `kind: mcp`
+// row, so it must resolve, persist and clear exactly the way a skill row does.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_mcp_row_is_written_as_the_mcp_kind_and_read_back() {
+    let home = tempfile::tempdir().expect("home");
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
+    let store = ActivationStore::new(home.path());
+    store
+        .set_mcp_enabled("demo", &root, ActivationScope::Global, false)
+        .expect("switch off");
+
+    let on_disk = std::fs::read_to_string(home.path().join(FILE_NAME)).expect("file");
+    assert!(
+        on_disk.contains("\"kind\": \"mcp\""),
+        "the row must not be filed as a skill: {on_disk}"
+    );
+    assert!(!store.mcp_enabled("demo", &root, true).expect("read"));
+    assert_eq!(
+        store.mcp_override_scope("demo", &root).expect("scope"),
+        Some(ActivationScope::Global)
+    );
+}
+
+#[test]
+fn an_mcp_project_row_beats_the_global_row_then_the_declared_default() {
+    let home = tempfile::tempdir().expect("home");
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
+    let key = project_key(&root);
+    write_rows(
+        home.path(),
+        2,
+        &[
+            ("mcp", "global", "", true),
+            ("mcp", "project", &key, false),
+        ],
+    );
+    let store = ActivationStore::new(home.path());
+    assert!(
+        !store.mcp_enabled("review", &root, true).expect("read"),
+        "the project exception governs this workspace"
+    );
+    assert_eq!(
+        store.mcp_override_scope("review", &root).expect("scope"),
+        Some(ActivationScope::Project)
+    );
+}
+
+#[test]
+fn clearing_an_mcp_row_makes_the_server_inherit_again() {
+    let home = tempfile::tempdir().expect("home");
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
+    let store = ActivationStore::new(home.path());
+    store
+        .set_mcp_enabled("demo", &root, ActivationScope::Global, false)
+        .expect("switch off");
+    store
+        .clear_mcp("demo", &root, ActivationScope::Global)
+        .expect("clear");
+    assert!(store.mcp_enabled("demo", &root, true).expect("re-resolved"));
+    assert_eq!(
+        store.mcp_override_scope("demo", &root).expect("scope"),
+        None
+    );
+}
+
+/// The rollback arm Go keeps apart as `ErrSwitchNotUndone`: the caller needs the
+/// row it is about to overwrite in order to put it back, so an absent row reads
+/// as undecided rather than as `false`.
+#[test]
+fn an_undecided_mcp_row_reads_as_no_verdict_at_all() {
+    let home = tempfile::tempdir().expect("home");
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
+    let store = ActivationStore::new(home.path());
+    assert_eq!(
+        store.mcp_decision("demo", &root).expect("decision"),
+        ActivationDecision::Undecided,
+        "no row is not a verdict"
+    );
+    store
+        .set_mcp_enabled("demo", &root, ActivationScope::Project, false)
+        .expect("switch off");
+    let row: ActivationOverride = mcp_override_for("demo", &root, ActivationScope::Project);
+    assert_eq!(
+        store.mcp_decision(&row.name, &root).expect("decision"),
+        ActivationDecision::Disabled
+    );
+    assert_eq!(row.kind, CapabilityKind::Mcp);
+}
+
+/// A local install declares globally and switches the server off everywhere but
+/// here; that switch is a project row, which is what makes the scope honest.
+#[test]
+fn an_mcp_local_install_row_answers_only_its_own_workspace() {
+    let home = tempfile::tempdir().expect("home");
+    let here = std::env::current_dir().expect("cwd").to_string_lossy().into_owned();
+    let store = ActivationStore::new(home.path());
+    store
+        .set_mcp_enabled("demo", &here, ActivationScope::Project, false)
+        .expect("local switch");
+    assert!(!store.mcp_enabled("demo", &here, true).expect("here"));
+    assert!(
+        store.mcp_enabled("demo", "", true).expect("elsewhere"),
+        "a project row must not silence the server in another workspace"
+    );
 }

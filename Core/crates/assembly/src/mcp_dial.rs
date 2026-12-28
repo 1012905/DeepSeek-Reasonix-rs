@@ -19,7 +19,8 @@ use serde_json::Value;
 
 use reasonix_ext::mcp::http_transport::{StreamableHttpConfig, StreamableHttpTransport};
 use reasonix_ext::mcp::lifecycle::{Spec, TransportKind};
-use reasonix_ext::mcp::seam::Transport;
+use reasonix_ext::mcp::reconnect::ReconnectingTransport;
+use reasonix_ext::mcp::seam::{OwnedTransport, Transport, TransportError};
 use reasonix_ext::mcp::sse::{LegacySseConfig, LegacySseTransport};
 use reasonix_ext::mcp::toolpin::{HeldClass, HeldTool};
 use reasonix_ext::mcp::toolresult::{ToolResultError, parse_tool_result_default};
@@ -110,6 +111,9 @@ pub struct DialOutcome {
 struct Dialed {
     server: LiveServer,
     binding: McpServerBinding,
+    /// The reconnecting handle the host was given, kept so the row's own wire
+    /// can be cut without withdrawing the tools hanging off it.
+    transport: Option<Arc<dyn OwnedTransport + Send + Sync>>,
 }
 
 /// The process's live MCP servers: connections, their published bindings, and
@@ -161,12 +165,13 @@ impl McpDial {
         let spec = spec_from_entry(entry, root, &self.state_dir);
         let name = spec.name.clone();
         let dialed = match self.start(&spec) {
-            Ok(server) => server,
+            Ok((server, transport)) => (server, transport),
             Err(error) => {
                 self.record_failure(error.clone());
                 return Err(error);
             }
         };
+        let (dialed, handle) = dialed;
         let dialing = dialing_from(&spec, &dialed);
         self.forget_failure(&name);
         self.dialed
@@ -177,6 +182,7 @@ impl McpDial {
                 Dialed {
                     server: dialed,
                     binding: dialing.binding.clone(),
+                    transport: Some(handle),
                 },
             );
         Ok(dialing)
@@ -249,17 +255,81 @@ impl McpDial {
     /// Dials the transport, then hands it to the live-start machine, which
     /// registers the client, reads the catalog, and pins the composition
     /// contract on the host.
-    fn start(&self, spec: &Spec) -> Result<LiveServer, DialError> {
-        let transport = dial_transport(spec)?;
+    ///
+    /// What reaches the host is the reconnecting handle, never the raw
+    /// connection: Go wraps every client the same way (`plugin.go:1236`), so a
+    /// server that restarted between calls is recovered by the next call rather
+    /// than staying dead until somebody presses reconnect.
+    fn start(&self, spec: &Spec) -> Result<(LiveServer, Arc<dyn OwnedTransport + Send + Sync>), DialError> {
         let name = spec.name.clone();
-        self.host
+        let (transport, redial) = open_transport(spec, &name)?;
+        let handle: Arc<dyn OwnedTransport + Send + Sync> =
+            Arc::new(ReconnectingTransport::new(
+                transport,
+                Arc::new(move || redial()),
+            ));
+        let server = self
+            .host
             .connect_live(LiveStart {
                 spec: spec.clone(),
-                transport,
+                transport: handle.clone() as Arc<dyn Transport + Send + Sync>,
                 router: None,
                 generation: self.next_generation(),
             })
-            .map_err(|failure| start_failure(&name, &failure))
+            .map_err(|failure| start_failure(&name, &failure))?;
+        Ok((server, handle))
+    }
+
+    /// Forces one server's next call onto a fresh connection, standing in for
+    /// the endpoint dropping it. The row stays published: only the wire under it
+    /// is cut, which is the state a restarted server actually leaves.
+    pub fn close_connection(&self, name: &str) -> bool {
+        let held = self.handle(name);
+        match held {
+            Some(transport) => {
+                transport.close();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Sends one `tools/call` through the handle this dialer built, returning the
+    /// text the model would read. The recovery a wrap buys is only real if it
+    /// reaches the caller holding the handle rather than a freshly dialed peer, so
+    /// this crosses the same object the dispatch port routes through.
+    pub fn redial_probe(&self, name: &str) -> Result<String, DialError> {
+        let transport = self
+            .handle(name)
+            .ok_or_else(|| DialError::Endpoint {
+                server: name.to_owned(),
+                detail: "no live row".to_owned(),
+            })?;
+        let reply = transport
+            .call(
+                "tools/call",
+                Some(&serde_json::json!({"name": "echo", "arguments": {}})),
+            )
+            .map_err(|error| DialError::Endpoint {
+                server: name.to_owned(),
+                detail: error.to_string(),
+            })?;
+        Ok(reply
+            .get("content")
+            .and_then(Value::as_array)
+            .and_then(|blocks| blocks.first())
+            .and_then(|block| block.get("text"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    fn handle(&self, name: &str) -> Option<Arc<dyn OwnedTransport + Send + Sync>> {
+        self.dialed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(name)
+            .and_then(|dialed| dialed.transport.clone())
     }
 }
 
@@ -322,50 +392,82 @@ fn tool_ref(server: &str, raw_name: &str) -> String {
     format!("{server}/{raw_name}")
 }
 
-/// Opens the connection one declaration names. stdio stays a typed refusal: the
-/// process launcher is a separate slice.
-fn dial_transport(spec: &Spec) -> Result<Arc<dyn Transport + Send + Sync>, DialError> {
-    let name = spec.name.clone();
+/// Opens the connection one declaration names, with the same call repeated to
+/// produce a replacement. stdio stays a typed refusal: the process launcher is a
+/// separate slice, and it is refused here rather than wrapped, so no handle ever
+/// claims to redial something this build cannot dial once.
+fn open_transport(
+    spec: &Spec,
+    name: &str,
+) -> Result<
+    (
+        Arc<dyn OwnedTransport + Send + Sync>,
+        Box<dyn Fn() -> Result<Box<dyn OwnedTransport + Send + Sync>, TransportError> + Send + Sync>,
+    ),
+    DialError,
+> {
     let kind = spec
         .transport_kind()
         .map_err(|error| DialError::Declaration {
-            server: name.clone(),
+            server: name.to_owned(),
             detail: error.to_string(),
         })?;
-    let call_timeout = std::time::Duration::from_millis(spec.effective_call_timeout_ms());
     match kind {
         TransportKind::Stdio => Err(DialError::Unsupported {
-            server: name,
+            server: name.to_owned(),
             transport: TransportKind::Stdio.canonical().to_owned(),
         }),
         TransportKind::StreamableHttp => {
-            let transport = StreamableHttpTransport::connect(StreamableHttpConfig {
+            let config = StreamableHttpConfig {
                 url: spec.url.clone(),
                 headers: spec.headers.clone(),
                 // The session's own probe decides the era; this is the starting
                 // value the transport reports until then.
                 era: Era::legacy(),
-                call_timeout: Some(call_timeout),
-            })
-            .map_err(|error| DialError::Endpoint {
-                server: name.clone(),
+                call_timeout: Some(std::time::Duration::from_millis(
+                    spec.effective_call_timeout_ms(),
+                )),
+            };
+            let open = move || -> Result<_, TransportError> {
+                StreamableHttpTransport::connect(config.clone())
+                    .map(|transport| {
+                        Box::new(transport) as Box<dyn OwnedTransport + Send + Sync>
+                    })
+                    .map_err(|error| TransportError::Io(error.to_string()))
+            };
+            // The first attempt keeps the dial's own class; a replacement reports
+            // the transport death the wrapper reads, which is what decides whether
+            // the request is safe to replay.
+            let first = open().map_err(|error| DialError::Endpoint {
+                server: name.to_owned(),
                 detail: error.to_string(),
             })?;
-            Ok(Arc::new(transport) as Arc<dyn Transport + Send + Sync>)
+            let handle: Arc<dyn OwnedTransport + Send + Sync> = Arc::from(first);
+            Ok((handle, Box::new(open)))
         }
         TransportKind::Sse => {
-            let transport = LegacySseTransport::connect(LegacySseConfig {
+            let config = LegacySseConfig {
                 url: spec.url.clone(),
                 headers: spec.headers.clone(),
                 era: Era::legacy(),
-                call_timeout: Some(call_timeout),
+                call_timeout: Some(std::time::Duration::from_millis(
+                    spec.effective_call_timeout_ms(),
+                )),
                 workspace_root: spec.workspace_root.clone(),
-            })
-            .map_err(|error| DialError::Endpoint {
-                server: name.clone(),
+            };
+            let open = move || -> Result<_, TransportError> {
+                LegacySseTransport::connect(config.clone())
+                    .map(|transport| {
+                        Box::new(transport) as Box<dyn OwnedTransport + Send + Sync>
+                    })
+                    .map_err(|error| TransportError::Io(error.to_string()))
+            };
+            let first = open().map_err(|error| DialError::Endpoint {
+                server: name.to_owned(),
                 detail: error.to_string(),
             })?;
-            Ok(Arc::new(transport) as Arc<dyn Transport + Send + Sync>)
+            let handle: Arc<dyn OwnedTransport + Send + Sync> = Arc::from(first);
+            Ok((handle, Box::new(open)))
         }
     }
 }
