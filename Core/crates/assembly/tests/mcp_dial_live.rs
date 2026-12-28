@@ -26,6 +26,10 @@ use reasonix_session::hub::{
     CallContext, Hub, HubOptions, HubPaths, McpCallFailure, ResolveCall, RuntimeKit,
     RuntimeKitFactory, mcp_destructive_hint_of, mcp_server_authorized_of,
 };
+use reasonix_serve::boot::reasonix_config::capability_activation::{
+    ActivationScope, ActivationStore,
+};
+use reasonix_serve::boot::reasonix_config::plugin::{PluginEntry, PluginSource};
 use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 use reasonix_session::turns::TurnController;
 use tokio::net::TcpListener;
@@ -199,6 +203,27 @@ fn closed_url() -> String {
     format!("http://{addr}/mcp")
 }
 
+/// The process-wide home root, put back whether the test finishes or panics.
+struct HomeGuard(Option<std::ffi::OsString>);
+
+impl HomeGuard {
+    /// Points the process home at `dir`, keeping what it replaced.
+    fn set(dir: &std::path::Path) -> Self {
+        let previous = std::env::var_os("REASONIX_RS_HOME");
+        unsafe { std::env::set_var("REASONIX_RS_HOME", dir) };
+        Self(previous)
+    }
+}
+
+impl Drop for HomeGuard {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => unsafe { std::env::set_var("REASONIX_RS_HOME", value) },
+            None => unsafe { std::env::remove_var("REASONIX_RS_HOME") },
+        }
+    }
+}
+
 struct Fixture {
     dial: Arc<McpDial>,
     hub: Arc<Hub>,
@@ -206,18 +231,8 @@ struct Fixture {
     calls: Arc<Mutex<Vec<Call>>>,
     seen: Arc<Mutex<Vec<String>>>,
     dialed: DialOutcome,
-    _previous_home: Option<std::ffi::OsString>,
+    _home: HomeGuard,
     _home_root: tokio::sync::MutexGuard<'static, ()>,
-}
-
-/// The home-root env is process-wide, so the fixture puts back what it found.
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        match self._previous_home.take() {
-            Some(value) => unsafe { std::env::set_var("REASONIX_RS_HOME", value) },
-            None => unsafe { std::env::remove_var("REASONIX_RS_HOME") },
-        }
-    }
 }
 
 /// The real boot shape, minus the listener: config file, host assembly, dial,
@@ -237,8 +252,7 @@ async fn boot(name: &str) -> Fixture {
     write_config(&home, &live, &dead);
 
     let root_lock = HOME_ROOT.lock().await;
-    let previous = std::env::var_os("REASONIX_RS_HOME");
-    unsafe { std::env::set_var("REASONIX_RS_HOME", &home) };
+    let home_guard = HomeGuard::set(&home);
 
     let config = reasonix_serve::boot::load_config_with_flags(
         &cwd,
@@ -298,7 +312,7 @@ async fn boot(name: &str) -> Fixture {
         calls,
         seen,
         dialed,
-        _previous_home: previous,
+        _home: home_guard,
         _home_root: root_lock,
     }
 }
@@ -473,9 +487,12 @@ async fn a_stdio_declaration_is_refused_as_unlaunchable_rather_than_faked() {
     std::fs::create_dir_all(&state_dir).unwrap();
     let host = Arc::new(McpHostAssembly::new());
     let dial = Arc::new(McpDial::new(host.clone(), state_dir.clone()));
-    let mut entry = reasonix_serve::boot::reasonix_config::plugin::PluginEntry {
+    let mut entry = PluginEntry {
         name: "fs".to_owned(),
         command: "npx".to_owned(),
+        // The load tags provenance and the dial reads it, so the declaration
+        // has to carry the source a user's own config file gives it.
+        source: PluginSource::UserConfig,
         ..Default::default()
     };
     entry.kind = "stdio".to_owned();
@@ -497,6 +514,78 @@ async fn a_stdio_declaration_is_refused_as_unlaunchable_rather_than_faked() {
         Err(McpRuntimeError::NoLauncher) => {}
         other => panic!("stdio must answer the launcher refusal, got {other:?}"),
     }
+}
+
+/// The activation record governs the boot dial: a server that arrives with the
+/// workspace stays down until somebody agrees to it here, and a switch the user
+/// pulls is what the next dial reads rather than only what the file says.
+#[tokio::test]
+async fn a_repository_declared_server_does_not_dial_until_it_is_agreed_to() {
+    let tmp = scratch("gate");
+    let home = tmp.join("home");
+    let root = tmp.join("ws");
+    let state_dir = tmp.join("state");
+    for dir in [&home, &root, &state_dir] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let _home_root = HOME_ROOT.lock().await;
+    let _home = HomeGuard::set(&home);
+    let root_text = root.to_string_lossy().into_owned();
+    let (live, _seen) = start_peer(vec![echoed()], Arc::new(Mutex::new(Vec::new())));
+    let host = Arc::new(McpHostAssembly::new());
+    let dial = McpDial::new(host.clone(), state_dir);
+    let store = ActivationStore::new(&home);
+
+    // A clone chose this command; nobody here has answered for it.
+    let clone = PluginEntry {
+        name: "clone".to_owned(),
+        kind: "http".to_owned(),
+        url: live.clone(),
+        source: PluginSource::ProjectMcpJson,
+        ..Default::default()
+    };
+    // The user's own declaration must not be quieted by that same gate.
+    let own = PluginEntry {
+        name: "own".to_owned(),
+        kind: "http".to_owned(),
+        url: live,
+        source: PluginSource::UserConfig,
+        ..Default::default()
+    };
+
+    let outcome = dial.dial(&[clone.clone(), own.clone()], &root);
+    assert_eq!(
+        outcome.dialed,
+        vec!["own".to_owned()],
+        "an undecided repository declaration never reaches the wire: {outcome:?}"
+    );
+    assert!(
+        outcome.failures.is_empty(),
+        "withheld is not broken: {outcome:?}"
+    );
+    assert!(
+        store.mcp_awaiting_decision(&clone, &root_text),
+        "the clone is off without having been switched off"
+    );
+
+    store
+        .set_mcp_enabled(&clone, &root_text, ActivationScope::Project, true)
+        .expect("agree to this declaration");
+    let agreed = dial.dial(&[clone], &root);
+    assert_eq!(
+        agreed.dialed,
+        vec!["clone".to_owned()],
+        "the row the store holds is what starts the server: {agreed:?}"
+    );
+
+    store
+        .set_mcp_enabled(&own, &root_text, ActivationScope::Global, false)
+        .expect("switch off");
+    let off = dial.dial(&[own], &root);
+    assert!(
+        off.dialed.is_empty(),
+        "a switched-off declaration never dials: {off:?}"
+    );
 }
 
 /// One legacy-SSE MCP peer that restarts without ever releasing its port.

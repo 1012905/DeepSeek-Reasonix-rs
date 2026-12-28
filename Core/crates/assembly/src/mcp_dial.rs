@@ -26,6 +26,9 @@ use reasonix_ext::mcp::toolpin::{HeldClass, HeldTool};
 use reasonix_ext::mcp::toolresult::{ToolResultError, parse_tool_result_default};
 use reasonix_ext::mcp::version::Era;
 
+use reasonix_serve::boot::reasonix_config::capability_activation::{
+    ActivationStore, declared_default_on,
+};
 use reasonix_serve::boot::reasonix_config::plugin::PluginEntry;
 use reasonix_serve::mcp_routes::spec_from_entry;
 
@@ -142,13 +145,15 @@ impl McpDial {
         self.generation.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Dials every enabled declaration this build can reach. Each handshake
+    /// Dials every declaration the activation record lets start. Each handshake
     /// blocks its thread, so callers run this off an async path. A declaration
     /// left out of the list keeps whatever row it already had.
     pub fn dial(&self, entries: &[PluginEntry], root: &Path) -> DialOutcome {
         let mut outcome = DialOutcome::default();
+        let store = ActivationStore::process();
+        let root_key = root.to_string_lossy().into_owned();
         for entry in entries {
-            if entry.auto_start == Some(false) {
+            if !starts_when_dialed(&store, entry, &root_key) {
                 continue;
             }
             match self.dial_one(entry, root) {
@@ -376,6 +381,15 @@ impl McpDispatch for McpDialHandle {
 
 fn tool_ref(server: &str, raw_name: &str) -> String {
     format!("{server}/{raw_name}")
+}
+
+/// Whether the activation record lets one declaration start (Go `EnabledPlugins`).
+/// An unreadable record falls back to what the declaration declares, never to
+/// `auto_start`, which would re-enable exactly the servers the gate exists for.
+fn starts_when_dialed(store: &ActivationStore, entry: &PluginEntry, root: &str) -> bool {
+    store
+        .mcp_enabled(entry, root)
+        .unwrap_or_else(|_| declared_default_on(entry))
 }
 
 /// Opens the connection one declaration names, with the same call repeated to
