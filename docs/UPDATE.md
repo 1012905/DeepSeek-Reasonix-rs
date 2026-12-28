@@ -172,9 +172,10 @@ An artifact is trusted only after all of these hold:
      did not write cannot verify, so nothing is given up.
    - Each committed digest is recorded in `published-sc.json` under the release tag
      it was measured from — `b2sum -l 512` over the published asset, append-only — and
-     `cargo xtask release` requires that the studio line's own tag carry an entry. The
-     live leg resolves its expected digest from the tag it was dispatched with, so a
-     bump has to bring its own measurement instead of inheriting the old one.
+     `cargo xtask release` requires that tag's entry to be in one state: a digest, or
+     `pending_publish` naming that same tag and no digest. The declaration is taken for
+     the line's own tag only, so one on a superseded tag fails the next bump, and a
+     clean run prints the owed digest. The live leg resolves it from its dispatched tag.
 3. **The signature names this artifact.** The trusted comment carries
    `file:<basename>`, and the install refuses a signature recorded for any
    other name, so one release's signature cannot stand in for a different
