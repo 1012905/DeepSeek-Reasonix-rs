@@ -2,19 +2,20 @@
 //! `bash_shellenv.go`'s env fold, `shellrun/loginenv.go`'s SetEnvValue /
 //! envKeyEqual). The `internal/base/secrets/redact.go` env half it folds onto
 //! — ProcessEnv, FilterEnv, the credential registry, the agent-child marker —
-//! is `reasonix_core::secrets`, so one boot arm reaches every child builder;
-//! this module keeps the env-merge primitives. The login-shell PATH probe is
-//! POSIX-only host machinery and lands with the shellrun slice.
+//! is `reasonix_core::secrets`, re-exported so one boot arm reaches every child
+//! builder; what this module authors is the shell-env fold. The login-shell
+//! PATH probe is POSIX-only host machinery and lands with the shellrun slice.
 
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
 
 // The toggle and the registry live in core so one arm at boot reaches every
-// child builder; a second copy here could stay un-armed.
+// child builder; a second copy here could stay un-armed. The setter stays
+// core-only: the boot seam is the only writer of the flag.
 pub use reasonix_core::secrets::{
     AGENT_CHILD_ENV, env_key_sensitive, filter_env, filter_subprocess_env, process_env,
-    register_credential_env_keys, set_filter_subprocess_env,
+    register_credential_env_keys,
 };
 
 /// The environment every shell command runs in. Windows returns the process
