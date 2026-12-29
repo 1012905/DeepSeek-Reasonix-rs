@@ -112,9 +112,7 @@ const FORWARDED_ENV: [&str; 4] = [
 pub fn tool_env(ambient: &[String]) -> Vec<String> {
     let mut env: Vec<String> = ambient
         .iter()
-        .filter(|entry| {
-            FORWARDED_ENV.contains(&entry.split('=').next().unwrap_or_default())
-        })
+        .filter(|entry| FORWARDED_ENV.contains(&entry.split('=').next().unwrap_or_default()))
         .cloned()
         .collect();
     env.push("LC_ALL=C".to_owned());
@@ -199,11 +197,11 @@ pub fn erase_for_test(account: &str) {
     }
 }
 
+/// The Linux Secret Service backend, with the same reason for being public.
+pub mod linux;
 /// The macOS keychain backend. Public and built on every host so its argv,
 /// decoding, and verdict table stay testable where no keychain exists.
 pub mod macos;
-/// The Linux Secret Service backend, with the same reason for being public.
-pub mod linux;
 
 #[cfg(windows)]
 mod windows {

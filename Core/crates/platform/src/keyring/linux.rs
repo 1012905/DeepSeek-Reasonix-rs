@@ -64,12 +64,7 @@ pub fn read_call(ambient: &[String], service: &str, account: &str) -> Invocation
 
 /// The write. The label is what a password manager shows a person, so it names
 /// the key rather than the secret.
-pub fn write_call(
-    ambient: &[String],
-    service: &str,
-    account: &str,
-    secret: &str,
-) -> Invocation {
+pub fn write_call(ambient: &[String], service: &str, account: &str, secret: &str) -> Invocation {
     let mut argv = vec!["store".to_owned(), format!("--label=Reasonix {account}")];
     argv.extend(attribute_pairs(service, account));
     Invocation {
@@ -136,7 +131,10 @@ pub fn classify_write(reply: &ToolReply) -> Result<(), String> {
     if !reply.stopped && reply.code == Some(0) {
         Ok(())
     } else {
-        Err(format!("the secret service refused the store: {:?}", reply.code))
+        Err(format!(
+            "the secret service refused the store: {:?}",
+            reply.code
+        ))
     }
 }
 
@@ -224,10 +222,20 @@ mod tests {
     fn the_two_not_found_shapes_are_the_only_absent_verdicts() {
         // Nothing matched: exit 1 with no complaint. An empty item: exit 0 with
         // no bytes. Both are the oracle's own absent answers.
-        assert_eq!(probe_with(answered(Some(1), b"", b"")), KeyringState::Absent);
-        assert_eq!(probe_with(answered(Some(0), b"", b"")), KeyringState::Absent);
         assert_eq!(
-            erase(&Canned::new(answered(Some(1), b"", b"")), SERVICE, "RELAY_KEY"),
+            probe_with(answered(Some(1), b"", b"")),
+            KeyringState::Absent
+        );
+        assert_eq!(
+            probe_with(answered(Some(0), b"", b"")),
+            KeyringState::Absent
+        );
+        assert_eq!(
+            erase(
+                &Canned::new(answered(Some(1), b"", b"")),
+                SERVICE,
+                "RELAY_KEY"
+            ),
             KeyringState::Absent
         );
     }
@@ -371,6 +379,9 @@ mod tests {
             KeyringState::Found("probe-secret".to_owned())
         );
         erase(&SystemRunner, SERVICE, &account);
-        assert_eq!(probe(&SystemRunner, SERVICE, &account), KeyringState::Absent);
+        assert_eq!(
+            probe(&SystemRunner, SERVICE, &account),
+            KeyringState::Absent
+        );
     }
 }
