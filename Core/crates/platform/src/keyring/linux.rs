@@ -277,6 +277,29 @@ mod tests {
         assert_eq!(call.stdin.as_deref(), Some(SECRET.as_bytes()));
     }
 
+    /// What the child is actually handed, read back from the recorded call: the
+    /// projection, never the process environment it came from.
+    #[test]
+    fn the_recorded_child_environment_is_the_allow_listed_projection() {
+        const ALLOWED: [&str; 5] = [
+            "DBUS_SESSION_BUS_ADDRESS",
+            "DISPLAY",
+            "HOME",
+            "XDG_RUNTIME_DIR",
+            "LC_ALL",
+        ];
+        let runner = Canned::new(answered(Some(0), b"sk-x", b""));
+        probe(&runner, SERVICE, "RELAY_KEY");
+        let recorded = runner.env();
+        assert_eq!(recorded, tool_env(&reasonix_core::secrets::process_env()));
+        assert!(
+            recorded
+                .iter()
+                .all(|entry| ALLOWED.contains(&entry.split('=').next().unwrap_or_default())),
+            "an ambient name crossed the boundary: {recorded:?}"
+        );
+    }
+
     #[test]
     fn the_operands_name_the_oracles_own_attribute_pair() {
         let read = read_call(AMBIENT, SERVICE, "RELAY_KEY");
