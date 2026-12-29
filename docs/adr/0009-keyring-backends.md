@@ -19,10 +19,12 @@ reviewed: 2026-12-30
 credential store and writes a per-key marker only when a probe proves the key is
 absent. An error, a timeout, or an unknown answer leaves the key unmarked so the
 next launch retries (`Core/crates/config/src/legacy_keyring.rs`, and the Go
-helper `credentials_keyring_helper.go` it ports). The probe itself is a seam
-owned by `reasonix-platform`, and until this lane only the Windows Credential
-Manager arm existed: macOS and Linux answered `Unavailable` unconditionally, so
-neither could ever mark a key absent, and a migrated secret kept being re-probed.
+helper `credentials_keyring_helper.go` it ports).
+
+The probe itself is a seam owned by `reasonix-platform`, and until this lane only
+the Windows Credential Manager arm existed: macOS and Linux answered `Unavailable`
+unconditionally, so neither could ever mark a key absent, and a migrated secret
+kept being re-probed on every launch.
 
 Two production callers sit behind that seam and both speak the four-state
 outcome: `Core/crates/assembly/src/legacy_rescue.rs` and
@@ -62,23 +64,25 @@ cached on this host (`crates/zbus`, `crates/zvariant`, `crates/zbus_names`,
 | RUSTSEC-2026-0372 | zvariant_derive | 2026-10-16 | unmaintained | none |
 | RUSTSEC-2026-0278 | zbus_polkit | 2026-08-31 | privilege-escalation | `>= 5.1.0` |
 
-The two zbus advisories are three days old at this writing and both have
-published fixes — `zbus` 6.9.0 and 6.10.0 are on the index and not yanked — and
-the three `unmaintained` rows are `informational`, which `cargo-deny` warns on
-rather than fails: `deny.toml`'s `[advisories]` arm sets `yanked = "deny"` and no
-`unmaintained` severity, so its default stands. **So the honest reading is that a
-fresh resolve could be made advisory-clean, and this lane refuses the family
-anyway.** A record that claimed the scan forced the decision would be a claim
-about a green being earned by an absence, which is the failure AGENTS.md
-§Change discipline forbids.
+The two zbus advisories are three days old at this writing and both have published
+fixes — `zbus` 6.9.0 and 6.10.0 are on the index and not yanked — and the three
+`unmaintained` rows are `informational`, which `cargo-deny` warns on rather than
+fails: `deny.toml`'s `[advisories]` arm sets `yanked = "deny"` and no
+`unmaintained` severity, so its default stands.
+
+**So the honest reading is that a fresh resolve could be made advisory-clean, and
+this lane refuses the family anyway.** A record that claimed the scan forced the
+decision would be a claim about a green being earned by an absence, which is the
+failure AGENTS.md §Change discipline forbids.
 
 What the refusal rests on is the shape of the thing. A D-Bus client in this crate
 would run inside the process that holds the user's provider keys, would own a
 session-bus connection and its message codec as attack surface, and would add a
-graph whose maintainers merged three of its crates into one and then published
-two denial-of-service advisories on the survivor inside four days. The same read
-— one lookup of one string, bounded by a deadline the caller already sets — is
-available from the tool the platform installs for its own keychain.
+graph whose maintainers merged three of its crates into one.
+
+The same read — one lookup of one string, bounded by a deadline the caller already
+sets — is available from the tool the platform installs for its own keychain, with
+no codec and no bus connection in this process.
 
 The dependency position this lane leaves behind is measurable:
 
@@ -193,10 +197,12 @@ the same D-Bus graph on Linux.
 `Core/crates/platform/src/lib.rs:8` is `#![deny(unsafe_code)]`, and a framework
 binding means `extern "C"` declarations plus `CFStringRef` ownership: it would add
 its own `#[allow(unsafe_code)]` sites to the ten modules carrying the 48 the crate
-has today. That is not a cost this seam needs. The tool the OS ships gives the
-same answer, the reference runs that tool, and a child here is bounded by the
-spawn this crate already uses for `git` — a framework call inside the credential
-process is bounded by nothing this port controls.
+has today.
+
+That is not a cost this seam needs. The tool the OS ships gives the same answer,
+the reference runs that tool, and a child here is bounded by the spawn this crate
+already uses for `git` — a framework call inside the credential process is bounded
+by nothing this port controls.
 
 ### Keeping macOS and Linux `Unavailable`
 
