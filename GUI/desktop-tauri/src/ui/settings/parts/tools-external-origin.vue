@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { t } from "../../../i18n";
-import { reason, savedNotApplied } from "../../../i18n/kernel";
 import type { AgentPort } from "../../../port/port";
 import Switch from "../../Switch.vue";
 import SaveNote from "../../SaveNote.vue";
@@ -36,7 +35,7 @@ const flip = async () => {
     on.value = saved.askOnExternalOrigin === true;
     props.onChanged();
   } catch (e) {
-    note.value = { text: reason(e), unapplied: savedNotApplied(e) };
+    note.value = { error: e };
   } finally {
     busy.value = false;
   }

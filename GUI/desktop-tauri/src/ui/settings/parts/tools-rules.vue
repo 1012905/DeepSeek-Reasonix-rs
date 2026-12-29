@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { t } from "../../../i18n";
-import { reason, savedNotApplied } from "../../../i18n/kernel";
 import type { AgentPort, PermissionLists, PermissionRules } from "../../../port/port";
 import Switch from "../../Switch.vue";
 import SaveNote from "../../SaveNote.vue";
@@ -183,7 +182,7 @@ const apply = async (what: string, next: PermissionLists) => {
     rules.value = await props.port.savePermissions(next);
     props.onChanged();
   } catch (e) {
-    note.value = { text: reason(e), unapplied: savedNotApplied(e) };
+    note.value = { error: e };
   } finally {
     busy.value = "";
   }
@@ -195,7 +194,7 @@ const revoke = async (rule: string) => {
   try {
     rules.value = await props.port.revokeSessionGrant(rule);
   } catch (e) {
-    note.value = { text: reason(e), unapplied: savedNotApplied(e) };
+    note.value = { error: e };
   } finally {
     busy.value = "";
   }
@@ -208,7 +207,7 @@ const revokeRemembered = async (rule: string) => {
     rules.value = await props.port.revokeRememberedProjectRule(rule);
     props.onChanged();
   } catch (e) {
-    note.value = { text: reason(e), unapplied: savedNotApplied(e) };
+    note.value = { error: e };
   } finally {
     busy.value = "";
   }
