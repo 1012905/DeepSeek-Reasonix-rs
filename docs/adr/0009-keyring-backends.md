@@ -232,6 +232,15 @@ migration and pays the probe cost on every launch.
 - `docs/parity/LEDGER.md` PATHS-012 moves from `deferred` to `done` with this
   code, and CONFIG-020 does not: its row also names the process-env credential
   pin (Go `pinCredentialAssignments`), which no amount of keyring work supplies.
+- That pin has two halves and only one is portable here. `recordCredentialSource`
+  is provenance, and `Core/crates/config/src/credential_source.rs` carries it.
+  `os.Setenv` is a process-wide mutation this tree declines: edition 2024 makes
+  the write `unsafe` and `Core/crates/config/src/lib.rs:20` forbids `unsafe`.
+- So no store value enters this process's environment and no child can inherit
+  one. `Core/crates/core/src/secrets/subprocenv.rs:70`
+  `register_credential_env_keys` therefore has no production writer, and
+  `Core/crates/tools/src/builtin/bash_env.rs:18` only re-exports it; the registry
+  stays empty until a lane decides a name must be registered in it.
 - A `cargo deny check` red in a later lane is the signal to re-open this record.
   The scan is green here and the ADR's argument is deliberately not "the gate
   would have failed"; it is "we will not put a bus client in the credential
