@@ -7,11 +7,13 @@
 //! cannot open it — answers [`KeyringState::Unavailable`], so a refused lookup
 //! never writes a migration marker.
 //!
-//! The macOS Security-framework keychain and the Linux Secret Service backend
-//! are not ported in this lane: both answer [`KeyringState::Unavailable`] rather
-//! than [`KeyringState::Absent`], and migration keeps retrying instead of
-//! declaring the secret gone. A real Linux probe mirrors
-//! `credentials_keyring_unix.go` (`org.freedesktop.secrets`, login collection).
+//! The macOS keychain and the Linux Secret Service backends run the platform's
+//! own credential tool as a bounded subprocess (`docs/adr/0009-keyring-backends.md`).
+//! Every argv, env, and stdin byte of that call is decided by a pure constructor,
+//! so a host that cannot run the tool still decides its table. A tool that is
+//! missing, refused, or stopped answers [`KeyringState::Unavailable`] rather than
+//! [`KeyringState::Absent`], and migration keeps retrying instead of declaring the
+//! secret gone. Only a platform with no backend compiled in answers unconditionally.
 
 /// The keyring service the reference stores Reasonix secrets under.
 pub const SERVICE: &str = "reasonix";
@@ -26,6 +28,97 @@ pub enum KeyringState {
     Absent,
     /// The store could not be reached or refused the lookup.
     Unavailable,
+}
+
+/// One credential-tool run, decided before anything spawns.
+///
+/// Deliberately not `Debug`: `argv` and `stdin` carry secret material for a write.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Invocation {
+    /// The program, as the OS resolves it.
+    pub program: &'static str,
+    /// The argument vector. A secret is never in it.
+    pub argv: Vec<String>,
+    /// `NAME=value` pairs, allow-listed: the child inherits nothing ambient.
+    pub env: Vec<String>,
+    /// The payload for the child's stdin, which is where a secret travels.
+    pub stdin: Option<Vec<u8>>,
+}
+
+/// What a credential tool answered, as bytes. No verdict is taken here.
+///
+/// Deliberately not `Debug`: `stdout` is a secret for a successful read.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ToolReply {
+    /// The exit code, or `None` when the OS reported only a signal.
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    /// The deadline stopped the child, so its answer says nothing about the store.
+    pub stopped: bool,
+}
+
+/// The seam every subprocess backend runs through, so a host that cannot start
+/// the tool still drives its decision table (the same reason `wsl::list` takes a
+/// runner).
+pub trait CredentialRunner: Send + Sync {
+    /// Runs one call, or answers `None` when the process never started.
+    fn run(&self, call: &Invocation) -> Option<ToolReply>;
+}
+
+/// One child's bound. `reasonix-config` gives the whole migration batch one
+/// second and checks it before each key, so a stuck tool can overrun that budget
+/// by at most this much.
+const PROBE_BUDGET: std::time::Duration = std::time::Duration::from_millis(900);
+
+/// The production runner.
+pub struct SystemRunner;
+
+impl CredentialRunner for SystemRunner {
+    fn run(&self, call: &Invocation) -> Option<ToolReply> {
+        // The bounded child is the one this crate already has; `env` is explicit,
+        // so the spawn clears the environment and re-adds only the locators.
+        let spawned = crate::git::spawn(
+            call.program,
+            "",
+            &call.argv,
+            &call.env,
+            call.stdin.as_deref(),
+            Some(std::time::Instant::now() + PROBE_BUDGET),
+        )
+        .ok()?;
+        Some(ToolReply {
+            code: spawned.code,
+            stdout: spawned.stdout,
+            stderr: spawned.stderr,
+            stopped: spawned.stopped,
+        })
+    }
+}
+
+/// The only ambient names a credential tool is handed: the session-bus locator
+/// `secret-tool` dials, and the home and display `security(1)` resolves a
+/// keychain through. A deny-list would let a provider key cross.
+const FORWARDED_ENV: [&str; 4] = [
+    "DBUS_SESSION_BUS_ADDRESS",
+    "DISPLAY",
+    "HOME",
+    "XDG_RUNTIME_DIR",
+];
+
+/// Projects an environment snapshot onto [`FORWARDED_ENV`] and pins the message
+/// locale, because the not-found verdict is read from the tool's English prose.
+/// Pure, so the drop list is decidable on any host.
+pub fn tool_env(ambient: &[String]) -> Vec<String> {
+    let mut env: Vec<String> = ambient
+        .iter()
+        .filter(|entry| {
+            FORWARDED_ENV.contains(&entry.split('=').next().unwrap_or_default())
+        })
+        .cloned()
+        .collect();
+    env.push("LC_ALL=C".to_owned());
+    env
 }
 
 /// Probes the shared [`SERVICE`] entry for one legacy env key.
@@ -44,7 +137,15 @@ pub fn probe_service(service: &str, account: &str) -> KeyringState {
     {
         windows::read(service, account)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::probe(&SystemRunner, service, account)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::probe(&SystemRunner, service, account)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = service;
         KeyringState::Unavailable
@@ -61,10 +162,18 @@ pub fn store_for_test(account: &str, secret: &str) -> Result<(), String> {
     {
         windows::store(SERVICE, account, secret)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::store(&SystemRunner, SERVICE, account, secret)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::store(&SystemRunner, SERVICE, account, secret)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = (account, secret);
-        Err("the credential store is unavailable on this platform".to_owned())
+        Err("no credential store backend is compiled into this build".to_owned())
     }
 }
 
@@ -76,11 +185,25 @@ pub fn erase_for_test(account: &str) {
     {
         windows::erase(SERVICE, account);
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = macos::erase(&SystemRunner, SERVICE, account);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = linux::erase(&SystemRunner, SERVICE, account);
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = account;
     }
 }
+
+/// The macOS keychain backend. Public and built on every host so its argv,
+/// decoding, and verdict table stay testable where no keychain exists.
+pub mod macos;
+/// The Linux Secret Service backend, with the same reason for being public.
+pub mod linux;
 
 #[cfg(windows)]
 mod windows {
@@ -262,11 +385,49 @@ mod tests {
         }
     }
 
-    #[cfg(not(windows))]
+    /// The arm a build with no backend compiled in takes. Re-scoped from
+    /// `cfg(not(windows))` when the macOS and Linux backends landed, so this says
+    /// what is still true: an unported OS answers `Unavailable`, never `Absent`.
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     #[test]
-    fn non_windows_probe_reports_the_store_unavailable() {
-        // Secret Service is unverified in this build: the probe must not answer
-        // Absent, so migration keeps retrying rather than marking a secret gone.
+    fn an_unported_platform_probe_reports_the_store_unavailable() {
         assert_eq!(probe("ANY_KEY"), KeyringState::Unavailable);
+    }
+
+    /// A credential tool that is not on the box is the case every OS can reach:
+    /// the process never started, so nothing was answered.
+    #[test]
+    fn a_tool_that_never_started_is_never_an_absence() {
+        struct Absent;
+        impl CredentialRunner for Absent {
+            fn run(&self, _call: &Invocation) -> Option<ToolReply> {
+                None
+            }
+        }
+        assert_eq!(
+            macos::probe(&Absent, SERVICE, "RELAY_KEY"),
+            KeyringState::Unavailable
+        );
+        assert_eq!(
+            linux::probe(&Absent, SERVICE, "RELAY_KEY"),
+            KeyringState::Unavailable
+        );
+        assert_eq!(
+            macos::erase(&Absent, SERVICE, "RELAY_KEY"),
+            KeyringState::Unavailable
+        );
+        assert_eq!(
+            linux::erase(&Absent, SERVICE, "RELAY_KEY"),
+            KeyringState::Unavailable
+        );
+        assert!(macos::store(&Absent, SERVICE, "RELAY_KEY", "sk").is_err());
+        assert!(linux::store(&Absent, SERVICE, "RELAY_KEY", "sk").is_err());
+    }
+
+    /// The blank-account rule is taken before a backend runs, on every OS.
+    #[test]
+    fn a_blank_account_is_absent_before_any_backend_runs() {
+        assert_eq!(probe("   "), KeyringState::Absent);
+        assert_eq!(probe_service(SERVICE, ""), KeyringState::Absent);
     }
 }
