@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use reasonix_config::{Config, ProxyTarget};
+use reasonix_config::{Config, ProxyTarget, ProxyUrl};
 use reasonix_contract::pricing::RateCard;
 use reasonix_provider::port::Provider;
 
@@ -117,7 +117,14 @@ fn proxy_endpoint(
     let url = spec
         .endpoint(ProxyTarget::from_url(base_url), &getenv)
         .map_err(|err| err.to_string())?;
-    Ok(url.map(|url| reasonix_provider::ProxyEndpoint {
+    Ok(url.map(proxy_endpoint_of))
+}
+
+/// The one config-side-to-dialer-side spelling of a proxy address in this crate.
+/// A second mapping of the four schemes would let the pane diagnose a route the
+/// transport does not take.
+pub(crate) fn proxy_endpoint_of(url: ProxyUrl) -> reasonix_provider::ProxyEndpoint {
+    reasonix_provider::ProxyEndpoint {
         scheme: match url.scheme {
             reasonix_config::ProxyScheme::Http => reasonix_provider::ProxyScheme::Http,
             reasonix_config::ProxyScheme::Https => reasonix_provider::ProxyScheme::Https,
@@ -128,5 +135,5 @@ fn proxy_endpoint(
         port: url.port,
         username: url.username,
         password: url.password,
-    }))
+    }
 }

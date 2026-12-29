@@ -1068,14 +1068,18 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/display-currency",
     },
-    // the network pane (hub_settings.go:31-32, network.go:14,:19): the read and
-    // the save of the proxy settings. `POST /network/diagnose`
-    // (`hub_settings.go:33`) stays unmounted — Go's diagnose is the netclient
-    // live-probe machine, which this kernel ports neither.
+    // the network pane (hub_settings.go:31-33, network.go:14,:19,:37): the read
+    // and the save of the proxy settings, and the live probe the netclient
+    // machine answers.
     CensusEntry {
         family: "network",
         methods: &["GET", "POST"],
         path: "/network",
+    },
+    CensusEntry {
+        family: "network",
+        methods: &["POST"],
+        path: "/network/diagnose",
     },
     // usage: what this machine spent (hub_settings.go:7-8)
     CensusEntry {
@@ -1609,8 +1613,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty-four families, two hundred seventy
-        // mounted templates, each number the sum of the vec below.
+        // The matrix this wave freezes: forty-four families, two hundred
+        // seventy-one mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1631,7 +1635,7 @@ mod tests {
                 ("market", 2),
                 ("mcp", 11),
                 ("memory", 10),
-                ("network", 1),
+                ("network", 2),
                 ("peers", 2),
                 ("permissions", 3),
                 ("plugins", 7),

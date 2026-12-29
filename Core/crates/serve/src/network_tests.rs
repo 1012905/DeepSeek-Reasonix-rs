@@ -373,27 +373,128 @@ async fn an_absent_config_answers_the_default_projection_and_not_the_fallback() 
     assert_eq!(got["effective"], "auto (env)");
 }
 
-/// The family mounts no diagnose handler: `POST /network/diagnose` stays in the
-/// ports baseline, so it must still reach the hub's fallthrough rather than an
-/// invented empty probe list.
+/// A configured provider whose proxy setting cannot be read as an address. The
+/// diagnose walks no socket for it: the machine stops at the proxy row.
+const PROBED: &str = r#"
+default_model = "deepseek/chat"
+
+[[providers]]
+name = "deepseek"
+kind = "openai"
+base_url = "https://api.example.test"
+models = ["chat"]
+
+[network]
+proxy_mode = "custom"
+proxy_url = "ftp://proxy.example.test:21"
+"#;
+
+/// The mount's own proof (Go `serve/network.go:37-43`): the verb answers on the
+/// machine mux, and its body is ignored rather than decoded, so the shell's
+/// empty POST cannot be turned into a `bad_body` by a lenient reader.
 #[tokio::test]
-async fn the_diagnose_path_stays_unmounted_and_unanswered_by_this_family() {
-    let (app, _home, _path) = surface("");
-    for (method, path) in [
-        (Method::POST, "/network/diagnose"),
-        (Method::GET, "/network/diagnose"),
-    ] {
-        let (_status, bytes) = call(&app, method.clone(), path, "{}").await;
+async fn the_diagnose_post_answers_the_probe_machine_and_never_reads_its_body() {
+    let (app, _home, _path) = surface(STORED);
+    for raw in ["", "{}", "not json at all"] {
+        let (status, bytes) = call(&app, Method::POST, "/network/diagnose", raw).await;
+        assert_eq!(status, StatusCode::OK, "body {raw:?}");
         let got = body(&bytes);
-        assert_ne!(
-            got["code"], NETWORK_REJECTED,
-            "{method} {path} is answered by the new family: {got}"
+        assert_ne!(code(&bytes), BAD_BODY, "the handler decoded {raw:?}: {got}");
+        let probes = got["probes"].as_array().expect("a probes array");
+        assert!(
+            !probes.is_empty(),
+            "an empty probe list reads as a ported feature"
         );
-        assert_eq!(
-            got["code"], NO_RUNTIME_OPEN,
-            "{method} {path} left the hub's fallthrough: {got}"
-        );
+        // `STORED` configures no model, so Go's caller returns the single
+        // no-provider row and never asks a credential.
+        assert_eq!(probes.len(), 1, "{got}");
+        assert_eq!(probes[0]["step"], "proxy");
+        assert_eq!(probes[0]["code"], "net.no_provider");
+        assert_eq!(probes[0]["ok"], false);
     }
+}
+
+/// The auth row rides a walk that reached a green last layer and nothing else
+/// (Go `control/network.go:103-106`). An unusable proxy ends the walk at the
+/// proxy row, so no credential was asked and none may be reported as rejected.
+#[tokio::test]
+async fn the_auth_row_is_owed_only_behind_a_walk_that_reached_a_green_layer() {
+    let (app, _home, _path) = surface(PROBED);
+    let (status, bytes) = call(&app, Method::POST, "/network/diagnose", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let got = body(&bytes);
+    let probes = got["probes"].as_array().expect("a probes array");
+    assert_eq!(
+        probes.len(),
+        1,
+        "the walk did not stop at the proxy row: {probes:?}"
+    );
+    assert_eq!(probes[0]["step"], "proxy");
+    assert_eq!(probes[0]["ok"], false);
+    assert_eq!(probes[0]["adviceCode"], "net.proxy.invalid");
+    assert!(
+        !probes.iter().any(|row| row["step"] == "auth"),
+        "a credential was asked below a broken proxy: {probes:?}"
+    );
+}
+
+/// A config this pane cannot read is a row, not a refusal: the verb's whole
+/// contract is that it always answers 200 and the pane colors the failure.
+#[tokio::test]
+async fn an_unreadable_config_is_answered_as_a_row_and_not_a_refusal() {
+    let home = tempdir();
+    let state_root = home.path().join("hub");
+    std::fs::create_dir_all(&state_root).expect("create the hub state root");
+    std::fs::write(home.path().join("config.toml"), "[network\n").expect("broken fixture");
+    let app = router_at(home.path(), state_root, true);
+    let (status, bytes) = call(&app, Method::POST, "/network/diagnose", "").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let got = body(&bytes);
+    let probes = got["probes"].as_array().expect("a probes array");
+    assert_eq!(probes[0]["code"], "net.config.unreadable", "{probes:?}");
+    assert_eq!(probes[0]["step"], "proxy");
+    assert!(
+        !probes[0]["params"]["error"].is_null(),
+        "the row carries no reading of what failed: {probes:?}"
+    );
+}
+
+/// The real negative for this family, replacing the vacuous unmounted pin: the
+/// hub mounts the POST only (`hub_settings.go:33`), so any other verb on the
+/// diagnose path is the family's typed 405 rather than the hub's fallthrough,
+/// and the sibling's own method routing is untouched.
+#[tokio::test]
+async fn a_method_the_network_family_does_not_register_answers_the_typed_405() {
+    let (app, _home, _path) = surface(STORED);
+    for method in [Method::GET, Method::DELETE, Method::PUT] {
+        let (status, bytes) = call(&app, method.clone(), "/network/diagnose", "").await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
+        assert_eq!(code(&bytes), METHOD_NOT_ALLOWED, "{method}: {bytes:?}");
+    }
+    let (status, bytes) = call(&app, Method::DELETE, "/network", "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(code(&bytes), METHOD_NOT_ALLOWED, "{bytes:?}");
+}
+
+/// The verb rides the machine mux with its family, so a window that never
+/// opened a runtime still gets the probe answer rather than the hub fallthrough.
+#[tokio::test]
+async fn the_diagnose_answers_with_no_runtime_open() {
+    let (app, _home, _path) = surface(STORED);
+    let (status, bytes) = call(&app, Method::POST, "/network/diagnose", "").await;
+    assert_ne!(
+        code(&bytes),
+        NO_RUNTIME_OPEN,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_ne!(code(&bytes), NETWORK_REJECTED);
+    assert_eq!(status, StatusCode::OK);
 }
 
 /// Auth is live in this build, so the credential decides before the route speaks.
@@ -402,12 +503,16 @@ async fn the_diagnose_path_stays_unmounted_and_unanswered_by_this_family() {
 #[tokio::test]
 async fn an_unauthenticated_call_is_refused_before_the_route_answers() {
     let (app, _home, _path) = surface(STORED);
-    for method in [Method::GET, Method::POST] {
-        let (status, bytes) = send(&app, method.clone(), "/network", "{}", false).await;
+    for (method, path) in [
+        (Method::GET, "/network"),
+        (Method::POST, "/network"),
+        (Method::POST, "/network/diagnose"),
+    ] {
+        let (status, bytes) = send(&app, method.clone(), path, "{}", false).await;
         assert_eq!(
             status,
             StatusCode::UNAUTHORIZED,
-            "unauthenticated {method}: {}",
+            "unauthenticated {method} {path}: {}",
             String::from_utf8_lossy(&bytes)
         );
     }

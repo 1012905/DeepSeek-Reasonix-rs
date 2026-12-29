@@ -94,8 +94,10 @@ mod tests {
         "/models",
         "/model",
         "/default-model",
-        // The network pane's read and save (hub_settings.go:31-32), machine mux.
+        // The network pane's read and save (hub_settings.go:31-32), machine mux,
+        // and the live probe (`:33`) the same pane drives.
         "/network",
+        "/network/diagnose",
         // The boundary panes (boundary.go), one `[agent]` key each.
         "/plan-approval",
         "/default-mode",
