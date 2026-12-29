@@ -49,6 +49,10 @@ pub struct ReconnectingTransport {
     close_wait: Duration,
     rebind: Mutex<Vec<RebindCallback>>,
     era: Mutex<Option<Era>>,
+    /// Set once at construction so [`Transport::era`] can hand back a reference
+    /// that outlives every connection underneath the handle. The wrapper never
+    /// negotiates an era itself; the session's probe owns that on the live wire.
+    starting_era: std::sync::OnceLock<Era>,
 }
 
 impl ReconnectingTransport {
@@ -76,7 +80,12 @@ impl ReconnectingTransport {
             budget: budget.unwrap_or(Duration::from_millis(DEFAULT_DIAL_BUDGET_MS)),
             close_wait: close_wait.unwrap_or(Duration::from_millis(CLOSE_WAIT_BUDGET_MS)),
             rebind: Mutex::new(Vec::new()),
-            era: Mutex::new(Some(era)),
+            era: Mutex::new(Some(era.clone())),
+            starting_era: {
+                let cell = std::sync::OnceLock::new();
+                let _ = cell.set(era);
+                cell
+            },
         }
     }
 
@@ -283,6 +292,31 @@ impl ReconnectingTransport {
         for callback in callbacks.iter() {
             callback(conn.as_ref());
         }
+    }
+}
+
+impl Transport for ReconnectingTransport {
+    /// The replaying arm: a connection already gone is replaced once and the
+    /// request rides the replacement, so a caller holding `dyn Transport` gets
+    /// Go's `transport_reconnect.go` semantics without naming the wrapper.
+    fn call(&self, method: &str, params: Option<&Value>) -> Result<Value, TransportError> {
+        ReconnectingTransport::call(self, method, params)
+    }
+
+    fn notify(&self, method: &str, params: Option<&Value>) -> Result<(), TransportError> {
+        ReconnectingTransport::notify(self, method, params)
+    }
+
+    /// Reports the starting connection's era; the wrapper negotiates none of its
+    /// own, and the session's probe overwrites it on the live connection.
+    fn era(&self) -> &Era {
+        self.starting_era.get_or_init(Era::legacy)
+    }
+}
+
+impl OwnedTransport for ReconnectingTransport {
+    fn close(&self) {
+        ReconnectingTransport::close(self);
     }
 }
 

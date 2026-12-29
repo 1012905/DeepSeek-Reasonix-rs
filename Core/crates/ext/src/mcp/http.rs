@@ -269,9 +269,11 @@ impl HttpClient {
                     // No idle pool: peers in this slice close one connection
                     // per exchange, and a stale pooled conn would surface as
                     // a SendRequest failure on the next POST.
-                    let client = Client::builder(TokioExecutor::new())
-                        .pool_max_idle_per_host(0)
-                        .build(connector);
+                    let client = Arc::new(
+                        Client::builder(TokioExecutor::new())
+                            .pool_max_idle_per_host(0)
+                            .build(connector),
+                    );
                     worker_loop(client, job_rx, session, base_url, static_headers).await;
                 });
             }
@@ -468,47 +470,54 @@ fn normalize_headers(headers: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 async fn worker_loop(
-    client: Client<Connector, OnceBody>,
+    client: Arc<Client<Connector, OnceBody>>,
     mut jobs: tokio::sync::mpsc::Receiver<Job>,
     session: Arc<Mutex<Option<String>>>,
     base_url: String,
     static_headers: BTreeMap<String, String>,
 ) {
     while let Some(job) = jobs.recv().await {
-        let tx = match &job {
-            Job::Post { tx, .. } => tx.clone(),
-            Job::Notify { tx, .. } => tx.clone(),
-            Job::GetStream { tx, .. } => tx.clone(),
-            Job::Delete { tx, .. } => tx.clone(),
+        let (tx, target) = match &job {
+            Job::Post { url, tx, .. }
+            | Job::Notify { url, tx, .. }
+            | Job::GetStream { url, tx, .. } => {
+                (tx.clone(), url.clone().unwrap_or_else(|| base_url.clone()))
+            }
+            // A DELETE ends the session at the base endpoint, never a per-job URL.
+            Job::Delete { tx, .. } => (tx.clone(), base_url.clone()),
         };
-        let result = match job {
-            Job::Post {
-                url, body, headers, ..
-            } => {
-                let target = url.unwrap_or_else(|| base_url.clone());
-                run_post(&client, &session, &target, &static_headers, body, headers)
-                    .await
-                    .map(JobReply::Posted)
-            }
-            Job::Notify {
-                url, body, headers, ..
-            } => {
-                let target = url.unwrap_or_else(|| base_url.clone());
-                run_notify(&client, &session, &target, &static_headers, body, headers).await
-            }
-            Job::GetStream { url, headers, .. } => {
-                let target = url.unwrap_or_else(|| base_url.clone());
-                run_get_stream(&client, &session, &target, &static_headers, headers)
-                    .await
-                    .map(JobReply::Streamed)
-            }
-            Job::Delete { headers, .. } => {
-                run_delete(&client, &session, &base_url, &static_headers, headers)
-                    .await
-                    .map(JobReply::Deleted)
-            }
-        };
-        let _ = tx.send(result);
+        let (client, session, static_headers, base_url) = (
+            client.clone(),
+            session.clone(),
+            static_headers.clone(),
+            base_url.clone(),
+        );
+        // Spawned, not awaited inline: a long-lived GET hands back an open stream
+        // whose body forwarder is a task on this same current-thread runtime, so
+        // blocking here until it finished would starve every later request.
+        tokio::spawn(async move {
+            let result = match job {
+                Job::Post { body, headers, .. } => {
+                    run_post(&client, &session, &target, &static_headers, body, headers)
+                        .await
+                        .map(JobReply::Posted)
+                }
+                Job::Notify { body, headers, .. } => {
+                    run_notify(&client, &session, &target, &static_headers, body, headers).await
+                }
+                Job::GetStream { headers, .. } => {
+                    run_get_stream(&client, &session, &target, &static_headers, headers)
+                        .await
+                        .map(JobReply::Streamed)
+                }
+                Job::Delete { headers, .. } => {
+                    run_delete(&client, &session, &base_url, &static_headers, headers)
+                        .await
+                        .map(JobReply::Deleted)
+                }
+            };
+            let _ = tx.send(result);
+        });
     }
 }
 

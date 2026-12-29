@@ -5,8 +5,11 @@
 //! model and the status surface read them. Nothing here assigns the state: the
 //! bindings come from the real load, the real dial, and the real open.
 
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
 use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 
 use axum::Json;
 use axum::extract::State;
@@ -19,6 +22,10 @@ use reasonix_assembly::host::HostProviderSpec;
 use reasonix_assembly::mcp_dial::{DialError, DialOutcome, McpDial};
 use reasonix_assembly::mcp_host::McpHostAssembly;
 use reasonix_assembly::mcp_runtime::McpRuntimeStore;
+use reasonix_serve::boot::reasonix_config::capability_activation::{
+    ActivationScope, ActivationStore,
+};
+use reasonix_serve::boot::reasonix_config::plugin::{PluginEntry, PluginSource};
 use reasonix_session::hub::{
     CallContext, Hub, HubOptions, HubPaths, McpCallFailure, ResolveCall, RuntimeKit,
     RuntimeKitFactory, mcp_destructive_hint_of, mcp_server_authorized_of,
@@ -196,6 +203,27 @@ fn closed_url() -> String {
     format!("http://{addr}/mcp")
 }
 
+/// The process-wide home root, put back whether the test finishes or panics.
+struct HomeGuard(Option<std::ffi::OsString>);
+
+impl HomeGuard {
+    /// Points the process home at `dir`, keeping what it replaced.
+    fn set(dir: &std::path::Path) -> Self {
+        let previous = std::env::var_os("REASONIX_RS_HOME");
+        unsafe { std::env::set_var("REASONIX_RS_HOME", dir) };
+        Self(previous)
+    }
+}
+
+impl Drop for HomeGuard {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => unsafe { std::env::set_var("REASONIX_RS_HOME", value) },
+            None => unsafe { std::env::remove_var("REASONIX_RS_HOME") },
+        }
+    }
+}
+
 struct Fixture {
     dial: Arc<McpDial>,
     hub: Arc<Hub>,
@@ -203,18 +231,8 @@ struct Fixture {
     calls: Arc<Mutex<Vec<Call>>>,
     seen: Arc<Mutex<Vec<String>>>,
     dialed: DialOutcome,
-    _previous_home: Option<std::ffi::OsString>,
+    _home: HomeGuard,
     _home_root: tokio::sync::MutexGuard<'static, ()>,
-}
-
-/// The home-root env is process-wide, so the fixture puts back what it found.
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        match self._previous_home.take() {
-            Some(value) => unsafe { std::env::set_var("REASONIX_RS_HOME", value) },
-            None => unsafe { std::env::remove_var("REASONIX_RS_HOME") },
-        }
-    }
 }
 
 /// The real boot shape, minus the listener: config file, host assembly, dial,
@@ -234,8 +252,7 @@ async fn boot(name: &str) -> Fixture {
     write_config(&home, &live, &dead);
 
     let root_lock = HOME_ROOT.lock().await;
-    let previous = std::env::var_os("REASONIX_RS_HOME");
-    unsafe { std::env::set_var("REASONIX_RS_HOME", &home) };
+    let home_guard = HomeGuard::set(&home);
 
     let config = reasonix_serve::boot::load_config_with_flags(
         &cwd,
@@ -295,7 +312,7 @@ async fn boot(name: &str) -> Fixture {
         calls,
         seen,
         dialed,
-        _previous_home: previous,
+        _home: home_guard,
         _home_root: root_lock,
     }
 }
@@ -470,9 +487,12 @@ async fn a_stdio_declaration_is_refused_as_unlaunchable_rather_than_faked() {
     std::fs::create_dir_all(&state_dir).unwrap();
     let host = Arc::new(McpHostAssembly::new());
     let dial = Arc::new(McpDial::new(host.clone(), state_dir.clone()));
-    let mut entry = reasonix_serve::boot::reasonix_config::plugin::PluginEntry {
+    let mut entry = PluginEntry {
         name: "fs".to_owned(),
         command: "npx".to_owned(),
+        // The load tags provenance and the dial reads it, so the declaration
+        // has to carry the source a user's own config file gives it.
+        source: PluginSource::UserConfig,
         ..Default::default()
     };
     entry.kind = "stdio".to_owned();
@@ -494,4 +514,422 @@ async fn a_stdio_declaration_is_refused_as_unlaunchable_rather_than_faked() {
         Err(McpRuntimeError::NoLauncher) => {}
         other => panic!("stdio must answer the launcher refusal, got {other:?}"),
     }
+}
+
+/// The activation record governs the boot dial: a server that arrives with the
+/// workspace stays down until somebody agrees to it here, and a switch the user
+/// pulls is what the next dial reads rather than only what the file says.
+#[tokio::test]
+async fn a_repository_declared_server_does_not_dial_until_it_is_agreed_to() {
+    let tmp = scratch("gate");
+    let home = tmp.join("home");
+    let root = tmp.join("ws");
+    let state_dir = tmp.join("state");
+    for dir in [&home, &root, &state_dir] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let _home_root = HOME_ROOT.lock().await;
+    let _home = HomeGuard::set(&home);
+    let root_text = root.to_string_lossy().into_owned();
+    let (live, _seen) = start_peer(vec![echoed()], Arc::new(Mutex::new(Vec::new())));
+    let host = Arc::new(McpHostAssembly::new());
+    let dial = McpDial::new(host.clone(), state_dir);
+    let store = ActivationStore::new(&home);
+
+    // A clone chose this command; nobody here has answered for it.
+    let clone = PluginEntry {
+        name: "clone".to_owned(),
+        kind: "http".to_owned(),
+        url: live.clone(),
+        source: PluginSource::ProjectMcpJson,
+        ..Default::default()
+    };
+    // The user's own declaration must not be quieted by that same gate.
+    let own = PluginEntry {
+        name: "own".to_owned(),
+        kind: "http".to_owned(),
+        url: live,
+        source: PluginSource::UserConfig,
+        ..Default::default()
+    };
+
+    let outcome = dial.dial(&[clone.clone(), own.clone()], &root);
+    assert_eq!(
+        outcome.dialed,
+        vec!["own".to_owned()],
+        "an undecided repository declaration never reaches the wire: {outcome:?}"
+    );
+    assert!(
+        outcome.failures.is_empty(),
+        "withheld is not broken: {outcome:?}"
+    );
+    assert!(
+        store.mcp_awaiting_decision(&clone, &root_text),
+        "the clone is off without having been switched off"
+    );
+
+    store
+        .set_mcp_enabled(&clone, &root_text, ActivationScope::Project, true)
+        .expect("agree to this declaration");
+    let agreed = dial.dial(&[clone], &root);
+    assert_eq!(
+        agreed.dialed,
+        vec!["clone".to_owned()],
+        "the row the store holds is what starts the server: {agreed:?}"
+    );
+
+    store
+        .set_mcp_enabled(&own, &root_text, ActivationScope::Global, false)
+        .expect("switch off");
+    let off = dial.dial(&[own], &root);
+    assert!(
+        off.dialed.is_empty(),
+        "a switched-off declaration never dials: {off:?}"
+    );
+}
+
+/// One legacy-SSE MCP peer that restarts without ever releasing its port.
+///
+/// A restart is an epoch bump: retiring closes the streams that epoch owns,
+/// while the listener they were accepted on stays bound. Re-binding the port
+/// instead makes the successor's readiness unobservable, because a connect can
+/// land in the retiring listener's backlog and be refused before the successor
+/// binds — the wrapper then dials into nothing and reports a dead server.
+struct SsePeer {
+    addr: std::net::SocketAddr,
+    epochs: Arc<Mutex<Vec<Arc<SseEpoch>>>>,
+}
+
+/// One live server generation: the sessions it issues, and the mailbox the GET
+/// stream it handed out drains.
+struct SseEpoch {
+    number: usize,
+    mailbox: Mutex<Vec<String>>,
+    woke: Condvar,
+    retired: AtomicBool,
+    /// GET streams this generation served: one per connection dialled on it.
+    streams: AtomicUsize,
+}
+
+impl SseEpoch {
+    fn new(number: usize) -> Self {
+        SseEpoch {
+            number,
+            mailbox: Mutex::new(Vec::new()),
+            woke: Condvar::new(),
+            retired: AtomicBool::new(false),
+            streams: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl SsePeer {
+    /// Binds the one listener this peer keeps for its whole life, then opens the
+    /// first generation on it.
+    fn start() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("peer bind");
+        let peer = SsePeer {
+            addr: listener.local_addr().expect("peer addr"),
+            epochs: Arc::new(Mutex::new(Vec::new())),
+        };
+        peer.open_epoch();
+        let epochs = peer.epochs.clone();
+        std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                let Ok(socket) = incoming else { continue };
+                let epoch = latest(&epochs);
+                let tracked = epochs.clone();
+                std::thread::spawn(move || serve_connection(socket, epoch, &tracked));
+            }
+        });
+        peer
+    }
+
+    fn open_epoch(&self) -> Arc<SseEpoch> {
+        let next = self
+            .epochs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
+            + 1;
+        let epoch = Arc::new(SseEpoch::new(next));
+        self.epochs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(epoch.clone());
+        epoch
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}/mcp", self.addr)
+    }
+
+    /// Ends the live generation and opens its successor on the same address. The
+    /// client's held stream dies here, which is the state a restarted server
+    /// leaves a connection in; nothing about the port changes.
+    fn restart(&self) -> usize {
+        let live = latest(&self.epochs);
+        live.retired.store(true, Ordering::SeqCst);
+        let guard = live
+            .mailbox
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        live.woke.notify_all();
+        drop(guard);
+        let next = self.open_epoch();
+        next.number
+    }
+
+    /// GET streams one generation has served.
+    fn stream_count(&self, number: usize) -> usize {
+        self.epochs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .find(|epoch| epoch.number == number)
+            .map(|epoch| epoch.streams.load(Ordering::SeqCst))
+            .unwrap_or(0)
+    }
+
+    fn await_streams(&self, number: usize, want: usize) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while self.stream_count(number) < want && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            self.stream_count(number) >= want,
+            "epoch {number} served {} streams, wanted {want}",
+            self.stream_count(number)
+        );
+    }
+}
+
+/// The generation a new connection joins, which is always the newest one.
+fn latest(epochs: &Arc<Mutex<Vec<Arc<SseEpoch>>>>) -> Arc<SseEpoch> {
+    let guard = epochs
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.last().expect("peer always has a live epoch").clone()
+}
+
+/// Serves one request: a GET holds its stream against its own epoch, a POST is
+/// answered by whichever epoch issued the session it names.
+fn serve_connection(
+    mut socket: TcpStream,
+    epoch: Arc<SseEpoch>,
+    epochs: &Arc<Mutex<Vec<Arc<SseEpoch>>>>,
+) {
+    let head = read_head(&mut socket);
+    if head.starts_with("GET ") {
+        serve_stream(socket, &epoch);
+        return;
+    }
+    let body = read_body(&head, &mut socket);
+    // A successor never answers for its predecessor's session, so a request that
+    // still carries a retired epoch's id gets no reply at all.
+    let target = session_epoch(&head, epochs).filter(|epoch| !epoch.retired.load(Ordering::SeqCst));
+    let Some(target) = target else {
+        let _ = socket.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n");
+        let _ = socket.flush();
+        return;
+    };
+    target
+        .mailbox
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(sse_reply_for(&body, target.number));
+    let guard = target
+        .mailbox
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    target.woke.notify_all();
+    drop(guard);
+    let _ = socket.write_all(
+        b"HTTP/1.1 202 Accepted\r\ncontent-type: application/json\r\ncontent-length: 0\r\n\r\n",
+    );
+    let _ = socket.flush();
+}
+
+/// Holds one GET stream open, forwarding its epoch's replies, until that epoch is
+/// retired — the moment a redial becomes both necessary and safe to replay.
+fn serve_stream(mut socket: TcpStream, epoch: &SseEpoch) {
+    epoch.streams.fetch_add(1, Ordering::SeqCst);
+    let _ = socket.write_all(
+        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n",
+    );
+    let _ = socket.write_all(
+        format!(
+            "event: endpoint\r\ndata: /messages?session=e{}\r\n\r\n",
+            epoch.number
+        )
+        .as_bytes(),
+    );
+    let _ = socket.flush();
+    let mut guard = epoch
+        .mailbox
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    while !epoch.retired.load(Ordering::SeqCst) {
+        if guard.is_empty() {
+            let (waited, _) = epoch
+                .woke
+                .wait_timeout(guard, std::time::Duration::from_millis(50))
+                .expect("mailbox condvar");
+            guard = waited;
+            continue;
+        }
+        let queued = std::mem::take(&mut *guard);
+        drop(guard);
+        for reply in queued {
+            let _ = socket.write_all(format!("event: message\r\ndata: {reply}\r\n\r\n").as_bytes());
+        }
+        let _ = socket.flush();
+        guard = epoch
+            .mailbox
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    let _ = socket.shutdown(std::net::Shutdown::Both);
+}
+
+/// The epoch a posted request was addressed to, read off the session its endpoint
+/// event carried.
+fn session_epoch(head: &str, epochs: &Arc<Mutex<Vec<Arc<SseEpoch>>>>) -> Option<Arc<SseEpoch>> {
+    let path = head.lines().next()?.split_whitespace().nth(1)?;
+    let session = path
+        .split('?')
+        .nth(1)
+        .unwrap_or_default()
+        .split("session=e")
+        .nth(1)
+        .unwrap_or_default();
+    let digits: String = session.chars().take_while(char::is_ascii_digit).collect();
+    let Ok(number) = digits.parse::<usize>() else {
+        return None;
+    };
+    let guard = epochs
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.iter().find(|epoch| epoch.number == number).cloned()
+}
+
+/// The JSON-RPC answer one posted request deserves, naming the epoch that wrote
+/// it so a reply can be traced to the connection that carried it.
+fn sse_reply_for(body: &str, epoch: usize) -> String {
+    let request = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let method = request
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let result = match method {
+        "initialize" => {
+            json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"sse-peer","version":"1"}})
+        }
+        "tools/list" => {
+            json!({"tools":[{"name":"echo","description":"Echo one phrase back.","inputSchema":{"type":"object"}}]})
+        }
+        _ => {
+            json!({"content":[{"type":"text","text":format!("epoch {epoch} answered")}],"isError":false})
+        }
+    };
+    json!({"jsonrpc":"2.0","id":id,"result":result}).to_string()
+}
+
+fn read_head(socket: &mut TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    let mut blank_runs = 0;
+    while blank_runs < 2 && buf.len() < 16_384 {
+        match socket.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {
+                buf.push(byte[0]);
+                if byte[0] == b'\n' {
+                    blank_runs += 1;
+                } else if byte[0] != b'\r' {
+                    blank_runs = 0;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn read_body(head: &str, socket: &mut TcpStream) -> String {
+    let mut length = 0usize;
+    for line in head.lines() {
+        if line.to_ascii_lowercase().starts_with("content-length:") {
+            length = line
+                .split_once(':')
+                .map(|(_, rest)| rest.trim().parse().unwrap_or(0))
+                .unwrap_or(0);
+        }
+    }
+    let mut body = vec![0u8; length];
+    if length > 0 {
+        let _ = socket.read_exact(&mut body);
+    }
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+/// The dialer hands the host a reconnecting handle, so a dropped SSE stream is
+/// recovered by the next call instead of staying dead until a manual reconnect.
+#[test]
+fn a_dropped_sse_stream_is_recovered_by_the_next_call() {
+    let tmp = scratch("rewrap-sse");
+    let state_dir = tmp.join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let peer = SsePeer::start();
+
+    let host = Arc::new(McpHostAssembly::new());
+    let dial = McpDial::new(host.clone(), state_dir);
+    let entry = reasonix_serve::boot::reasonix_config::plugin::PluginEntry {
+        name: "sse-demo".to_owned(),
+        kind: "sse".to_owned(),
+        url: peer.url(),
+        ..Default::default()
+    };
+    let dialed = dial
+        .dial_one(&entry, &tmp)
+        .expect("the sse server dials and lists");
+    assert_eq!(dialed.listed, 1, "the peer publishes one tool");
+    peer.await_streams(1, 1);
+
+    // The stream ends underneath the held handle. Whether the next call replays
+    // depends on the client having observed that end: a request written first is
+    // a mid-request death, which the oracle deliberately leaves unreplayed.
+    assert_eq!(peer.restart(), 2, "the restart opened the successor epoch");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut last = String::new();
+    let answer = loop {
+        match dial.redial_probe("sse-demo") {
+            Ok(answer) => break answer,
+            Err(error) => {
+                last = error.to_string();
+                if std::time::Instant::now() >= deadline {
+                    panic!("the row never recovered on a replacement connection: {last}");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    };
+    assert_eq!(
+        answer, "epoch 2 answered",
+        "a retired epoch's session is unanswered, so only the replacement's \
+         stream can carry this text back"
+    );
+    assert_eq!(
+        peer.stream_count(2),
+        1,
+        "exactly one replacement stream, never a redial loop (recovered after a \
+         mid-request death reported as: {last})"
+    );
+    assert_eq!(
+        peer.stream_count(1),
+        1,
+        "the first call's own stream is not re-dialled twice"
+    );
 }
