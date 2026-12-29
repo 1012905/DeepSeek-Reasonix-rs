@@ -252,9 +252,8 @@ fn the_workspace_root_supplies_the_project_provider_keys() {
     ));
 }
 
-/// The one build where the real platform probe cannot answer at all. Re-scoped
-/// from `cfg(not(windows))` when the macOS and Linux backends landed; the refusal
-/// path itself is pinned on every OS by `legacy_keyring`'s scripted probes.
+/// Only an OS with no backend reaches this: the scripted probes in this file
+/// pin the refusal verdict on every OS.
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 #[test]
 fn a_backendless_platform_answers_unavailable_and_never_marks() {
