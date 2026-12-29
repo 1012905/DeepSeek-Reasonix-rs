@@ -75,7 +75,7 @@ pub fn write_call(
         "add-generic-password -U -s {} -a {} -w {}",
         shell_quote(service),
         shell_quote(account),
-        shell_quote(&BASE64_PREFIX.to_owned() + &base64(secret.as_bytes()))
+        shell_quote(&format!("{BASE64_PREFIX}{}", base64(secret.as_bytes())))
     );
     if script.len() > SCRIPT_CAP {
         return Err(format!(
@@ -188,7 +188,7 @@ fn shell_quote(value: &str) -> String {
     if !value.is_empty() && value.chars().all(is_shell_safe) {
         return value.to_owned();
     }
-    "'" + &value.replace('\'', "'\"'\"'") + "'"
+    "'".to_owned() + &value.replace('\'', "'\"'\"'") + "'"
 }
 
 fn is_shell_safe(ch: char) -> bool {
@@ -356,7 +356,7 @@ mod tests {
         // diagnostic rather than an error value: security(1) has no exit code
         // for "no such item", only for "refused".
         let missing = answered(Some(44), "", "keychain: \"/x\"\ncould not be found\n");
-        assert_eq!(probe_with(missing), KeyringState::Absent);
+        assert_eq!(probe_with(missing.clone()), KeyringState::Absent);
         assert_eq!(erase(&Canned::new(missing), SERVICE, "RELAY_KEY"), KeyringState::Absent);
     }
 
@@ -525,6 +525,29 @@ mod tests {
         );
         assert!(forwarded.iter().all(|entry| !entry.contains("sk-leaked")));
         assert!(forwarded.iter().all(|entry| !entry.contains("PATH=")));
+    }
+
+    /// What the child is actually handed, read back from the recorded call: the
+    /// projection, never the process environment it came from.
+    #[test]
+    fn the_recorded_child_environment_is_the_allow_listed_projection() {
+        const ALLOWED: [&str; 5] = [
+            "DBUS_SESSION_BUS_ADDRESS",
+            "DISPLAY",
+            "HOME",
+            "XDG_RUNTIME_DIR",
+            "LC_ALL",
+        ];
+        let runner = Canned::new(answered(Some(0), "sk-x\n", ""));
+        probe(&runner, SERVICE, "RELAY_KEY");
+        let recorded = runner.env();
+        assert_eq!(recorded, tool_env(&reasonix_core::secrets::process_env()));
+        assert!(
+            recorded
+                .iter()
+                .all(|entry| ALLOWED.contains(&entry.split('=').next().unwrap_or_default())),
+            "an ambient name crossed the boundary: {recorded:?}"
+        );
     }
 
     #[test]
