@@ -1,129 +1,22 @@
 //! The subprocess environment the bash tool builds (parity targets:
 //! `bash_shellenv.go`'s env fold, `shellrun/loginenv.go`'s SetEnvValue /
-//! envKeyEqual, and `internal/base/secrets/redact.go`'s env half:
-//! ProcessEnv, FilterEnv, the credential-key registry, and the agent-child
-//! marker). The login-shell PATH probe is POSIX-only host machinery and
-//! lands with the shellrun slice; the merge primitive is here so the env
-//! the tool builds has one spelling.
+//! envKeyEqual). The `internal/base/secrets/redact.go` env half it folds onto
+//! — ProcessEnv, FilterEnv, the credential registry, the agent-child marker —
+//! is `reasonix_core::secrets`, re-exported so one boot arm reaches every child
+//! builder; what this module authors is the shell-env fold. The login-shell
+//! PATH probe is POSIX-only host machinery and lands with the shellrun slice.
 
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Marks every subprocess the host starts for the agent. Commands that need
-/// a person at a terminal refuse when it is set. A child can unset it, so
-/// it is friction against accidents, not a boundary.
-pub const AGENT_CHILD_ENV: &str = "REASONIX_AGENT_CHILD";
-
-static FILTER_SUBPROCESS_ENV: AtomicBool = AtomicBool::new(false);
-
-/// Enables stripping credential-like variables from tool subprocess
-/// environments ([secrets] filter_subprocess_env). Set once by the
-/// composition root.
-pub fn set_filter_subprocess_env(enabled: bool) {
-    FILTER_SUBPROCESS_ENV.store(enabled, Ordering::SeqCst);
-}
-
-/// Reports whether credential-like variables are stripped from tool
-/// subprocess environments. A caller that would launch a command in an
-/// environment it cannot filter (a host-owned terminal) must check this and
-/// keep execution local.
-pub fn filter_subprocess_env() -> bool {
-    FILTER_SUBPROCESS_ENV.load(Ordering::SeqCst)
-}
-
-fn registered_credential_env_keys() -> &'static Mutex<Vec<String>> {
-    static KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    &KEYS
-}
-
-/// Permanently marks names whose values came from Reasonix's credential
-/// store. Registration is a process-lifetime union so two concurrent
-/// workspaces cannot make each other's saved keys visible to tools.
-pub fn register_credential_env_keys(keys: &[String]) {
-    if let Ok(mut store) = registered_credential_env_keys().lock() {
-        for key in keys {
-            let key = key.trim().to_ascii_uppercase();
-            if !key.is_empty() && !store.contains(&key) {
-                store.push(key);
-            }
-        }
-    }
-}
-
-fn registered_credential_env_key(key: &str) -> bool {
-    registered_credential_env_keys()
-        .lock()
-        .map(|store| store.iter().any(|k| k == key))
-        .unwrap_or(false)
-}
-
-/// Whether an environment variable name is likely to carry credentials. It
-/// keys off the name, not the value, so child processes do not inherit
-/// saved provider secrets when filtering is enabled.
-pub fn env_key_sensitive(key: &str) -> bool {
-    let key = key.trim();
-    !key.is_empty() && reasonix_core::secrets::credential_key(key)
-}
-
-/// Removes sensitive KEY=value assignments from an environment vector.
-/// An entry that is not KEY=value is not an environment entry and drops.
-pub fn filter_env(env: &[String]) -> Vec<String> {
-    env.iter()
-        .filter(|item| match item.split_once('=') {
-            None => false,
-            Some((key, _)) => !env_key_sensitive(key) && !registered_credential_env_key(key),
-        })
-        .cloned()
-        .collect()
-}
-
-fn filter_registered_credential_env(env: &[String]) -> Vec<String> {
-    env.iter()
-        .filter(|item| match item.split_once('=') {
-            None => false,
-            Some((key, _)) => !registered_credential_env_key(key),
-        })
-        .cloned()
-        .collect()
-}
-
-/// The environment for shell/tool subprocesses. Values loaded from
-/// Reasonix's credential store are always removed. Other credential-like
-/// inherited variables are removed only when the user opted into
-/// filter_subprocess_env, preserving gh/git/npm workflows by default.
-pub fn process_env() -> Vec<String> {
-    let env: Vec<String> = std::env::vars_os()
-        .map(|(k, v)| {
-            let k = k.to_string_lossy().into_owned();
-            let v = v.to_string_lossy().into_owned();
-            format!("{k}={v}")
-        })
-        .collect();
-    let filtered = if filter_subprocess_env() {
-        filter_env(&env)
-    } else {
-        filter_registered_credential_env(&env)
-    };
-    mark_agent_child(&filtered)
-}
-
-fn mark_agent_child(env: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = env
-        .iter()
-        .filter(|item| {
-            let Some((key, _)) = item.split_once('=') else {
-                return true;
-            };
-            key != AGENT_CHILD_ENV
-        })
-        .cloned()
-        .collect();
-    out.push(format!("{AGENT_CHILD_ENV}=1"));
-    out
-}
+// The toggle and the registry live in core so one arm at boot reaches every
+// child builder; a second copy here could stay un-armed. The setter stays
+// core-only: the boot seam is the only writer of the flag.
+pub use reasonix_core::secrets::{
+    AGENT_CHILD_ENV, env_key_sensitive, filter_env, filter_subprocess_env, process_env,
+    register_credential_env_keys,
+};
 
 /// The environment every shell command runs in. Windows returns the process
 /// env unchanged; the login-shell PATH merge is the shellrun slice's
@@ -306,7 +199,7 @@ mod tests {
 
     #[test]
     fn process_env_marks_the_agent_child() {
-        let env = process_env();
+        let env = command_env();
         let marker = format!("{AGENT_CHILD_ENV}=1");
         assert!(
             env.contains(&marker),
@@ -332,5 +225,13 @@ mod tests {
         assert!(got.contains(&String::from("HOME=/home/u")));
         assert!(got.contains(&String::from("PWD=/work")));
         assert!(!got.contains(&String::from("AWS_SECRET_ACCESS_KEY=abcd")));
+    }
+
+    // The tool's env is built through the core seam, so one boot arm reaches
+    // both child builders; the armed round trip across `command_env` and
+    // `git_env` is pinned in the serve effect test at that boundary.
+    #[test]
+    fn the_tool_env_is_the_core_process_view() {
+        assert_eq!(command_env(), process_env());
     }
 }

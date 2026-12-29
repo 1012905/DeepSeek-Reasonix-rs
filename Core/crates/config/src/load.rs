@@ -474,29 +474,35 @@ state = "D:/elsewhere"
             &dir,
             "user.toml",
             "[secrets]
+filter_subprocess_env = true
 protect_sensitive_files = true
 ",
         );
         let loaded = Config::load(&[&user]).expect("user secrets load");
+        assert!(loaded.secrets.filter_subprocess_env);
         assert!(loaded.secrets.protect_sensitive_files);
         let project = write(
             &dir,
             "project.toml",
             "[secrets]
+filter_subprocess_env = false
 protect_sensitive_files = false
 ",
         );
         let loaded = Config::load(&[&user, &project]).expect("layered secrets load");
+        assert!(loaded.secrets.filter_subprocess_env);
         assert!(loaded.secrets.protect_sensitive_files);
         let absent_user = dir.path().join("absent-user.toml");
         let project_only = write(
             &dir,
             "project-only.toml",
             "[secrets]
+filter_subprocess_env = true
 protect_sensitive_files = true
 ",
         );
         let loaded = Config::load(&[absent_user, project_only]).expect("project-only load");
+        assert!(!loaded.secrets.filter_subprocess_env);
         assert!(!loaded.secrets.protect_sensitive_files);
     }
 

@@ -94,8 +94,8 @@ pub struct Config {
     pub plugins: Vec<PluginEntry>,
     pub billing: BillingSection,
     pub serve: ServeSection,
-    /// [secrets]: the read-tool denylist toggles. User-global — a workspace
-    /// file never gets to arm them.
+    /// [secrets]: the credential-protection toggles the read tools and the
+    /// child environment answer to. User-global — a workspace file never arms.
     pub secrets: SecretsSection,
     pub memory: MemorySection,
     pub lsp: LspSection,
@@ -440,14 +440,21 @@ proactive = "auto"
 
     #[test]
     fn a_secrets_section_decodes_from_toml() {
-        // config.md §8: the carried key decodes; a key this slice does not
-        // model passes through without disturbing it.
+        // config.md §8: each carried key decodes on its own and leaves the
+        // other untouched; a key this slice does not model passes through
+        // without disturbing either.
         let config: Config = toml::from_str("[secrets]\nprotect_sensitive_files = true\n")
             .expect("secrets document decodes");
         assert!(config.secrets.protect_sensitive_files);
+        assert!(!config.secrets.filter_subprocess_env);
         let config: Config = toml::from_str("[secrets]\nfilter_subprocess_env = true\n")
+            .expect("secrets document decodes");
+        assert!(config.secrets.filter_subprocess_env);
+        assert!(!config.secrets.protect_sensitive_files);
+        let config: Config = toml::from_str("[secrets]\nprotect_credential_files = false\n")
             .expect("unknown secrets key decodes");
         assert!(!config.secrets.protect_sensitive_files);
+        assert!(!config.secrets.filter_subprocess_env);
     }
 
     #[test]

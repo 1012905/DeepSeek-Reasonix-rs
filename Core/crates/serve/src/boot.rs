@@ -67,12 +67,13 @@ pub fn upgrade_user_config() -> Result<bool, reasonix_config::pricing::UpgradeEr
     reasonix_config::apply_user_config_upgrades_on_startup(&binding, &binding.user_config_path())
 }
 
-/// Arms the read-tool denylists from the loaded config. [secrets] is
+/// Arms the [secrets] globals from the loaded config. [secrets] is
 /// user-global, so arming package globals right after the load — before any
 /// subprocess can spawn — is correct for every concurrent workspace (Go
 /// build.go arms the same globals).
 pub fn arm_secrets(config: &Config) {
     reasonix_tools::builtin::set_protect_sensitive_files(config.secrets.protect_sensitive_files);
+    reasonix_core::secrets::set_filter_subprocess_env(config.secrets.filter_subprocess_env);
 }
 
 /// The test-only lock that serializes every serve test touching the armed
@@ -124,21 +125,25 @@ mod tests {
             .expect("create boot test temp dir")
     }
 
-    // [secrets] arms the read-tool denylists at boot (Go build.go:230): the
-    // loaded value reaches the tools global, default off.
+    // [secrets] arms the boot globals (Go build.go:229-230): each loaded value
+    // reaches the global the consumers read, default off.
     #[test]
     fn a_configured_secrets_toggle_arms_the_read_denylists() {
         let _serial = test_env_lock();
         reasonix_tools::builtin::set_protect_sensitive_files(false);
+        reasonix_core::secrets::set_filter_subprocess_env(false);
         arm_secrets(&Config {
             secrets: reasonix_config::SecretsSection {
+                filter_subprocess_env: true,
                 protect_sensitive_files: true,
             },
             ..Config::default()
         });
         assert!(reasonix_tools::builtin::protect_sensitive_files());
+        assert!(reasonix_core::secrets::filter_subprocess_env());
         arm_secrets(&Config::default());
         assert!(!reasonix_tools::builtin::protect_sensitive_files());
+        assert!(!reasonix_core::secrets::filter_subprocess_env());
     }
 
     // M-2: two coexisting project files must read the root one only — the

@@ -262,7 +262,7 @@ const SERVE_KEYS: &[&str] = &[
     "remember_paired_devices",
 ];
 
-const SECRETS_KEYS: &[&str] = &["protect_sensitive_files"];
+const SECRETS_KEYS: &[&str] = &["filter_subprocess_env", "protect_sensitive_files"];
 
 const MEMORY_KEYS: &[&str] = &[
     "pinned_budget_chars",

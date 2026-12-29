@@ -989,11 +989,16 @@ impl PartialServe {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PartialSecrets {
+    pub filter_subprocess_env: Option<bool>,
     pub protect_sensitive_files: Option<bool>,
 }
 
 impl PartialSecrets {
     fn apply(&self, secrets: &mut SecretsSection) {
+        assign(
+            &mut secrets.filter_subprocess_env,
+            &self.filter_subprocess_env,
+        );
         assign(
             &mut secrets.protect_sensitive_files,
             &self.protect_sensitive_files,
@@ -1075,6 +1080,7 @@ mod tests {
         let mut config = Config::builtin_defaults();
         config.serve.auth_mode = AuthMode::Token;
         config.serve.token = "user-token".to_owned();
+        config.secrets.filter_subprocess_env = true;
         config.secrets.protect_sensitive_files = true;
         config
             .storage
@@ -1095,6 +1101,7 @@ auth_mode = "none"
 token = "project-token"
 behind_proxy = true
 [secrets]
+filter_subprocess_env = false
 protect_sensitive_files = false
 [storage]
 state = "D:/elsewhere"
@@ -1122,6 +1129,7 @@ network = false
         assert_eq!(config.serve.auth_mode, AuthMode::Token);
         assert_eq!(config.serve.token, "user-token");
         assert!(!config.serve.behind_proxy);
+        assert!(config.secrets.filter_subprocess_env);
         assert!(config.secrets.protect_sensitive_files);
         assert_eq!(
             config.storage.get("state").map(String::as_str),
@@ -1226,6 +1234,7 @@ language = "zh"
 auth_mode = "  TOKEN  "
 share_port = 8090
 [secrets]
+filter_subprocess_env = true
 protect_sensitive_files = true
 [storage]
 state = "~/state"
@@ -1252,6 +1261,7 @@ network = false
         assert_eq!(config.language, "zh");
         assert_eq!(config.serve.auth_mode, AuthMode::Token);
         assert_eq!(config.serve.share_port, 8090);
+        assert!(config.secrets.filter_subprocess_env);
         assert!(config.secrets.protect_sensitive_files);
         assert_eq!(
             config.storage.get("state").map(String::as_str),
