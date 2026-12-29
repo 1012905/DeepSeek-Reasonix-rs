@@ -23,9 +23,9 @@ export interface CompactAction {
 <script setup lang="ts">
 import { computed, defineComponent, h, ref, watch } from "vue";
 import { t } from "../../i18n";
-import { reason } from "../../i18n/kernel";
 import { pct, tokens } from "../../i18n/format";
 import SaveNote from "../SaveNote.vue";
+import type { SaveNoteState } from "../SaveNote.vue";
 
 const CompactNowButton = defineComponent({
   props: { action: { type: Object as () => CompactAction, required: true } },
@@ -112,7 +112,7 @@ const sum = computed(() => shown.value.reduce((n, p) => n + p.n, 0) || 1);
 const editing = ref(false);
 const draft = ref("");
 const busy = ref(false);
-const note = ref<{ text: string; unapplied: boolean } | null>(null);
+const note = ref<SaveNoteState | null>(null);
 
 // Prefilled, because the common edit is to a figure that is already there: an
 // empty box asks for the whole number again just to change one digit of it.
@@ -133,7 +133,7 @@ const commit = async () => {
     ctx.value = await props.port.setContextWindow(window);
     editing.value = false;
   } catch (e) {
-    note.value = { text: reason(e), unapplied: false };
+    note.value = { error: e };
     props.onError(e);
   } finally {
     busy.value = false;

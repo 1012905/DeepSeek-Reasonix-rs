@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/vue";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/vue";
+import { t } from "../../i18n";
+import { HttpError } from "../../port/http_error";
 import type { AgentPort, ContextBreakdown, JobEntry } from "../../port/port";
 import AgentsPanel from "./Agents.vue";
 import JobsPanel from "./Jobs.vue";
@@ -70,6 +72,43 @@ describe("the context panel", () => {
     const { container } = render(ContextPanel, { props: { port: port(), context: breakdown({ compact_at: 200000 }), onError: noop } });
     await waitFor(() => expect(container.querySelector(".ctxbar")).not.toBeNull());
     expect(container.querySelector(".ctxcap")).toBeNull();
+  });
+});
+
+// A ceiling written mid-turn lands on disk and applies at the next assembly, which
+// is what the 409 `context.window_after_this_turn` says (readmodels.rs:307-316); a
+// note reading it as a failure told the reader their saved number had not gone in.
+describe("the context panel's refused ceiling write", () => {
+  const refused = (code: string) => async () => {
+    throw new HttpError(409, "POST /api/v1/context: 409 Conflict", { code, error: "fixture fallback" });
+  };
+
+  async function saveThatFailed(code: string): Promise<HTMLElement> {
+    const { container } = render(ContextPanel, {
+      props: { port: port({ setContextWindow: refused(code) }), context: breakdown({}), onError: noop },
+    });
+    await waitFor(() => expect(container.querySelector(".ctxden")).not.toBeNull());
+    await fireEvent.click(container.querySelector(".ctxden")!);
+    await fireEvent.update(container.querySelector(".ctxwin input") as HTMLInputElement, "200000");
+    await fireEvent.click(container.querySelector(".ctxwin .r button")!);
+    await waitFor(() => expect(container.querySelector(".find")).not.toBeNull());
+    return container.querySelector(".find")!;
+  }
+
+  it("warns that the ceiling is saved and applies from the next turn", async () => {
+    const note = await saveThatFailed("context.window_after_this_turn");
+    expect(note.getAttribute("data-lvl")).toBe("warn");
+    expect(note.getAttribute("role")).toBe("status");
+    expect(note.textContent).toContain(t("common.saved_not_applied_yet"));
+  });
+
+  it("keeps a write that never landed an error", async () => {
+    // The same route and the same 409: only the code says whether the file holds
+    // the number, so a status-shaped judgement would paint this refusal too.
+    const note = await saveThatFailed("provider.no_current_model");
+    expect(note.getAttribute("data-lvl")).toBe("err");
+    expect(note.getAttribute("role")).toBe("alert");
+    expect(note.textContent).toContain(t("common.that_did_not_go_through"));
   });
 });
 

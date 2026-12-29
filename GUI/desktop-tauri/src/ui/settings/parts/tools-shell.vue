@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { t } from "../../../i18n";
-import { reason, savedNotApplied } from "../../../i18n/kernel";
 import type { AgentPort, ShellOption, ShellSettings } from "../../../port/port";
 import SaveNote from "../../SaveNote.vue";
 import type { SaveNoteState } from "../../SaveNote.vue";
@@ -77,7 +76,7 @@ const save = async (what: string, prefer: string, path: string, args?: string[])
     launcher.value = (next.args ?? []).join("\n");
     props.onChanged();
   } catch (e) {
-    note.value = { text: reason(e), unapplied: savedNotApplied(e) };
+    note.value = { error: e };
   } finally {
     busy.value = "";
   }
