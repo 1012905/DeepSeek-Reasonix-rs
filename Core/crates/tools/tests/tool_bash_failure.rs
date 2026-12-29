@@ -3,19 +3,22 @@
 //! `bash.go` returns the `(DetailedResult, err)` pair; the Rust error carries
 //! the collected output beside the typed message).
 //!
-//! The exit and timeout cases drive the real [`BashTool::execute_detailed`]
-//! path against a local subprocess; the renderer shapes are pinned for the
-//! launch-failure and partial-output cases directly.
+//! The exit and timeout cases drive the real [`BashTool::execute_detailed`] path
+//! against a local subprocess; the renderer shapes and the enforce-mode refusal of
+//! an unconfined launch are pinned without spawning one.
 
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
 
+use reasonix_safety::sandbox::seatbelt::{Fault, SeatbeltHost, SeatbeltSandbox};
+use reasonix_safety::sandbox::{MODE_ENFORCE, Shell, ShellKind, Spec, unavailable_message};
 use reasonix_tools::abi::CallContext;
-use reasonix_tools::builtin::bash::{BashError, BashTool, bash_error};
-use reasonix_tools::shell::{DetailedExecutor, ShellExecution, ShellState};
+use reasonix_tools::builtin::bash::{BashError, BashTool, bash_error, confine_bash};
+use reasonix_tools::shell::{DetailedExecutor, ShellExecution, ShellPhase, ShellState};
 
 fn workspace() -> tempfile::TempDir {
     tempfile::tempdir().expect("temp workspace")
@@ -121,4 +124,56 @@ fn partial_output_body_separates_the_message_from_the_tail() {
     assert!(body.starts_with("command timed out (> 1s)"));
     assert!(body.contains("--- captured output ---"));
     assert!(body.contains("reasonix-partial-90210"));
+}
+
+/// The caller's half of the seam (Go `bash.go`'s `AvailableFor` arm, ported at
+/// `bash.rs`'s `spec.enforce() && !prepared.wrapped`): an engine that cannot
+/// confine refuses the launch instead of running it bare.
+#[test]
+fn an_unconfined_enforcing_launch_is_refused_before_any_process() {
+    struct Unconfined;
+    impl SeatbeltHost for Unconfined {
+        fn usable(&self) -> Result<(), Fault> {
+            Err(Fault::Denied)
+        }
+    }
+    let sh = Shell {
+        kind: ShellKind::Bash,
+        path: String::from("bash"),
+        ..Shell::default()
+    };
+    let with_engine = Spec {
+        mode: String::from(MODE_ENFORCE),
+        shell: sh.clone(),
+        engine: Some(Arc::new(SeatbeltSandbox::with_host(Arc::new(Unconfined)))),
+        ..Spec::default()
+    };
+    let without_engine = Spec {
+        engine: None,
+        ..with_engine.clone()
+    };
+    for (label, spec) in [
+        ("an unusable engine", with_engine),
+        ("no engine", without_engine),
+    ] {
+        let tool = confine_bash(spec, None, Duration::from_secs(30));
+        let Err(Err(boxed)) =
+            tool.execute_detailed(&CallContext::new(), &json!({"command": "echo hi"}))
+        else {
+            panic!("want {label} to refuse the call");
+        };
+        let bash = bash_error(&*boxed).expect("a typed bash error");
+        assert_eq!(
+            bash.message,
+            unavailable_message(),
+            "{label}: the refusal names the seam's own claim"
+        );
+        assert_eq!(bash.execution.state, Some(ShellState::NotRun), "{label}");
+        assert_eq!(
+            bash.execution.failure_phase,
+            Some(ShellPhase::Preflight),
+            "{label}: stopped before the process"
+        );
+        assert!(bash.output.is_empty(), "{label}: nothing was collected");
+    }
 }
