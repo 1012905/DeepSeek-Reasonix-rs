@@ -7,9 +7,9 @@
 
 use super::pathgo;
 
-/// `[secrets] protect_sensitive_files`. Go reads it from a process-global the
-/// config writes; the Rust side keeps the same one-flag default-off shape so
-/// tests flip it the same way.
+/// `[secrets] protect_sensitive_files`: the one process-global, kept beside
+/// the readers that act on it, because a copy in the crate that declares the
+/// config field stays armed and unread.
 static PROTECT_SENSITIVE_FILES: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 

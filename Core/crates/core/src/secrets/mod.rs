@@ -27,7 +27,6 @@ pub use hostsecrets::{host_secret_paths, register_host_secret_path};
 pub use redact::{REDACTED, mask, redact, redact_credentials, redact_error};
 pub use subprocenv::{
     AGENT_CHILD_ENV, env_key_sensitive, environ, filter_env, filter_subprocess_env,
-    mark_agent_child, process_env, process_env_from, protect_sensitive_files,
-    register_credential_env_keys, registered_credential_env_key, set_filter_subprocess_env,
-    set_protect_sensitive_files,
+    mark_agent_child, process_env, process_env_from, register_credential_env_keys,
+    registered_credential_env_key, set_filter_subprocess_env,
 };
