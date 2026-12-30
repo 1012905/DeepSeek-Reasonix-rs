@@ -67,13 +67,15 @@ pub fn upgrade_user_config() -> Result<bool, reasonix_config::pricing::UpgradeEr
     reasonix_config::apply_user_config_upgrades_on_startup(&binding, &binding.user_config_path())
 }
 
-/// Arms the [secrets] globals from the loaded config. [secrets] is
-/// user-global, so arming package globals right after the load — before any
-/// subprocess can spawn — is correct for every concurrent workspace (Go
-/// build.go arms the same globals).
+/// Arms the [secrets] globals and the credential-name registry from the loaded
+/// config. [secrets] is user-global, so arming package globals right after the
+/// load — before any subprocess can spawn — is correct for every concurrent
+/// workspace (Go build.go:229-232 arms the same globals).
 pub fn arm_secrets(config: &Config) {
     reasonix_tools::builtin::set_protect_sensitive_files(config.secrets.protect_sensitive_files);
     reasonix_core::secrets::set_filter_subprocess_env(config.secrets.filter_subprocess_env);
+    let binding = reasonix_config::RootEnv::process();
+    reasonix_core::secrets::register_credential_env_keys(&config.credential_env_names(&binding));
 }
 
 /// The test-only lock that serializes every serve test touching the armed

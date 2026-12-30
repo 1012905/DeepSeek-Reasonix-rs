@@ -1,5 +1,6 @@
-//! PATHS-022 at the boot boundary: `[secrets] filter_subprocess_env` is a real
-//! setting, so the single `arm_secrets` call reaches every child builder. The
+//! PATHS-022 and PATHS-023 at the boot boundary: `[secrets]` is a real setting
+//! and the credential-name registry has a producer, so the single `arm_secrets`
+//! call reaches every child builder. The
 //! ambient names are placed on a re-executed child process — a test never
 //! mutates its own environment — and the asserted vectors are the ones handed
 //! to a real spawn, through `git_env` and the bash tool's `command_env`.
@@ -17,6 +18,13 @@ const STORE_KEY: &str = "REASONIX_LANE_STORED_VALUE";
 const CHILD_GUARD: &str = "REASONIX_LANE_CHILD";
 const CHILD_CWD: &str = "REASONIX_LANE_CHILD_CWD";
 const CHILD_TEST: &str = "the_boot_armed_child_reports_both_vectors";
+/// Declared credential slots that are not credential-*shaped*: with the
+/// opt-in pattern half off, only the registry can take them out of a child.
+const SLOT_A: &str = "REASONIX_CREDENV_SLOT_A";
+const SLOT_B: &str = "REASONIX_CREDENV_SLOT_B";
+/// An operational name the config never declares, which must still travel.
+const SLOT_KEEP: &str = "REASONIX_CREDENV_KEEP";
+const CHILD_SLOTS_TEST: &str = "the_booted_child_reports_the_declared_slots";
 
 fn scratch(name: &str) -> tempfile::TempDir {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -33,6 +41,17 @@ fn scratch(name: &str) -> tempfile::TempDir {
 /// Boots in a child process whose environment carries the probe names, and
 /// returns the facts it printed about the vectors it built.
 fn booted_facts(user_text: &str, project_text: &str) -> Vec<(String, String)> {
+    boot_child(user_text, project_text, CHILD_TEST, &[])
+}
+
+/// The same spawn with a chosen child reporter and extra ambient names. A test
+/// never mutates its own environment, so every probe rides into a real boot.
+fn boot_child(
+    user_text: &str,
+    project_text: &str,
+    child_test: &str,
+    extra: &[(&str, &str)],
+) -> Vec<(String, String)> {
     let home = scratch("secrets-arm-home");
     let ws = scratch("secrets-arm-ws");
     if !user_text.is_empty() {
@@ -41,18 +60,20 @@ fn booted_facts(user_text: &str, project_text: &str) -> Vec<(String, String)> {
     if !project_text.is_empty() {
         fs::write(ws.path().join("reasonix.toml"), project_text).expect("write project config");
     }
-    let output =
-        Command::new(std::env::current_exe().expect("the test binary is a real executable"))
-            .arg("--exact")
-            .arg(CHILD_TEST)
-            .arg("--nocapture")
-            .env(CHILD_GUARD, "1")
-            .env("REASONIX_RS_HOME", home.path())
-            .env(CHILD_CWD, ws.path())
-            .env(AMBIENT_KEY, "sk-ambient-never-travels")
-            .env(STORE_KEY, "sk-stored-from-the-vault")
-            .output()
-            .expect("spawn the boot child");
+    let mut launch = Command::new(std::env::current_exe().expect("the test binary is a real exe"));
+    launch
+        .arg("--exact")
+        .arg(child_test)
+        .arg("--nocapture")
+        .env(CHILD_GUARD, "1")
+        .env("REASONIX_RS_HOME", home.path())
+        .env(CHILD_CWD, ws.path())
+        .env(AMBIENT_KEY, "sk-ambient-never-travels")
+        .env(STORE_KEY, "sk-stored-from-the-vault");
+    for (name, value) in extra {
+        launch.env(name, value);
+    }
+    let output = launch.output().expect("spawn the boot child");
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
         output.status.success(),
@@ -198,6 +219,98 @@ fn the_boot_armed_child_reports_both_vectors() {
         "FACT cmd_marker {}",
         held(&tool, reasonix_core::secrets::AGENT_CHILD_ENV)
     );
+}
+
+// PATHS-023 at the boot boundary: the registry is armed by the load, and it is
+// the always-on half of `ProcessEnv`, so it must strip a declared slot with the
+// opt-in `[secrets]` pattern filtering off.
+#[test]
+fn the_boot_arms_the_credential_name_registry_for_every_child() {
+    let user = format!(
+        "[[providers]]\nname = \"credenv\"\napi_key_env = \"{SLOT_A}\"\n\n[[remote.hosts]]\nname = \"h\"\nhost = \"example.invalid\"\npassphrase_env = \"{SLOT_B}\"\n"
+    );
+    let facts = boot_child(
+        &user,
+        "",
+        CHILD_SLOTS_TEST,
+        &[
+            (SLOT_A, "sk-declared-provider-slot"),
+            (SLOT_B, "sk-declared-passphrase"),
+            (SLOT_KEEP, "operational-value"),
+        ],
+    );
+    assert!(
+        !fact(&facts, "filter_on"),
+        "the opt-in pattern half stays off, so only the registry can strip"
+    );
+    assert!(
+        fact(&facts, "declares_a") && fact(&facts, "declares_b"),
+        "the boot load kept the declared provider slot and host passphrase"
+    );
+    for consumer in ["git", "cmd"] {
+        for slot in ["a", "b"] {
+            assert!(
+                !fact(&facts, &format!("{consumer}_{slot}")),
+                "{consumer}: a declared credential slot must not reach a child"
+            );
+        }
+        assert!(
+            fact(&facts, &format!("{consumer}_keep")),
+            "{consumer}: a name the config never declares still travels"
+        );
+    }
+}
+
+/// The child half of the declared-slot test. It registers nothing itself, so a
+/// missing name can only be the boot arm's doing.
+#[test]
+fn the_booted_child_reports_the_declared_slots() {
+    if std::env::var_os(CHILD_GUARD).is_none() {
+        return;
+    }
+    let cwd = PathBuf::from(std::env::var_os(CHILD_CWD).expect("the parent names the cwd"));
+    let config = reasonix_serve::boot::load_config(&cwd).expect("the boot load succeeds");
+    let names = |vector: &[String]| -> Vec<String> {
+        vector
+            .iter()
+            .filter_map(|item| item.split_once('='))
+            .map(|(key, _)| key.to_owned())
+            .collect()
+    };
+    let held = |names: &[String], probe: &str| {
+        u8::from(names.iter().any(|name| name.eq_ignore_ascii_case(probe)))
+    };
+    println!(
+        "FACT filter_on {}",
+        u8::from(config.secrets.filter_subprocess_env)
+    );
+    println!(
+        "FACT declares_a {}",
+        u8::from(
+            config
+                .providers
+                .iter()
+                .any(|provider| provider.api_key_env == SLOT_A)
+        )
+    );
+    println!(
+        "FACT declares_b {}",
+        u8::from(
+            config
+                .remote
+                .hosts
+                .iter()
+                .any(|host| host.passphrase_env == SLOT_B)
+        )
+    );
+    let git = names(&reasonix_platform::git::git_env());
+    let tool = names(&reasonix_tools::builtin::command_env());
+    println!("FACT git_a {}", held(&git, SLOT_A));
+    println!("FACT git_b {}", held(&git, SLOT_B));
+    println!("FACT git_keep {}", held(&git, SLOT_KEEP));
+    println!("FACT cmd_a {}", held(&tool, SLOT_A));
+    println!("FACT cmd_b {}", held(&tool, SLOT_B));
+    println!("FACT cmd_keep {}", held(&tool, SLOT_KEEP));
 }
 
 // The collapse's oracle: a second static in the tool would not move when the
