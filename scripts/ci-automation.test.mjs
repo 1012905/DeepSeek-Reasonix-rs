@@ -2127,3 +2127,81 @@ test("the acceptance probe waits out a transient status and reserves the migrati
   assert.notEqual(unclassified.status, 0, "removing the transient classification still leaves the throttled mint green, so the probe never depended on it");
   assert.match(unclassified.out, /v2 migration/, "the mutated probe did not re-create the migration misdiagnosis, so this harness is not running the real script");
 });
+
+// `TUI/bundle.json` is the only artifact this repository ships without building it, and
+// nothing but the release leg reads it, so a drifted pin surfaces first as a failed
+// release. These three hold the pin, the leg that consumes it, and the launch profiles.
+const STAGING_STEP = "Stage the bundled terminal";
+const stagingStep = () => {
+  const found = stepsOf(job(workflow("release-studio-tauri"), "build")).find((step) => step.includes(`- name: ${STAGING_STEP}`));
+  assert.ok(found, `the release build job has no ${STAGING_STEP} step`);
+  return found;
+};
+
+test("the staged terminal's pin names a fixed release and identities of the declared shape", () => {
+  const bundle = JSON.parse(readFileSync(new URL("../TUI/bundle.json", import.meta.url), "utf8"));
+  for (const field of ["version", "url", "size_bytes", "sha256_zip", "sha256_exe"]) {
+    assert.ok(bundle[field], `TUI/bundle.json declares no ${field}`);
+  }
+  // A moving tag makes one commit build two installers, which is the failure the
+  // pin exists to prevent, so it is banned in both spellings.
+  assert.notEqual(String(bundle.version), "latest", "TUI/bundle.json pins the moving `latest` tag");
+  assert.ok(!/\/latest\//.test(bundle.url), "TUI/bundle.json downloads through the `latest` alias");
+  assert.ok(bundle.url.includes(String(bundle.version)), `the url does not carry the pinned tag ${bundle.version}`);
+  assert.ok(
+    Number.isInteger(bundle.size_bytes) && bundle.size_bytes > 0,
+    `TUI/bundle.json size_bytes is ${bundle.size_bytes}, not a positive integer`,
+  );
+  for (const field of ["sha256_zip", "sha256_exe"]) {
+    assert.match(bundle[field], /^[0-9a-f]{64}$/, `TUI/bundle.json ${field} is not 64 lowercase hex`);
+  }
+});
+
+test("the staging leg reads the pin, downloads, and weighs the bytes before it unpacks", () => {
+  const lines = commandLines([stagingStep()]);
+  const marks = [
+    ["pin read", /Get-Content -LiteralPath "TUI\/bundle\.json"/],
+    ["download", /^curl\.exe\b/],
+    ["size", /\$got -ne \$wantSize/],
+    ["archive digest", /Get-FileHash -Algorithm SHA256 -LiteralPath \$archive/],
+    ["unpack", /^Expand-Archive\b/],
+    ["binary digest", /Get-FileHash -Algorithm SHA256 -LiteralPath \$exe/],
+    ["move", /^Move-Item\b/],
+  ].map(([name, re]) => [name, rank(lines, re)]);
+  for (const [name, at] of marks) {
+    assert.ok(at, `the ${STAGING_STEP} step no longer has a ${name} line to order`);
+  }
+  // A short read is a different failure from a moved artifact, and collapsing the two
+  // sends a maintainer to the wrong door: the size and the archive digest both have
+  // to be taken before anything is expanded, and the binary digest before the move.
+  for (const [later, earlier] of marks.slice(1).map((mark, i) => [mark, marks[i]])) {
+    assert.ok(
+      runsAfter(later[1], earlier[1]),
+      `${STAGING_STEP} no longer takes its ${later[0]} after its ${earlier[0]}`,
+    );
+  }
+});
+
+test("the staged launch profiles reach only for a host the package lays down beside them", () => {
+  const staged = stagingStep().match(/\$dest = "([^"]+)"/);
+  assert.ok(staged, `the ${STAGING_STEP} step no longer declares the $dest it stages into`);
+  const builder = readFileSync(new URL("../GUI/desktop-tauri/tools/build-host.mjs", import.meta.url), "utf8");
+  const filled = builder.match(/^const destDir = join\(([^)]*)\)/m);
+  assert.ok(filled, "build-host.mjs no longer declares the destDir it copies the host into");
+  const segments = [...filled[1].matchAll(/"([^"]+)"/g)].map((part) => part[1]);
+  const parent = staged[1].split("/").slice(0, -1);
+  assert.deepEqual(
+    parent.slice(-segments.length),
+    segments,
+    `${STAGING_STEP} stages into ${staged[1]}, whose parent is not the directory build-host.mjs fills`,
+  );
+  // `${RIKKA_TUI_EXE_DIR}` is the staged folder, so a `../` reference names the
+  // package's own bin/ — the one thing about the layout this tree can vouch for.
+  const startup = readFileSync(new URL("../TUI/startup.toml", import.meta.url), "utf8");
+  const laid = new Set([...builder.matchAll(/binName:[^\n]*\?\s*"([^"]+)"/g)].map((name) => name[1]));
+  assert.ok(laid.size > 0, "build-host.mjs names no binName: the set was read wrong");
+  const siblings = [...startup.matchAll(/\$\{RIKKA_TUI_EXE_DIR\}\/\.\.\/([^\s"']+)/g)].map((name) => name[1]);
+  assert.ok(siblings.length > 0, "TUI/startup.toml reaches for nothing outside the staged folder: the pattern was read wrong");
+  const missing = siblings.filter((name) => !laid.has(name));
+  assert.deepEqual(missing, [], `TUI/startup.toml names ${missing.join(", ")}, which nothing copies into the packaged bin/`);
+});
