@@ -31,9 +31,10 @@ that matches the build you hold is still the rule.
 Three names are in play and only one of them goes at the prompt: the release line
 is Reasonix TUI, the archive is `agent-tui-<target>.zip`, and the program is
 `agent-tui.exe` upstream or `rstui.exe` where the Studio installer staged it. The
-installer puts that directory on `PATH` when the Terminal switch is on, so the
-command you type is `rstui`. Of the other names, only the `RIKKA_TUI_*` environment
-variables below are yours to set.
+installer puts that directory on `PATH` by itself, during installation, so the
+command you type is `rstui`; the Terminal switch on the Studio settings page edits
+that same entry afterwards rather than gating it. Of the other names, only the
+`RIKKA_TUI_*` environment variables below are yours to set.
 
 The rename covers the file, not the program's self-naming: `--version` and `--help`
 still print `agent-tui`, and config and data still live under
@@ -73,7 +74,21 @@ cd "$env:LOCALAPPDATA\Programs\RikkaTUI\agent-tui-release-x86_64-pc-windows-msvc
 
 From an installed Studio build the same directory is
 `$env:ProgramFiles\Reasonix Studio\bin\rikkatui` (or its per-user equivalent), and
-`rstui` runs it directly once the Terminal switch has put it on `PATH`.
+`rstui` is on `PATH` there without asking: `src-tauri/nsis-hooks.nsh` appends that
+folder on every install, and the registry that receives it follows the installer's
+mode. An all-users install writes the machine value
+`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`; a current-user
+install writes `HKCU\Environment`; and an installer that offers the choice appends
+to whichever of the two the person running it picked.
+`src-tauri/tauri.conf.json` declares no mode, so the installer's own default settles
+it.
+
+The Terminal switch is a different mechanism over the same entry. It reads both
+registries and reports which one holds the folder — system, user, or neither — and
+turning it on adds a **user-scope** entry, because that is the one a normal process
+may write. Turning it off removes the folder from both, and clearing the machine
+value needs administrator rights, which is what the page says when it answers
+`access-denied`. Either way the change reaches terminals opened afterwards.
 
 ## Other platforms
 
@@ -177,3 +192,6 @@ to the adapter you ran, not to this frontend, and the `reasonix` route's host
 keeps them in the same data directory Studio uses. Remove the terminal from an
 install by turning the Terminal switch off and uninstalling Studio, or delete the
 extracted directory; delete `<data root>` too if you want the settings gone.
+Both steps carry weight: the uninstall hook cleans only the registry the installer's
+mode chose, so a user-scope entry the switch added under an all-users install stays
+behind, naming a deleted folder, unless the switch is turned off first.
