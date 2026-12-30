@@ -80,6 +80,39 @@ pub fn dropped(path: &str, dir: &str) -> String {
     path.split(';').filter(|entry| fold(entry) != want).collect::<Vec<_>>().join(";")
 }
 
+/// Which PATH hive a scope write targets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScopeKind {
+    User,
+    System,
+}
+
+/// Disable ordering: every hive holding `dir` is written before any failure is
+/// reported, so an unwritable machine scope cannot strand the user entry. Returns
+/// whether a hive changed and the first failure the caller has to surface.
+pub fn disable(
+    user: &str,
+    system: Option<&str>,
+    dir: &str,
+    mut write: impl FnMut(ScopeKind, &str) -> Result<(), String>,
+) -> (bool, Result<(), String>) {
+    let mut changed = false;
+    let mut deferred: Option<String> = None;
+    if let Some(current) = system.filter(|s| listed(s, dir)) {
+        match write(ScopeKind::System, &dropped(current, dir)) {
+            Ok(()) => changed = true,
+            Err(e) => deferred = Some(e),
+        }
+    }
+    if listed(user, dir) {
+        if let Err(e) = write(ScopeKind::User, &dropped(user, dir)) {
+            return (changed, Err(e));
+        }
+        changed = true;
+    }
+    (changed, deferred.map_or(Ok(()), Err))
+}
+
 #[cfg(windows)]
 fn query(dir: &str) -> Result<TuiPathInfo, String> {
     win::query(dir)
@@ -102,7 +135,7 @@ fn apply(_dir: &str, _enabled: bool) -> Result<TuiPathInfo, String> {
 
 #[cfg(windows)]
 mod win {
-    use super::{appended, dropped, listed, TuiPathInfo};
+    use super::{ScopeKind, TuiPathInfo, appended, disable, listed};
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WIN32_ERROR, WPARAM};
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_EXPAND_SZ, REG_SZ,
@@ -204,6 +237,12 @@ mod win {
         Ok(())
     }
 
+    // A disable rewrite changes only the text; the value's own type carries over.
+    fn text_entry(text: &str, kind: REG_VALUE_TYPE) -> Entry {
+        let text = text.to_string();
+        Entry { text, kind }
+    }
+
     // Explorer hears the change and hands the new environment to processes
     // started afterwards; terminals already open keep what they had.
     fn announce() {
@@ -253,15 +292,20 @@ mod win {
                 announce();
             }
         } else {
-            if let Some(current) = system.as_ref().filter(|_| in_system) {
-                write(&SYSTEM, &Entry { text: dropped(&current.text, dir), kind: current.kind })?;
-            }
-            if in_user {
-                write(&USER, &Entry { text: dropped(&user.text, dir), kind: user.kind })?;
-            }
-            if in_system || in_user {
+            let system_kind = system.as_ref().map_or(REG_EXPAND_SZ, |e| e.kind);
+            let (changed, outcome) = disable(
+                &user.text,
+                system.as_ref().map(|s| s.text.as_str()),
+                dir,
+                |scope, text| match scope {
+                    ScopeKind::System => write(&SYSTEM, &text_entry(text, system_kind)),
+                    ScopeKind::User => write(&USER, &text_entry(text, user.kind)),
+                },
+            );
+            if changed {
                 announce();
             }
+            outcome?;
         }
         query(dir)
     }
@@ -305,5 +349,25 @@ mod tests {
         assert_eq!(dropped(&format!(r"{DIR};{DIR}"), DIR), "");
         assert_eq!(dropped(&format!(r#"C:\Tools;"{DIR}";C:\Windows"#), DIR), r"C:\Tools;C:\Windows");
         assert_eq!(dropped(r"C:\Windows;C:\Tools", DIR), r"C:\Windows;C:\Tools");
+    }
+
+    #[test]
+    fn a_denied_machine_scope_cleanup_still_clears_the_user_entry() {
+        let mut cleared: Vec<(ScopeKind, String)> = Vec::new();
+        let (changed, outcome) = disable(
+            &format!(r"C:\Windows;{DIR}"),
+            Some(&format!(r"C:\Windows;{DIR}")),
+            DIR,
+            |scope, text| {
+                if scope == ScopeKind::System {
+                    return Err("access-denied".to_string());
+                }
+                cleared.push((scope, text.to_string()));
+                Ok(())
+            },
+        );
+        assert!(changed, "the user hive changed, so the broadcast is owed");
+        assert_eq!(outcome, Err("access-denied".to_string()));
+        assert_eq!(cleared, vec![(ScopeKind::User, r"C:\Windows".to_string())]);
     }
 }
