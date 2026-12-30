@@ -478,12 +478,12 @@ mod tests {
 
     #[test]
     fn the_base64_codec_round_trips_what_the_oracle_writes() {
-        for secret in ["", "a", "ab", "abc", "abcd", "sk-é-🙂", "\n", "a\0b"] {
-            let encoded = base64(secret.as_bytes());
+        for input in ["", "a", "ab", "abc", "abcd", "sk-é-🙂", "\n", "a\0b"] {
+            let encoded = base64(input.as_bytes());
             assert_eq!(
                 unbase64(&encoded).and_then(|bytes| String::from_utf8(bytes).ok()),
-                Some(secret.to_owned()),
-                "round trip of {secret:?}"
+                Some(input.to_owned()),
+                "round trip of {input:?}"
             );
         }
         assert_eq!(base64(b"hunter2"), "aHVudGVyMg==");
