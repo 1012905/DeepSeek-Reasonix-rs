@@ -1,6 +1,6 @@
-//! The subprocess environment: `[secrets]` toggles, the credential env key
-//! registry, and the child environment builder (reference:
-//! internal/base/secrets/redact.go, the env half).
+//! The subprocess environment: the `[secrets]` filter-subprocess-env toggle,
+//! the credential env key registry, and the child environment builder
+//! (reference: internal/base/secrets/redact.go, the env half).
 //!
 //! A credential-store value never reaches a child, whatever the toggles say.
 //! Credential-*named* inherited variables are stripped only when the user
@@ -28,10 +28,6 @@ pub fn environ() -> Vec<String> {
 
 /// `[secrets] filter_subprocess_env`, off by default.
 static FILTER_SUBPROCESS_ENV: AtomicBool = AtomicBool::new(false);
-/// `[secrets] protect_sensitive_files`, off by default. The name-pattern half
-/// of the read deny list is applied by the tools that read files; the toggle
-/// itself lives with the rest of `[secrets]` because it is set once, globally.
-static PROTECT_SENSITIVE_FILES: AtomicBool = AtomicBool::new(false);
 
 /// Set or clear `filter_subprocess_env` (Go `SetFilterSubprocessEnv`).
 pub fn set_filter_subprocess_env(enabled: bool) {
@@ -43,17 +39,6 @@ pub fn set_filter_subprocess_env(enabled: bool) {
 /// in an environment it cannot filter keeps execution local instead.
 pub fn filter_subprocess_env() -> bool {
     FILTER_SUBPROCESS_ENV.load(Ordering::SeqCst)
-}
-
-/// Set or clear `protect_sensitive_files` (Go `SetProtectSensitiveFiles`).
-pub fn set_protect_sensitive_files(enabled: bool) {
-    PROTECT_SENSITIVE_FILES.store(enabled, Ordering::SeqCst);
-}
-
-/// Whether the name-pattern read deny list is active (Go
-/// `ProtectSensitiveFiles`).
-pub fn protect_sensitive_files() -> bool {
-    PROTECT_SENSITIVE_FILES.load(Ordering::SeqCst)
 }
 
 /// Names whose values came from the credential store. A process-lifetime
@@ -353,12 +338,6 @@ mod tests {
         assert!(filter_subprocess_env());
         drop(filtering);
         assert!(!filter_subprocess_env(), "the inherited default is off");
-
-        let was = protect_sensitive_files();
-        set_protect_sensitive_files(!was);
-        assert_eq!(protect_sensitive_files(), !was);
-        set_protect_sensitive_files(was);
-        assert_eq!(protect_sensitive_files(), was);
     }
 
     #[test]
