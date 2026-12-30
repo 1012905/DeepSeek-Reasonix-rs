@@ -31,6 +31,7 @@ pub mod ccswitch;
 pub mod chat_model;
 pub mod claude_json;
 pub mod cli;
+pub mod credential_env;
 pub mod credential_resolve;
 pub mod credential_source;
 pub mod credentials;
@@ -126,6 +127,7 @@ pub use browser::BrowserSection;
 pub use chat_model::is_likely_chat_model;
 pub use claude_json::{CLAUDE_JSON_FILE, ClaudeMcpError, load_claude_mcp, load_claude_mcp_strict};
 pub use cli::CliSection;
+pub use credential_env::credential_env_names_from_config;
 pub use credential_resolve::{
     CredentialResolver, resolve_provider_credentials, resolve_root_provider_credentials,
 };
