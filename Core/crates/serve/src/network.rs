@@ -202,7 +202,10 @@ fn proxy_plan<'a>(
             None,
         ),
         Ok(Some(url)) => {
-            let redacted = url.redacted();
+            // Go spells the `via` row with `RedactProxyURL` (diagnose.go:141,:146),
+            // which keeps the username and masks the password, so the pane's
+            // proxy row and its settings read cannot disagree.
+            let redacted = reasonix_config::redact_proxy_url(&url.to_url());
             let dialed = proxy_endpoint_of(url);
             (
                 Diagnosis::Walk {

@@ -497,6 +497,33 @@ async fn the_diagnose_answers_with_no_runtime_open() {
     assert_eq!(status, StatusCode::OK);
 }
 
+/// The probe never re-masks a proxy in its own words: Go spells the `via` row
+/// with `RedactProxyURL` (`diagnose.go:141,:146`), which keeps the username and
+/// stars the password, exactly what `GET /network` already answers. Only the
+/// config's own decision is asked here, so no socket is opened and the dialable
+/// endpoint still carries the secret the transport needs.
+#[test]
+fn the_plan_masks_the_proxy_the_way_the_settings_read_does() {
+    use reasonix_provider::diagnose::{Diagnosis, ProxyDecision};
+
+    let home = tempdir();
+    let path = home.path().join("config.toml");
+    std::fs::write(&path, STORED).expect("fixture config");
+    let config = reasonix_config::Config::load_strict(&[path.as_path()]).expect("fixture parses");
+    let (plan, dialed) = super::proxy_plan(&config, "https://api.example.test");
+    let Diagnosis::Walk { proxy, .. } = plan else {
+        panic!("a stored proxy must walk: {plan:?}");
+    };
+    let ProxyDecision::Via { endpoint, redacted } = proxy else {
+        panic!("`STORED` configures a custom proxy: {proxy:?}");
+    };
+    assert_eq!(redacted, "socks5://ada:••••@127.0.0.1:7890");
+    assert!(!redacted.contains("urlpass"), "{redacted}");
+    assert_eq!(endpoint.password, "urlpass", "the dial lost its credential");
+    let dialed = dialed.expect("a via decision dials through the proxy");
+    assert_eq!((dialed.host.as_str(), dialed.port), ("127.0.0.1", 7890));
+}
+
 /// Auth is live in this build, so the credential decides before the route speaks.
 /// The same mount behind `build_router` (auth none) answers 200, which is why this
 /// pin cannot ride the plain builder.
