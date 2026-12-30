@@ -151,29 +151,47 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm -C GUI/desktop-tauri install --frozen-lockfile
 
-      # The Windows package carries rikka-tui beside the host under bin/rikkatui:
-      # the published terminal build, with this repository's startup.toml. The
-      # archive wraps its payload in one folder; bin/rikkatui/ is that folder.
+      # The Windows package carries the terminal under bin/rikkatui: the published
+      # build TUI/bundle.json names, plus this repository's startup.toml. Byte count
+      # and both digests are refused before anything reaches the package.
       - name: Stage the bundled terminal
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $bundle = Get-Content -LiteralPath "TUI/bundle.json" -Raw | ConvertFrom-Json
+          foreach ($field in @("version", "url", "size_bytes", "sha256_zip", "sha256_exe")) {
+            if (-not $bundle.$field) { throw "TUI/bundle.json declares no $field" }
+          }
+          $version = [string] $bundle.version
+          $url = [string] $bundle.url
+          if (-not $url.Contains($version)) { throw "TUI/bundle.json url does not carry version $version" }
+          $wantSize = [long] $bundle.size_bytes
+          $wantZip = [string] $bundle.sha256_zip
+          $wantExe = [string] $bundle.sha256_exe
           $dest = "GUI/desktop-tauri/src-tauri/bin/rikkatui"
           $archive = Join-Path $env:RUNNER_TEMP "rikka-tui.zip"
           $stage = Join-Path $env:RUNNER_TEMP "rikka-tui-stage"
-          curl.exe -fsSL --retry 3 -o $archive "https://gitee.com/rikkarikka/rikka-tui/releases/download/latest/agent-tui-x86_64-pc-windows-msvc.zip"
-          if ($LASTEXITCODE -ne 0) { throw "rikka-tui download failed: exit $LASTEXITCODE" }
-          if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+          if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
           if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          curl.exe -fsSL --proto '=https' --tlsv1.2 --retry 3 -o $archive $url
+          if ($LASTEXITCODE -ne 0) { throw "rikka-tui download failed: exit $LASTEXITCODE" }
+          $got = (Get-Item -LiteralPath $archive).Length
+          if ($got -ne $wantSize) { throw "rikka-tui archive is $got bytes, TUI/bundle.json declares $wantSize" }
+          $zip = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash
+          if ($zip -ne $wantZip) { throw "rikka-tui archive sha256 $zip differs from TUI/bundle.json $wantZip" }
           Expand-Archive -LiteralPath $archive -DestinationPath $stage
           $root = if (Test-Path -LiteralPath (Join-Path $stage "agent-tui.exe")) { $stage } else { (Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1).FullName }
+          $exe = Join-Path $root "agent-tui.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "rikka-tui archive did not contain agent-tui.exe" }
+          $bin = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+          if ($bin -ne $wantExe) { throw "agent-tui.exe sha256 $bin differs from TUI/bundle.json $wantExe" }
+          if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
           Move-Item -LiteralPath $root -Destination $dest
           Rename-Item -LiteralPath (Join-Path $dest "agent-tui.exe") -NewName "rstui.exe"
           Copy-Item -LiteralPath "TUI/startup.toml" -Destination (Join-Path $dest "startup.toml") -Force
-          if (-not (Test-Path -LiteralPath (Join-Path $dest "rstui.exe") -PathType Leaf)) {
-            throw "rikka-tui archive did not contain agent-tui.exe"
-          }
+          Write-Output "staged rikka-tui ${version}: $got bytes, archive $zip, binary $bin"
 
       # beforeBuildCommand builds the Rust host into src-tauri/bin and the page
       # into GUI/desktop-tauri/dist; bundle.resources lifts both into the package
