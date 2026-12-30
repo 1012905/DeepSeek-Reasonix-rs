@@ -1213,6 +1213,20 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/network"),
     },
+    // one diagnosed layer, as POST /network/diagnose answers it (Go:
+    // `base/netclient/diagnose.go` `Probe`; the row is serialised by
+    // `serve/src/network.rs`'s `diagnose_network` through `DiagnoseReport`)
+    ReadyPair {
+        go_file: "internal/base/netclient/diagnose.go",
+        go_type: "Probe",
+        ts_file: NETWORK,
+        ts_type: "NetworkProbe",
+        rust_file: "Core/crates/provider/src/diagnose.rs",
+        rust_type: "Probe",
+        reason: "the probe row; `step` is the layer and `code` the identity, never the text",
+        fields: None,
+        emitter: route("/network/diagnose"),
+    },
     // HOST-080: the updater's plan, as `POST /skills/{name}/update/plan` answers it.
     ReadyPair {
         go_file: "internal/ext/skillupdate/skillupdate.go",
@@ -3413,15 +3427,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: MODEL,
         ts_type: "Completion",
     },
-    // tail: network — `NetworkSettings` moved to READY with the GET|POST /network
-    // mount; the probe pair stays pending because POST /network/diagnose is not
-    // mounted, so nothing on this side sends those bytes.
-    PendingRow {
-        go_file: "internal/base/netclient/diagnose.go",
-        go_type: "Probe",
-        ts_file: NETWORK,
-        ts_type: "NetworkProbe",
-    },
+    // tail: network — both rows moved to READY with their mount: `NetworkSettings`
+    // with the GET|POST /network pair, `Probe` with POST /network/diagnose, which
+    // is what sends those bytes.
     // tail: plugin
     PendingRow {
         go_file: "internal/frontend/serve/plugins.go",

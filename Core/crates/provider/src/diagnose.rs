@@ -7,10 +7,12 @@
 //! the layers is that a misconfigured proxy otherwise surfaces as a timeout in
 //! the middle of a chat turn, which says nothing about where the path broke.
 //!
-//! The `auth` row Go's controller appends is not here (`control/network.go:114`):
-//! it asks a question only a selected model entry and its key can answer, and this
-//! crate holds neither, so whoever mounts the route builds it. The two refusals
-//! ahead of it (`:95,:100`) are, as [`Diagnosis`] — they need no fact this crate
+//! The `auth` row Go's controller appends is split the way Go splits it
+//! (`control/network.go:112-160`): [`auth_status`] asks the endpoint here,
+//! because only this crate owns the dialer and its trust set, and the row is
+//! built by the caller, because it asks a question only a selected model entry
+//! and its key can answer and this crate holds neither. The two refusals ahead
+//! of it (`:95,:100`) are, as [`Diagnosis`] — they need no fact this crate
 //! could not be handed.
 //!
 //! Every OS fact sits behind [`ProbePath`] so a unit test drives the machine
@@ -41,6 +43,9 @@ pub enum ProbeStep {
     Dns,
     Connect,
     Tls,
+    /// Go's `Step: "auth"` (`control/network.go:115`): the credential, asked
+    /// only after every layer above it answered.
+    Auth,
 }
 
 /// What the failure says, by identity (Go: the `Code` literals in
@@ -68,6 +73,16 @@ pub enum ProbeCode {
     ConfigUnreadable,
     #[serde(rename = "net.no_provider")]
     NoProvider,
+    #[serde(rename = "net.auth.no_model")]
+    AuthNoModel,
+    #[serde(rename = "net.auth.no_key")]
+    AuthNoKey,
+    #[serde(rename = "net.auth.rejected")]
+    AuthRejected,
+    #[serde(rename = "net.auth.server_error")]
+    AuthServerError,
+    #[serde(rename = "net.auth.ok")]
+    AuthOk,
 }
 
 /// What the advice says, by identity (Go: the `AdviceCode` literals).
@@ -85,6 +100,12 @@ pub enum ProbeAdviceCode {
     TlsUntrusted,
     #[serde(rename = "net.tls.not_https")]
     TlsNotHttps,
+    #[serde(rename = "net.auth.no_key_advice")]
+    AuthNoKeyAdvice,
+    #[serde(rename = "net.auth.rejected_advice")]
+    AuthRejectedAdvice,
+    #[serde(rename = "net.auth.server_error_advice")]
+    AuthServerErrorAdvice,
 }
 
 /// One interpolation value a sentence needs. An unsent placeholder renders as
@@ -448,6 +469,104 @@ pub async fn diagnose_network(plan: &Diagnosis<'_>) -> DiagnoseReport {
     diagnose_report(plan, &SystemPath, &SystemClock::default()).await
 }
 
+/// The ask Go's `probeProviderAuth` makes (`control/network.go:131-146`): one
+/// `GET {endpoint}/models` carrying the key in **both** header shapes, because a
+/// provider accepts one or the other and the step is asking whether the
+/// credential was read, not which dialect the host speaks. Only the status line
+/// is kept, so the key can neither ride a log nor reach a row.
+///
+/// `deadline` is the caller's: Go pins the client at `DialTimeout: 8s` and the
+/// request also carries the handler's own context deadline.
+pub async fn auth_status(
+    endpoint: &str,
+    proxy: Option<&Endpoint>,
+    key: &str,
+    deadline: Duration,
+) -> Result<u16, ProbeFailure> {
+    let ask = auth_get_once(endpoint.to_owned(), proxy.cloned(), key.to_owned());
+    match tokio::time::timeout(deadline, ask).await {
+        Err(_) => Err(ProbeFailure::Deadline {
+            detail: format!("auth ask exceeded {deadline:?}"),
+        }),
+        Ok(result) => result,
+    }
+}
+
+/// Dials `endpoint` through the shared [`Dialer`] and reads one status line back.
+async fn auth_get_once(
+    endpoint: String,
+    proxy: Option<Endpoint>,
+    key: String,
+) -> Result<u16, ProbeFailure> {
+    let proxied = proxy.is_some();
+    let uri: hyper::Uri = endpoint.trim().parse().map_err(|_| ProbeFailure::Unnamed {
+        detail: "unreadable provider endpoint".to_owned(),
+    })?;
+    let host = uri
+        .host()
+        .filter(|found| !found.is_empty())
+        .map(|found| {
+            found
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_owned()
+        })
+        .ok_or_else(|| ProbeFailure::Unnamed {
+            detail: "unreadable provider endpoint".to_owned(),
+        })?;
+    let port = uri
+        .port_u16()
+        .unwrap_or_else(|| default_port(uri.scheme_str().unwrap_or("https")));
+    let tls = uri
+        .scheme_str()
+        .is_none_or(|scheme| scheme.eq_ignore_ascii_case("https"));
+    // Go: `strings.TrimRight(endpoint, "/") + "/models"`, so a base URL carrying
+    // an API prefix keeps it and the ask lands where `/chat/completions` would.
+    let base = uri.path().trim_end_matches('/');
+    let path = format!("{base}/models");
+    let dialer = match Dialer::new(&["http/1.1"], proxy.clone()) {
+        Ok(dialer) => dialer,
+        Err(detail) => return Err(ProbeFailure::TrustUnavailable { detail }),
+    };
+    let dialed = match dialer.connect(&host, port, tls).await {
+        Ok(dialed) => dialed,
+        Err(err) => return Err(classify(&err, proxied)),
+    };
+    let mut stream: BoxedIo = dialed.io;
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {key}\r\nx-api-key: {key}\r\nConnection: close\r\n\r\n",
+        crate::proxy::authority(&host, port)
+    );
+    if let Err(err) = stream.write_all(request.as_bytes()).await {
+        return Err(classify(&err, proxied));
+    }
+    if let Err(err) = stream.flush().await {
+        return Err(classify(&err, proxied));
+    }
+    let head = match read_head(&mut stream, 8 * 1024).await {
+        Ok(head) => head,
+        Err(err) => return Err(classify(&err, proxied)),
+    };
+    status_of(&head)
+}
+
+/// The numeric status from a response head; anything unparsable is the layer
+/// failing to answer, never a status of zero.
+fn status_of(head: &str) -> Result<u16, ProbeFailure> {
+    head.lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .map_or_else(
+            || {
+                Err(ProbeFailure::Unnamed {
+                    detail: "no HTTP status line".to_owned(),
+                })
+            },
+            Ok,
+        )
+}
+
 /// Go: `control/network.go:95` — the read failure is carried as a param so the
 /// window can name what it could not read without showing a path it should not guess.
 fn unreadable_config_row(detail: &str) -> Probe {
@@ -724,19 +843,7 @@ async fn head_once(target: Target, proxy: Option<Endpoint>) -> Result<u16, Probe
         Ok(response) => response,
         Err(err) => return Err(classify(&err, proxied)),
     };
-    response
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|code| code.parse::<u16>().ok())
-        .map_or_else(
-            || {
-                Err(ProbeFailure::Unnamed {
-                    detail: "no HTTP status line".to_owned(),
-                })
-            },
-            Ok,
-        )
+    status_of(&response)
 }
 
 /// Names why a socket-level attempt failed from its type, never its text. A

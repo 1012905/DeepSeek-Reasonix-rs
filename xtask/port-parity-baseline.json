@@ -32,7 +32,6 @@
     "/market/plan",
     "/model-mode",
     "/mods",
-    "/network/diagnose",
     "/notifications/feedback-reply",
     "/peers/held/:param",
     "/plan",
