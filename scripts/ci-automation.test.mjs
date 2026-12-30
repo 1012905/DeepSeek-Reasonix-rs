@@ -1712,12 +1712,30 @@ const cargoLegs = () => {
   return found;
 };
 
-// The floor is the count of Rust legs in the tree, so it moves only when a leg is added or
-// retired: four left with the imported terminal (tui#check, tui#adapters, release-tui#resolve,
-// release-tui#build), and a read that returns fewer than what remains is a broken enumeration.
+// The floor is the tree's own cargo-job count, read from a workflow's indentation alone: it
+// shares no job, step, or command helper with cargoLegs(), so a drift in that chain leaves
+// this count standing and reddens the pin, while a retired workflow moves both sides.
+const cargoJobsFromText = () => {
+  const ids = new Set();
+  for (const name of workflowNames()) {
+    let inJobs = false;
+    let id = null;
+    for (const line of code(workflow(name)).split(/\r?\n/)) {
+      if (line.startsWith("jobs:")) inJobs = true;
+      const key = inJobs ? line.match(/^ {2}([a-z][\w-]*):$/) : null;
+      if (key) id = key[1];
+      else if (id && /^ {6,}(?:- )?(?:run: )?cargo\s/.test(line)) ids.add(`${name}#${id}`);
+    }
+  }
+  return [...ids];
+};
+
 test("every leg that runs cargo installs the pinned toolchain as its own step", () => {
   const legs = cargoLegs();
-  assert.ok(legs.length >= 9, `only ${legs.length} cargo legs were read: the enumeration is wrong`);
+  const onDisk = cargoJobsFromText();
+  assert.ok(onDisk.length > 0, "no cargo command line was read from any workflow: the tree is not being read");
+  assert.ok(legs.length >= onDisk.length,
+    `only ${legs.length} cargo legs were read where the workflows declare ${onDisk.length}: the enumeration is wrong`);
   const uninstalled = legs.filter((leg) => leg.installs === 0).map((leg) => `${leg.name}#${leg.id}`);
   assert.deepEqual(uninstalled, [], `these legs run cargo with no install step: ${uninstalled.join(", ")}`);
   const direct = workflowNames().filter((name) => /uses:\s*dtolnay\/rust-toolchain/.test(code(workflow(name))));
