@@ -10,9 +10,10 @@
 //! is absent. An error, a timeout, or an unknown status leaves the key
 //! unmarked so the next launch retries — a refusal never silently proceeds.
 //!
-//! The probe itself is a seam. The Windows Credential Manager backend is
-//! ported in `reasonix-platform`; macOS and Linux still answer Unavailable, so
-//! nothing is marked absent there and the next launch retries.
+//! The probe itself is a seam. `reasonix-platform` owns the per-OS backend: the
+//! Windows Credential Manager, the macOS keychain and the Linux Secret Service.
+//! Where no backend is compiled in, the probe answers Unavailable, so nothing is
+//! marked absent and the next launch retries.
 
 use base64::Engine as _;
 use std::collections::{BTreeMap, BTreeSet};

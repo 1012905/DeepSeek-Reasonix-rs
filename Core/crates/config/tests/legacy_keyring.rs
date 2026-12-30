@@ -123,8 +123,11 @@ impl KeyringProbe for RecordingProbe {
     }
 }
 
+// Built where a test names it: the Windows roundtrip and the backendless probe arm.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 struct PlatformProbe;
 
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 impl KeyringProbe for PlatformProbe {
     fn probe(&self, key: &str) -> ProbeOutcome {
         match reasonix_platform::keyring::probe(key) {
@@ -252,7 +255,9 @@ fn the_workspace_root_supplies_the_project_provider_keys() {
     ));
 }
 
-#[cfg(not(windows))]
+/// Only an OS with no backend reaches this: the scripted probes in this file
+/// pin the refusal verdict on every OS.
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 #[test]
 fn a_backendless_platform_answers_unavailable_and_never_marks() {
     let fixture = fixture();
