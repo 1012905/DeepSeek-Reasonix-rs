@@ -23,6 +23,9 @@ const CODE_INSTALL_REJECTED: &str = "update.install_rejected";
 const CODE_NO_PACKAGE: &str = "update.no_package";
 const CODE_NOTHING_TO_CANCEL: &str = "update.nothing_to_cancel";
 const CODE_NOTHING_READY: &str = "update.nothing_ready";
+/// Work running here ends with the restart, so the move is refused until the
+/// shell shows the person how much. Go `codeRestartBusy`, `update.go:144`.
+const CODE_RESTART_BUSY: &str = "update.restart_busy";
 const CODE_INSTALLER_FAILED: &str = "update.installer_failed";
 const CODE_CATALOG_UNREACHABLE: &str = "update.catalog_unreachable";
 const CODE_PIN_REJECTED: &str = "studio.pin_rejected";
@@ -375,8 +378,19 @@ async fn commit_restart(
         Ok(body) => body,
         Err(_) => return crate::refuse::bad_body(),
     };
-    match updater.commit_restart(&body.version, body.force.unwrap_or(false)) {
+    // The census is the hub's: a restart ends every local pane's work, not only
+    // the one that asked, and a remote pane's survives on its own kernel.
+    let running_work = crate::processes::hub_running_work(&state.hub);
+    match updater.commit_restart(&body.version, body.force.unwrap_or(false), running_work) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(RestartError::Busy(n)) => refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::new(
+                CODE_RESTART_BUSY,
+                "work is running and would end with the restart",
+            )
+            .with_param("n", n),
+        ),
         Err(RestartError::NothingReady) => refuse_response(
             StatusCode::CONFLICT,
             &Reason::new(

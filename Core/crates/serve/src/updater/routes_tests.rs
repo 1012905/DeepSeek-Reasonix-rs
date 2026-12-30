@@ -17,7 +17,8 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use reasonix_config::{Config, RootEnv};
-use reasonix_session::hub::{Hub, HubPaths};
+use reasonix_session::hub::{Hub, HubOptions, HubPaths, ProviderPosture, RuntimeSpec};
+use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 
 use crate::appearance::{AppearanceRuntime, KernelLanguage};
 use crate::router::{RouterConfig, build_router};
@@ -1044,4 +1045,310 @@ fn the_move_writes_the_hold_under_the_configs_own_lock() {
         .join()
         .expect("the writer lands once the lock frees");
     assert_eq!(held(&config), "0.9.0");
+}
+
+// The restart guard: `/update/restart` must ask before it ends running work.
+
+struct NullSink;
+
+impl reasonix_agent::sink::Sink for NullSink {
+    fn emit(&self, _event: reasonix_contract::eventwire::event::Event) {}
+    fn record_memory_recall(&self, _audit: reasonix_contract::memory_recall::MemoryRecallAudit) {}
+}
+
+struct NullBroadcaster;
+
+impl reasonix_session::fanout::BroadcasterHandle for NullBroadcaster {
+    fn subscribe(
+        &self,
+        _mode: reasonix_session::fanout::SubscriptionMode,
+    ) -> reasonix_session::fanout::Subscription {
+        let (_tx, rx) = tokio::sync::mpsc::channel(1);
+        reasonix_session::fanout::Subscription::new(Box::new(rx), Box::new(|| {}))
+    }
+    fn watermark(&self) -> i64 {
+        0
+    }
+    fn replay(&self, _after: i64) -> (Vec<bytes::Bytes>, bool) {
+        (Vec::new(), true)
+    }
+}
+
+struct TestKit;
+
+impl reasonix_session::hub::RuntimeKitFactory for TestKit {
+    fn kit(&self) -> reasonix_session::hub::RuntimeKit {
+        reasonix_session::hub::RuntimeKit {
+            broadcaster: Arc::new(NullBroadcaster),
+            sink: Arc::new(NullSink),
+            approval: None,
+        }
+    }
+}
+
+/// The install seam that can fail the relaunch, for the arm that proves the
+/// commit's own error identities survived the guard.
+struct FailingRelaunch {
+    inner: Arc<FsStore>,
+    detail: String,
+}
+
+impl InstallSystem for FailingRelaunch {
+    fn current_version(&self) -> String {
+        self.inner.current_version()
+    }
+
+    fn staging_dir(&self) -> PathBuf {
+        self.inner.staging_dir()
+    }
+
+    fn clean_staging(&self) -> Result<(), StoreError> {
+        self.inner.clean_staging()
+    }
+
+    fn swap_in(&self, staged: &Path, new_version: &str) -> Result<(), StoreError> {
+        self.inner.swap_in(staged, new_version)
+    }
+
+    fn rollback(&self) -> Result<(), StoreError> {
+        self.inner.rollback()
+    }
+
+    fn relaunch(&self) -> Result<(), StoreError> {
+        Err(StoreError::InstallerFailed(self.detail.clone()))
+    }
+}
+
+/// A launch with both halves the restart reads: an updater that lands a real
+/// bundle, and a hub holding one local runtime the case can put work on. The
+/// census is the hub's because the restart is a process verb — it ends every
+/// pane, not only the one that asked for it.
+struct Machine {
+    router: axum::Router,
+    hub: Arc<Hub>,
+    ctrl: Arc<reasonix_session::turns::TurnController>,
+    _mirror: Mirror,
+    home: tempfile::TempDir,
+}
+
+/// A machine over a stated install seam; `relaunch_fails` names the detail the
+/// commit answers with, `None` leaving the build's own `NotSupported`.
+async fn machine(current: &str, relaunch_fails: Option<&str>) -> Machine {
+    let home = tempdir();
+    let config = RootEnv::for_home(&home.path().to_string_lossy()).user_config_path();
+    fs::create_dir_all(config.parent().expect("a config lives in a home")).expect("temp home");
+    fs::write(&config, "[desktop]\n").expect("fixture config");
+    let mut mirror = Mirror::open(
+        current,
+        Some(host_platform_manifest(
+            "http://127.0.0.1:1",
+            "app.bin",
+            "a".repeat(64),
+            1,
+        )),
+        None,
+    )
+    .await;
+    publish_bundle(
+        &mut mirror,
+        "0.10.1",
+        b"Reasonix Studio (Rust) 0.10.1 channel bundle bytes",
+    );
+    mirror.json(
+        "/studio-versions.json",
+        &index_doc(
+            vec![
+                index_row(&mirror.base, "0.10.1", "2026-12-05T00:00:00Z", None),
+                index_row(&mirror.base, current, "2026-11-20T00:00:00Z", None),
+            ],
+            Vec::new(),
+        ),
+    );
+    let store = FsStore::new(mirror.dir.path().join("updates"), current.to_owned())
+        .expect("install layout");
+    let updater = match relaunch_fails {
+        Some(detail) => Updater::new(
+            mirror.config.clone(),
+            Arc::new(FailingRelaunch {
+                inner: store,
+                detail: detail.to_owned(),
+            }),
+        )
+        .expect("updater"),
+        None => Updater::new(mirror.config.clone(), store).expect("updater"),
+    };
+    let workspace = home.path().join("ws");
+    fs::create_dir_all(&workspace).expect("runtime workspace");
+    let hub = Arc::new(Hub::with_options(
+        HubPaths {
+            state_root: home.path().join("state"),
+        },
+        HubOptions {
+            spec: RuntimeSpec {
+                model: String::new(),
+                provider_posture: ProviderPosture::Unconfigured,
+                workspace_root: workspace.to_string_lossy().into_owned(),
+                ..RuntimeSpec::default()
+            },
+            kit: Arc::new(TestKit),
+            extension_surfaces: None,
+            legacy_migration: None,
+            legacy_listings: None,
+        },
+    ));
+    let opened = hub
+        .open_runtime(OpenRuntimeRequest {
+            root: workspace.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        })
+        .expect("the local runtime opens");
+    let ctrl = hub
+        .turn_controller(RuntimeId(opened.id.clone()))
+        .expect("the open runtime answers");
+    let router = build_router(
+        hub.clone(),
+        RouterConfig {
+            token: TOKEN.to_owned(),
+            updater: Some(updater),
+            config_path: Some(config),
+            config_binding: Some(RootEnv::for_home(&home.path().to_string_lossy())),
+            ..RouterConfig::default()
+        },
+    );
+    Machine {
+        router,
+        hub,
+        ctrl,
+        _mirror: mirror,
+        home,
+    }
+}
+
+/// Drives a real bundle to the state the restart is built for, reading progress
+/// the way the shell polls it rather than reaching into the updater.
+async fn land(machine: &Machine, version: &str) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/update/install")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(format!(r#"{{"version":"{version}"}}"#)))
+        .expect("an install start");
+    let (status, _, json) = call(machine.router.clone(), request).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "start refused: {json}");
+    for _ in 0..250 {
+        let progress = Request::builder()
+            .method(Method::GET)
+            .uri("/update/install")
+            .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .expect("a progress read");
+        let (status, _, body) = call(machine.router.clone(), progress).await;
+        assert_eq!(status, StatusCode::OK, "progress read: {body}");
+        if matches!(
+            body["phase"].as_str(),
+            Some("ready") | Some("error") | Some("cancelled")
+        ) {
+            assert_eq!(body["phase"], "ready", "the move did not land: {body}");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the move never settled");
+}
+
+async fn restart_at(machine: &Machine, body: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/update/restart")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_owned()))
+        .expect("a restart");
+    let (status, _, json) = call(machine.router.clone(), request).await;
+    (status, json)
+}
+
+/// Work running and no `force` is the case the shell was written for: the
+/// restart is refused with the count it asks the person to confirm.
+#[tokio::test]
+async fn a_restart_while_work_runs_asks_first_with_the_count() {
+    let machine = machine("0.10.0", None).await;
+    land(&machine, "0.10.1").await;
+    assert!(machine.ctrl.try_admit(), "the turn is admitted");
+
+    let (status, body) = restart_at(&machine, r#"{"version":"0.10.1"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "answer: {body}");
+    assert_eq!(body["code"], "update.restart_busy");
+    assert_eq!(body["params"]["n"], 1, "the shell reads params.n: {body}");
+
+    // A second running pane raises the count rather than the identity: the
+    // restart is a process verb, so the census is the hub's whole set.
+    let root2 = machine.home.path().join("ws2");
+    fs::create_dir_all(&root2).expect("second workspace");
+    let second = machine
+        .hub
+        .open_runtime(OpenRuntimeRequest {
+            root: root2.to_string_lossy().into_owned(),
+            ..OpenRuntimeRequest::default()
+        })
+        .expect("the second runtime opens");
+    let second_ctrl = machine
+        .hub
+        .turn_controller(RuntimeId(second.id))
+        .expect("the second runtime answers");
+    assert!(second_ctrl.try_admit(), "the second turn is admitted");
+    let (status, body) = restart_at(&machine, r#"{"version":"0.10.1"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "answer: {body}");
+    assert_eq!(body["params"]["n"], 2, "the census is process-wide: {body}");
+
+    // The refusal committed nothing: the verified release is still waiting.
+    let progress = Request::builder()
+        .method(Method::GET)
+        .uri("/update/install")
+        .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .expect("a progress read");
+    let (_, _, body) = call(machine.router.clone(), progress).await;
+    assert_eq!(body["phase"], "ready", "the refusal moved state: {body}");
+}
+
+/// `force` is the person saying they have seen it: the guard steps aside and the
+/// commit answers as it does when nothing runs.
+#[tokio::test]
+async fn a_forced_restart_passes_the_guard() {
+    let machine = machine("0.10.0", None).await;
+    land(&machine, "0.10.1").await;
+    assert!(machine.ctrl.try_admit(), "the turn is admitted");
+
+    let (status, body) = restart_at(&machine, r#"{"version":"0.10.1","force":true}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "answer: {body}");
+    assert_ne!(body["code"], "update.restart_busy");
+}
+
+/// The regression arm: an idle kernel answers exactly as it did before the guard.
+#[tokio::test]
+async fn an_idle_restart_is_unchanged() {
+    let machine = machine("0.10.0", None).await;
+    land(&machine, "0.10.1").await;
+
+    let (status, body) = restart_at(&machine, r#"{"version":"0.10.1"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "answer: {body}");
+}
+
+/// The commit's own identities keep their status and code beside the new guard.
+#[tokio::test]
+async fn the_restart_commit_keeps_its_other_refusal_identities() {
+    // Nothing was ever downloaded: the wait has no release in it.
+    let idle = machine("0.10.0", None).await;
+    let (status, body) = restart_at(&idle, r#"{"version":"0.10.1"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "answer: {body}");
+    assert_eq!(body["code"], "update.nothing_ready");
+
+    // A relaunch boundary that fails is the updater's own error, not a busy word.
+    let failing = machine("0.10.0", Some("no successor process")).await;
+    land(&failing, "0.10.1").await;
+    let (status, body) = restart_at(&failing, r#"{"version":"0.10.1"}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "answer: {body}");
+    assert_eq!(body["code"], "update.installer_failed");
 }
