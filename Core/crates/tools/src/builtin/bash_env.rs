@@ -18,9 +18,9 @@ pub use reasonix_core::secrets::{
     register_credential_env_keys,
 };
 
-/// The environment every shell command runs in. Windows returns the process
-/// env unchanged; the login-shell PATH merge is the shellrun slice's
-/// machine and rides in later.
+/// The environment every shell command runs in. The credential filter runs on
+/// every platform; what the login-shell PATH merge adds is POSIX machinery and
+/// rides with the shellrun slice.
 pub fn command_env() -> Vec<String> {
     process_env()
 }
