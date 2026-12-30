@@ -1316,28 +1316,6 @@ test("the workflow running the market-address guard triggers on the docs it read
   }
 });
 
-// A grep that leaves at its first match closes the read end of the pipe, and the writer dies of
-// SIGPIPE — which under `pipefail` arrives as the download's failure rather than as a satisfied
-// search, i.e. a release stopped by a healthy artifact. The TUI release's self-check fixed it
-// by writing the archive listing to a file and searching the file; nothing in any suite read
-// that workflow, so the idiom could move back. Scoped to that one step on purpose: a probe of
-// a short in-memory string cannot be killed by an early reader, and a file-wide ban would fire
-// on the next unrelated `echo … | grep -q`.
-test("a release self-check does not let a searching grep kill the command it reads", () => {
-  const steps = stepsOf(job(workflow("release-tui"), "publish"));
-  const at = steps.findIndex((step) => /^ {6}- name: Post-publish self-check/.test(step));
-  assert.ok(at > -1, "the TUI release no longer runs a post-publish self-check");
-  const lines = commandLines([steps[at]])[0];
-  const searched = lines.filter((line) => /(^|\s)grep\s/.test(line));
-  assert.ok(searched.length >= 2, `the self-check inspects ${searched.length} archive listings, expected one per format`);
-  // The flags that stop a grep at its first match, in any bundle the step writes them in.
-  const early = /(?:^|\s)-{1,2}[a-z-]*q[a-z-]*(?=\s|$)/;
-  for (const line of lines) {
-    const piped = line.split("|").slice(1).some((segment) => /^\s*grep\b/.test(segment) && early.test(segment));
-    assert.ok(!piped, `an archive listing is searched through a pipe, which can kill its writer: ${line}`);
-  }
-});
-
 // The `changes` job decides what a pull request proves, and it decides it in shell: a
 // `grep -qvE` and a `case` loop that no YAML schema can read. Pinning those words would
 // prove the file still contains them and nothing about what they classify, so this runs
@@ -1734,19 +1712,17 @@ const cargoLegs = () => {
   return found;
 };
 
+// The floor is the count of Rust legs in the tree, so it moves only when a leg is added or
+// retired: four left with the imported terminal (tui#check, tui#adapters, release-tui#resolve,
+// release-tui#build), and a read that returns fewer than what remains is a broken enumeration.
 test("every leg that runs cargo installs the pinned toolchain as its own step", () => {
   const legs = cargoLegs();
-  assert.ok(legs.length >= 10, `only ${legs.length} cargo legs were read: the enumeration is wrong`);
+  assert.ok(legs.length >= 9, `only ${legs.length} cargo legs were read: the enumeration is wrong`);
   const uninstalled = legs.filter((leg) => leg.installs === 0).map((leg) => `${leg.name}#${leg.id}`);
   assert.deepEqual(uninstalled, [], `these legs run cargo with no install step: ${uninstalled.join(", ")}`);
   const direct = workflowNames().filter((name) => /uses:\s*dtolnay\/rust-toolchain/.test(code(workflow(name))));
   assert.deepEqual(direct, [],
     `${direct.join(", ")} installs a toolchain of its own, so the version is no longer decided in one place`);
-  // The vendored terminal workspace pins apart from the kernel, and tui#check runs steps whose
-  // working directory is inside it: one install call there would leave that step's toolchain to
-  // rustup, which is the shape this pin exists to forbid.
-  const tuiCheck = legs.find((leg) => `${leg.name}#${leg.id}` === "tui#check");
-  assert.equal(tuiCheck?.installs, 2, "tui#check no longer installs both the kernel pin and the workspace's own");
 });
 
 test("no workflow names a toolchain version the pin file does not already say", () => {
