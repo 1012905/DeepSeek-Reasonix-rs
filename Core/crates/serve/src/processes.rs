@@ -24,6 +24,8 @@ use axum::response::Response;
 use axum::routing::get;
 use reasonix_contract::process::Process;
 use reasonix_contract::provider::{Message, Role};
+use reasonix_session::controller::Controller as _;
+use reasonix_session::hub::Hub;
 use reasonix_session::turns::TurnController;
 use reasonix_tools::builtin::delegate::{DelegationError, SubagentRun, SubagentRunTranscript};
 use serde::{Deserialize, Serialize};
@@ -49,6 +51,35 @@ pub(crate) fn running_work_routes(ctrl: Option<Arc<TurnController>>) -> Router {
 
 async fn wrong_method() -> Response {
     crate::refuse::method_not_allowed()
+}
+
+/// What a process-wide restart would end (Go `Hub.runningWork`,
+/// `update.go:156-165`): one for each local runtime with a turn in flight, plus
+/// each one's running background jobs. A remote pane's work lives on its own
+/// kernel and survives, so it is not counted.
+pub(crate) fn hub_running_work(hub: &Hub) -> usize {
+    hub.runtimes()
+        .into_iter()
+        .filter(|rt| rt.host.trim().is_empty())
+        .map(|rt| {
+            let Some(ctrl) = hub.turn_controller(reasonix_session::model::RuntimeId(rt.id)) else {
+                return 0;
+            };
+            let turn = usize::from(ctrl.running());
+            turn + running_jobs(&ctrl)
+        })
+        .sum()
+}
+
+/// The runtime's still-running background jobs (Go `Controller.Jobs()`, the
+/// table scoped to the transcript's branch). A table the host never bound has
+/// none, which is the same answer as one with nothing in it.
+fn running_jobs(ctrl: &Arc<TurnController>) -> usize {
+    let Some(table) = ctrl.job_table() else {
+        return 0;
+    };
+    let branch = reasonix_state::sessionstore::branch::branch_id(&ctrl.session_path());
+    table.running_for_session(&branch).len()
 }
 
 /// Go `processView` (`processes.go:16-23`), key for key: `parent` and `cause` are

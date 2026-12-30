@@ -709,8 +709,17 @@ impl Updater {
 
     /// Commits the verified release: the successor process is started by the
     /// shell boundary. A relaunch the build cannot perform still answers that
-    /// the verified copy is ready.
-    pub fn commit_restart(&self, _target: &str, _force: bool) -> Result<(), RestartError> {
+    /// the verified copy is ready. `running_work` is the caller's census of what
+    /// this process would end; `force` skips that guard and no other check.
+    pub fn commit_restart(
+        &self,
+        _target: &str,
+        force: bool,
+        running_work: usize,
+    ) -> Result<(), RestartError> {
+        if !force && running_work > 0 {
+            return Err(RestartError::Busy(running_work));
+        }
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.phase != Phase::Ready {
             return Err(RestartError::NothingReady);
@@ -1183,6 +1192,9 @@ pub enum CancelError {
 
 #[derive(Debug)]
 pub enum RestartError {
+    /// Work this process would end with the restart. The count travels with the
+    /// identity because the shell asks the person to confirm that many.
+    Busy(usize),
     NothingReady,
     InstallerFailed(String),
 }

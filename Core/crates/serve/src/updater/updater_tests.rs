@@ -552,7 +552,7 @@ async fn local_mirror_drill_downloads_verifies_swaps_and_reports_health() {
     // boundary to relaunch through, so that step answers ready rather than
     // spawning a successor.
     updater
-        .commit_restart("0.10.1", false)
+        .commit_restart("0.10.1", false, 0)
         .expect("restart commit");
 }
 
