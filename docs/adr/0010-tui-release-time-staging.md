@@ -170,12 +170,14 @@ it verify or contradict that from these bytes.
   `GUI/desktop-tauri/src-tauri/nsis-hooks.nsh` adds and removes
   `"$INSTDIR\bin\rikkatui"` on the same registry scope the installer mode chose,
   and `GUI/desktop-tauri/src-tauri/src/tuipath.rs` offers the same edit at
-  runtime. Neither of those two paths sits in a declared sensitive area:
-  `AGENTS.md` §Sensitive areas declares five `Core/crates/**` prefixes plus
+  runtime.
+- Neither of those two paths sits in a declared sensitive area: `AGENTS.md`
+  §Sensitive areas declares five `Core/crates/**` prefixes plus
   `.github/workflows/**`, and `GUI/desktop-tauri/` is routed to its owners by
   `.github/CODEOWNERS` instead, so an edit to either owes an owner review rather
-  than a security one. The sensitive half of this consequence is the staging step,
-  which lives in the declared workflow prefix.
+  than a security one.
+- The sensitive half of this consequence is the staging step, which lives in the
+  declared workflow prefix.
 - ADR 0003 and ADR 0004 are left exactly as written. ADR 0002 carries a
   `- Superseded in part:` line naming ADR 0003, which is this repository's
   convention for a back-pointer; this lane does not add the two equivalent lines
