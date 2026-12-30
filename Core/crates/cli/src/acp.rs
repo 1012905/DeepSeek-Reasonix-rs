@@ -60,6 +60,7 @@ use reasonix_acp::wire::{
     SetSessionConfigOptionResult, StopReason, require_absolute_cwd, validate_mcp_server,
 };
 use reasonix_config::Config;
+use reasonix_serve::boot::arm_secrets;
 use serde_json::Value;
 
 use crate::acp_runtime::{AgentRuntime, Outbound, PendingCall, build_runtime};
@@ -375,12 +376,18 @@ impl reasonix_acp::session_cancel::CancelRegistry for Inner {
 
 // ---- Handlers -----------------------------------------------------------------
 
-fn load_config() -> Config {
+/// The ACP boot load, with the `[secrets]` read deny-lists armed on the way out:
+/// the globals are process-wide and `run` builds no session until this returns,
+/// so the first child spawn is already filtered.
+pub fn load_config() -> Config {
     let path = reasonix_config::paths::user_config_path();
-    if path.as_os_str().is_empty() {
-        return Config::default();
-    }
-    Config::load(&[path]).unwrap_or_default()
+    let config = if path.as_os_str().is_empty() {
+        Config::default()
+    } else {
+        Config::load(&[path]).unwrap_or_default()
+    };
+    arm_secrets(&config);
+    config
 }
 
 fn session_new(
