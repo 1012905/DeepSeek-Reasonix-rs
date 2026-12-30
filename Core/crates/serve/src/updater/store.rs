@@ -154,9 +154,9 @@ impl InstallSystem for FsStore {
     }
 
     fn relaunch(&self) -> Result<(), StoreError> {
-        // The desktop shell owns the successor process; this kernel has no
-        // boundary to start it from. The restart endpoint records the pending
-        // relaunch instead.
+        // The desktop shell owns the successor process and this kernel has no
+        // boundary to start it from; the restart commit folds this refusal into
+        // its ready answer, so it records no pending relaunch either.
         Err(StoreError::NotSupported(
             "no relaunch boundary in this build".to_owned(),
         ))
