@@ -20,6 +20,10 @@ ADR 0003 made `TUI/` an ordinary directory holding the unpacked
 product's source, imported verbatim as a snapshot without history at upstream
 commit `6151e4ce07d16e712e8d072c326091e1dd4ea16a`.
 
+Pre-rebase ids cited in this branch's commit messages resolve in no published ref:
+they live only in the local `refs/tui-import/main`, and their branch-side
+equivalents are the commits of the same subject and the same file list.
+
 Those two records put 70 distribution paths (12 at `TUI/` and 58 under
 `TUI/t/`, including an 11,964,792-byte `resources.pri`) and 1555 source files
 carrying 358,584 lines into this repository, so that a Windows user could get
