@@ -755,6 +755,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn the_real_keychain_round_trip_skips_when_it_refuses() {
+        use crate::keyring::SystemRunner;
         let account = format!("reasonix-probe-test-{}", std::process::id());
         erase(&SystemRunner, SERVICE, &account);
         if store(&SystemRunner, SERVICE, &account, "probe-secret").is_err() {

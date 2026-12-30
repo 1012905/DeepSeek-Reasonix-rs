@@ -123,8 +123,11 @@ impl KeyringProbe for RecordingProbe {
     }
 }
 
+// Built where a test names it: the Windows roundtrip and the backendless probe arm.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 struct PlatformProbe;
 
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 impl KeyringProbe for PlatformProbe {
     fn probe(&self, key: &str) -> ProbeOutcome {
         match reasonix_platform::keyring::probe(key) {
