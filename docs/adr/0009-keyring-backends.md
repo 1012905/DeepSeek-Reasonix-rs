@@ -236,11 +236,27 @@ migration and pays the probe cost on every launch.
   is provenance, and `Core/crates/config/src/credential_source.rs` carries it.
   `os.Setenv` is a process-wide mutation this tree declines: edition 2024 makes
   the write `unsafe` and `Core/crates/config/src/lib.rs:20` forbids `unsafe`.
-- So no store value enters this process's environment and no child can inherit
-  one. `Core/crates/core/src/secrets/subprocenv.rs:70`
-  `register_credential_env_keys` therefore has no production writer, and
-  `Core/crates/tools/src/builtin/bash_env.rs:18` only re-exports it; the registry
-  stays empty until a lane decides a name must be registered in it.
+- The pin is parent-side and it feeds the read path: `pinCredentialAssignments`
+  (`internal/contract/config/credentials.go:456`) writes the raw key into this
+  process, and `ResolveCredentialForRoot` reads it back with `os.Getenv` at
+  `:534`, so a session built right after a write resolves it without a restart.
+  No child gets it from there: every child goes through
+  `internal/base/secrets/redact.go:140` `ProcessEnv`.
+- The strip is by name, not by origin: `filterRegisteredCredentialEnv`
+  (`internal/base/secrets/redact.go:124`) drops any child-env entry whose name is
+  registered, whoever wrote it, and it runs whether or not the user opted into
+  `filter_subprocess_env`.
+- An empty registry is therefore not a neutral state. With
+  `Core/crates/core/src/secrets/subprocenv.rs:70` `register_credential_env_keys`
+  unwritten in production, a person who exports `DEEPSEEK_API_KEY`, or any slot
+  `Core/crates/config/src/apikey_env.rs` derives, hands that value to every bash,
+  MCP-stdio, sidecar, git, probe and terminal child; the reference hands it to none.
+- The predicate is ported and its input is not.
+  `Core/crates/core/src/secrets/subprocenv.rs:137` `process_env_from` mirrors both
+  Go halves, and the only Rust reader of a name set is the private migration
+  helper `Core/crates/config/src/legacy_keyring.rs:360` `credential_env_names`.
+  Boot-time registration and a public name set are a tracked follow-up slice, not
+  an open design question, and no keyring change closes it.
 - A `cargo deny check` red in a later lane is the signal to re-open this record.
   The scan is green here and the ADR's argument is deliberately not "the gate
   would have failed"; it is "we will not put a bus client in the credential
