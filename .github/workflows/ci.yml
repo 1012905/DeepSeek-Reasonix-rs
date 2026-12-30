@@ -80,7 +80,10 @@ jobs:
               # css-cascade.test.mjs models the Studio shell's sheet order, and the two scripts
               # legs are its only runners: the directories it adjudicates plus the two inputs it
               # reads from outside them are in scope, and no other Studio path is.
-              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|workers/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/(actions|workflows)/|GUI/desktop-tauri/src/(styles|design)/|GUI/desktop-tauri/index\.html$|GUI/desktop-tauri/src/ui/tooltip\.css$)'; then scripts=true; fi
+              # The staged-terminal pins read TUI/bundle.json and TUI/startup.toml, and the two
+              # scripts legs are their only runners, so the product root those inputs live in is
+              # in scope: a third staged input there would owe the same leg.
+              if echo "$files" | grep -qE '^(scripts/|npm/|release-notes/studio/|workers/|Core/crates/serve/src/updater/verify\.rs|Core/crates/ext/src/registry/verify\.rs|\.github/(actions|workflows)/|GUI/desktop-tauri/src/(styles|design)/|GUI/desktop-tauri/index\.html$|GUI/desktop-tauri/src/ui/tooltip\.css$|TUI/)'; then scripts=true; fi
               # The Studio shell is its own Cargo workspace, so its legs run only
               # for the shell surface, the kernel wire it mirrors, and the files that
               # decide how it compiles: the shared cargo config, this workflow, and the

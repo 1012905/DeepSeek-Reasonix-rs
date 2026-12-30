@@ -1747,6 +1747,11 @@ test("no change this suite pins can merge without running it", () => {
     TOOLCHAIN_ACTION,
     "workers/remote/package-lock.json",
     ...tracked("workers"),
+    // The staged-terminal pins read these two, so a drifted pin owes the leg that
+    // runs them; naming the files rather than the directory keeps the list to what
+    // is actually opened.
+    "TUI/bundle.json",
+    "TUI/startup.toml",
   ];
   assert.ok(files.length > 30, `the pinned surface is ${files.length} files: the directory was read wrong`);
   // Both legs run the identical suite, so both owe the identical filter: a twin gated
@@ -1776,6 +1781,11 @@ test("no change this suite pins can merge without running it", () => {
   });
   assert.equal(dropActions.scripts, "false",
     "the widened clause is not what covers the shared toolchain install step");
+  const dropTui = classify(["TUI/bundle.json"], {
+    mutate: (shell) => shell.split("|TUI/").join(""),
+  });
+  assert.equal(dropTui.scripts, "false",
+    "the TUI clause this lane added is not what covers the staged-terminal inputs above");
   // The exclusions hold: widening the leg to the surfaces it pins must not turn it into a leg
   // that a documentation-only or Studio-only pull request spends a runner on. Lists, not just
   // single paths, because the classifier greps the whole diff — one unrelated file in a
