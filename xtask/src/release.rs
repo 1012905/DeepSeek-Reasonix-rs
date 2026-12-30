@@ -1337,24 +1337,29 @@ mod tests {
         assert_eq!(reports.len(), 1, "{reports:?}");
     }
 
-    /// The committed cut carries its measurement, so this tree's run prints no owed
-    /// digest. A bump that declares the cut pending instead must arrive with this
-    /// premise changed, not with the print removed.
+    /// The committed cut is in one state, mirroring `check_prehash`: measured, so the
+    /// run prints no owed digest, or declared pending, so it prints the owed line and
+    /// carries no digest. A bump that changes which one prints arrives with this change.
     #[test]
-    fn the_committed_manifest_owes_no_line() {
+    fn the_committed_manifest_declares_one_state() {
         let manifest = include_str!("../../Core/crates/serve/testdata/minisig/published-sc.json");
         let version = table_version(include_str!("../../Cargo.toml"), "[workspace.package]")
             .expect("the kernel workspace states its version");
-        let entry = json_object(manifest, &format!("{STUDIO_TAG_PREFIX}{version}"))
-            .expect("the committed manifest carries the cut");
-        assert!(
-            json_field(&entry, "blake2b_512_hex").is_some(),
-            "the committed cut declares itself pending"
-        );
+        let tag = format!("{STUDIO_TAG_PREFIX}{version}");
+        let entry = json_object(manifest, &tag).expect("the committed manifest carries the cut");
+        let digest = json_field(&entry, "blake2b_512_hex");
         let notes = vec![version.clone()];
         let reports = success_reports(&[studio_manifest(&version, &notes, manifest)]);
-        assert_eq!(reports.len(), 1, "{reports:?}");
         assert!(reports[0].contains("line studio OK"), "{}", reports[0]);
+        if declares_pending(&entry, &tag) {
+            assert!(digest.is_none(), "{tag} declares pending beside a digest");
+            assert_eq!(reports.len(), 2, "{reports:?}");
+            assert_eq!(reports[1], owed_digest_note(&version), "{reports:?}");
+        } else {
+            let hex = digest.unwrap_or_else(|| panic!("{tag} is in neither state"));
+            assert!(is_prehash_hex(&hex), "{tag} carries a malformed digest");
+            assert_eq!(reports.len(), 1, "{reports:?}");
+        }
     }
 
     /// A whole BLAKE2b-512 digest in the recorded form, so each test varies one

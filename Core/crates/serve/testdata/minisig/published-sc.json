@@ -8,6 +8,10 @@
     "studio-v1.0.0-alpha.8": {
       "asset": "ReasonixStudio-windows-amd64-bootstrap.exe",
       "blake2b_512_hex": "9d84c03744c0de87605827231f3c09c3243a8326ff6c8a0cbce825a762def60803f0c104029215570fe9ff75b590ccdb8cf52cc64d60bbbe39359722801578a3"
+    },
+    "studio-v1.0.0-rc.1": {
+      "asset": "ReasonixStudio-windows-amd64-bootstrap.exe",
+      "pending_publish": "studio-v1.0.0-rc.1"
     }
   }
 }
