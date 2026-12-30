@@ -63,9 +63,10 @@ The kernel is a Cargo workspace under `Core/crates/`, automation is `xtask/`, an
 the Tauri shell plus its Vue SPA are their own npm and Cargo root;
 `CONTRIBUTING.md` §Project structure carries the tour.
 
-Product roots are uppercase: `Core/`, `GUI/`, `TUI/` (`docs/adr/0005`). Dated
-records — `docs/adr/**`, `docs/parity/**`, `release-notes/**` — keep the casing
-they were written with; do not capitalize history. The enforcer is
+Product roots are uppercase: `Core/`, `GUI/`, `TUI/` (`docs/adr/0005`), and
+`TUI/` holds the terminal's staged identity and no binary (`docs/adr/0010`).
+Dated records — `docs/adr/**`, `docs/parity/**`, `release-notes/**` — keep the
+casing they were written with; do not capitalize history. The enforcer is
 `scripts/tree-case-gate.test.mjs`, which checks opened paths and skips `.md`.
 
 The roles below say where a change belongs; each crate's owned surface is
