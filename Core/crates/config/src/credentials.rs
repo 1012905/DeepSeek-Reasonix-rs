@@ -251,7 +251,14 @@ pub fn store_credentials_in_file(
         }
         lines.push(format_credential_line(key, value)?);
     }
-    write_credential_file_lines(path, &lines)
+    write_credential_file_lines(path, &lines)?;
+    // Go `pinCredentialAssignments`: a session built after the save resolves the
+    // name without a restart, and a write that failed above pins nothing, so the
+    // env never runs ahead of the disk. Loading never reaches here.
+    for (key, value) in assignments {
+        reasonix_platform::envpin::pin(key, value);
+    }
+    Ok(())
 }
 
 /// Removes a key's line and its tombstone, then records the tombstone.
@@ -268,7 +275,12 @@ pub fn remove_credential_from_file(path: &Path, key: &str) -> Result<(), Credent
         lines.push(line);
     }
     lines.push(format!("{CREDENTIAL_CLEARED_PREFIX}{key}"));
-    write_credential_file_lines(path, &lines)
+    write_credential_file_lines(path, &lines)?;
+    // Go `RemoveCredential` returns `os.Unsetenv(key)` after the file step and
+    // clears whether or not a line existed: a name this store once pinned must
+    // stop resolving in this process, not until the next restart.
+    reasonix_platform::envpin::unpin(key);
+    Ok(())
 }
 
 /// Whether the store holds a non-empty value for the key.
