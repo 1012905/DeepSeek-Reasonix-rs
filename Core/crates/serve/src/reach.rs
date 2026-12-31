@@ -662,6 +662,19 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_family_stays_on_the_kernel_mux() {
+        // Go registers the trio on the server's own mux (`browser_close.go:34-37`)
+        // and names no `/browser` path in `hostRoutes` or `hostOnlyRoutes`: a tab is
+        // this runtime's page, so a paired device draws and closes one as the window does.
+        assert!(!host_only_route(&Method::GET, "/browser/tabs"));
+        assert!(!host_only_route(&Method::POST, "/browser/open"));
+        assert!(!host_only_route(&Method::POST, "/browser/close"));
+        assert!(!window_route(&Method::GET, "/browser/tabs"));
+        assert!(!window_route(&Method::POST, "/browser/open"));
+        assert!(!window_route(&Method::POST, "/browser/close"));
+    }
+
+    #[test]
     fn matching_judges_structure_not_spelling() {
         // HEAD is the GET it stands for; a wildcard takes one non-empty
         // segment; a longer path is a different route.

@@ -17,6 +17,7 @@ pub mod bind;
 pub mod boot;
 pub mod boundary;
 pub mod broadcaster;
+pub(crate) mod browser;
 pub mod commands;
 pub mod config_import;
 pub mod device;

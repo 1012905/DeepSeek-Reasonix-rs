@@ -32,7 +32,6 @@
   "batch.check_after_stopped_call",
   "branch.jobs_running",
   "branch.workspace_busy",
-  "browser.close_failed",
   "browser_host.bad_frames",
   "busy.switch_model_jobs",
   "commit.bad_request",

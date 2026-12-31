@@ -1147,10 +1147,7 @@ pub(crate) fn runtime_routes(
             appearance,
             credentials,
         ))
-        // The panel's two spool verbs (Go peers.go:29-30), reading the directory
-        // this runtime's open bound and started.
-        .merge(crate::peers::peers_routes(ctrl.clone()))
-        .merge(crate::processes::running_work_routes(ctrl.clone()))
+        .merge(controller_routes(ctrl.clone()))
         // The workspace file surface: each route reads this runtime's own folder,
         // so a pane's prefix never decides another runtime's files.
         .merge(explorer_routes(files_target))
@@ -1159,10 +1156,7 @@ pub(crate) fn runtime_routes(
             config_path.clone(),
             ctrl.clone(),
         ))
-        .merge(crate::commands::command_routes(ctrl.clone()))
         .merge(crate::commands::fork_routes(fork_target))
-        .merge(crate::tool_calls::tool_call_routes(ctrl.clone()))
-        .merge(crate::history::history_routes(ctrl.clone()))
         .merge(crate::readmodels::readmodel_routes(
             ctrl.clone(),
             bc.clone(),
@@ -1176,9 +1170,6 @@ pub(crate) fn runtime_routes(
             ctrl.clone(),
             binding.clone(),
         ))
-        .merge(crate::balance::balance_routes(ctrl.clone()))
-        .merge(crate::inbox::inbox_routes(ctrl.clone()))
-        .merge(crate::status::status_routes(ctrl.clone()))
         .merge(crate::wirelog::trajectory_routes(
             wire.clone(),
             ctrl.clone(),
@@ -1214,6 +1205,25 @@ pub(crate) fn runtime_routes(
         // The editor and document opens (routes.go:122-123), both gated on the
         // window's own desktop surface by `GRANT_ROUTES`.
         .merge(crate::workspace_desktop::desktop_routes(desktop_target))
+}
+
+/// The pane families whose only input is this runtime's controller, one `.merge`
+/// each: `runtime_routes` stays a table of the seams that need more state than the
+/// controller, and a mount that needs only it lands here.
+fn controller_routes(ctrl: Option<Arc<TurnController>>) -> Router {
+    // The panel's two spool verbs (Go peers.go:29-30), reading the directory
+    // this runtime's open bound and started.
+    crate::peers::peers_routes(ctrl.clone())
+        .merge(crate::processes::running_work_routes(ctrl.clone()))
+        .merge(crate::commands::command_routes(ctrl.clone()))
+        .merge(crate::tool_calls::tool_call_routes(ctrl.clone()))
+        .merge(crate::history::history_routes(ctrl.clone()))
+        .merge(crate::balance::balance_routes(ctrl.clone()))
+        .merge(crate::inbox::inbox_routes(ctrl.clone()))
+        .merge(crate::status::status_routes(ctrl.clone()))
+        // The browser family rides the same pane mux (Go `browser_close.go:34-37`);
+        // its tabs are the runtime's, not a second browser per face.
+        .merge(crate::browser::browser_routes(ctrl))
 }
 
 /// Go `s.sessions` (sessions_list.go): the runtime's own workspace names
