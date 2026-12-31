@@ -282,6 +282,22 @@ mod tests {
         assert!(!slot_has_key(&tmp.path().join("missing.env"), "  "));
     }
 
+    /// The pin makes an ambient name a same-process fact, so the predicate has
+    /// to keep answering from the file alone (Go `storedCredentialValue`).
+    #[test]
+    fn an_ambient_name_without_a_stored_line_is_not_a_key() {
+        const SLOT: &str = "CONFIG020_SERVE_AMBIENT_ONLY";
+        let tmp = crate::test_support::tempdir();
+        let path = tmp.path().join(".env");
+        reasonix_platform::envpin::pin(SLOT, "ambient");
+        let ambient_only = slot_has_key(&path, SLOT);
+        reasonix_config::set_credential(&path, SLOT, "stored", None).expect("store write");
+        let stored = slot_has_key(&path, SLOT);
+        reasonix_platform::envpin::unpin(SLOT);
+        assert!(!ambient_only, "the environment is not the store");
+        assert!(stored, "the stored line is");
+    }
+
     #[test]
     fn the_list_is_an_array_even_with_no_source() {
         let config = Config::builtin_defaults();
