@@ -14,7 +14,7 @@ use tower::ServiceExt as _;
 
 use reasonix_config::RootEnv;
 use reasonix_config::capability_activation::{
-    ActivationOverride, ActivationScope, CapabilityKind, project_key,
+    ActivationOverride, ActivationScope, ActivationStore, CapabilityKind, project_key,
 };
 use reasonix_config::plugin::{PluginEntry, PluginSource};
 
@@ -610,7 +610,18 @@ async fn enabled_load_and_follow_write_the_declaring_file() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["enabled"], false);
-    assert_eq!(h.effective()[0].auto_start, Some(false));
+    assert_eq!(
+        h.effective()[0].auto_start,
+        None,
+        "the switch lives in the activation record, not the declaration"
+    );
+    let entry = h.effective()[0].clone();
+    let row = ActivationStore::new(&h.home)
+        .mcp_stored_row(&entry, &h.workspace.to_string_lossy(), ActivationScope::Global)
+        .expect("store")
+        .expect("the switch was recorded");
+    assert!(!row.enabled);
+    assert_eq!(row.scope, ActivationScope::Global);
     assert_eq!(h.runtime().disconnects(), vec!["demo".to_owned()]);
 
     let (status, body) = send(
@@ -656,6 +667,142 @@ async fn enabled_validates_the_scope() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["code"], "request.bad_value");
+}
+
+/// A registry failure rolls the persisted switch back: a switch that survives a
+/// restart but changed nothing now is a lie (Go `SetMCPServerEnabled`'s undo).
+#[tokio::test]
+async fn a_failed_start_puts_the_prior_switch_back() {
+    let runtime = Arc::new(FakeRuntime::default());
+    let h = harness_with("undo", Some(runtime.clone()));
+    h.write_user(PluginEntry {
+        name: "demo".to_owned(),
+        kind: "stdio".to_owned(),
+        command: "demo".to_owned(),
+        source: PluginSource::UserConfig,
+        ..PluginEntry::default()
+    });
+    let entry = PluginEntry {
+        name: "demo".to_owned(),
+        kind: "stdio".to_owned(),
+        command: "demo".to_owned(),
+        source: PluginSource::UserConfig,
+        ..PluginEntry::default()
+    };
+    let root = h.workspace.to_string_lossy().into_owned();
+    let row_at = |h: &Harness| {
+        ActivationStore::new(&h.home)
+            .mcp_stored_row(&entry, &root, ActivationScope::Global)
+            .expect("store")
+    };
+
+    *runtime.fail_activation.lock().unwrap() = true;
+    let (status, body) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/enabled",
+        Some(json!({ "name": "demo", "enabled": true, "scope": "global" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "mcp.unavailable");
+    assert!(body["error"].as_str().unwrap().contains("would not start"));
+    assert!(
+        row_at(&h).is_none(),
+        "an enable that failed to start leaves no row"
+    );
+
+    // With a prior row the undo puts that row back instead of clearing it.
+    *runtime.fail_activation.lock().unwrap() = false;
+    let (status, body) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/enabled",
+        Some(json!({ "name": "demo", "enabled": false, "scope": "global" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!row_at(&h).expect("a row").enabled, "disabled first");
+
+    *runtime.fail_activation.lock().unwrap() = true;
+    let (status, body) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/enabled",
+        Some(json!({ "name": "demo", "enabled": true, "scope": "global" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "mcp.unavailable");
+    assert!(
+        !row_at(&h).expect("the prior row").enabled,
+        "the undo restores the disable, not the absence"
+    );
+}
+
+/// Dropping a project exception returns the server to what the global layer and
+/// its declaration say; the declaration file itself is not touched (Go
+/// `ClearMCPServerOverride` clears the store row only).
+#[tokio::test]
+async fn clearing_the_project_exception_keeps_the_declaration() {
+    let runtime = Arc::new(FakeRuntime::default());
+    let h = harness_with("clear-row", Some(runtime));
+    h.write_user(PluginEntry {
+        name: "demo".to_owned(),
+        kind: "stdio".to_owned(),
+        command: "demo".to_owned(),
+        source: PluginSource::UserConfig,
+        ..PluginEntry::default()
+    });
+    let entry = PluginEntry {
+        name: "demo".to_owned(),
+        kind: "stdio".to_owned(),
+        command: "demo".to_owned(),
+        source: PluginSource::UserConfig,
+        ..PluginEntry::default()
+    };
+    let root = h.workspace.to_string_lossy().into_owned();
+    let store = ActivationStore::new(&h.home);
+
+    store
+        .set_mcp_enabled(&entry, &root, ActivationScope::Global, false)
+        .expect("global off");
+    store
+        .set_mcp_enabled(&entry, &root, ActivationScope::Project, true)
+        .expect("project exception");
+    assert!(store.mcp_enabled(&entry, &root).expect("on here"));
+
+    let (status, body) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/enabled",
+        Some(json!({ "name": "demo", "clear": true, "scope": "project" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["clear"], true);
+    assert_eq!(
+        body["enabled"], false,
+        "without the exception the global disable governs again"
+    );
+    assert!(
+        store
+            .mcp_stored_row(&entry, &root, ActivationScope::Project)
+            .expect("store")
+            .is_none(),
+        "the project row is gone"
+    );
+    assert_eq!(store.mcp_enabled(&entry, &root).expect("read"), false);
+    assert_eq!(
+        h.effective().len(),
+        1,
+        "the declaration survives a clear"
+    );
+    assert_eq!(
+        h.runtime().disconnects(),
+        vec!["demo".to_owned()],
+        "the resolved-off server leaves the session"
+    );
 }
 
 // ---------------------------------------------------------------------------

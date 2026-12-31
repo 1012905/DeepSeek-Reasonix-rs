@@ -474,6 +474,23 @@ impl ActivationStore {
         .map(|row| row.scope))
     }
 
+    /// The stored row for `entry` at `scope`, so a caller that must undo its own
+    /// write can put back exactly what was there (Go `ServerOverride`).
+    pub fn mcp_stored_row(
+        &self,
+        entry: &PluginEntry,
+        root: &str,
+        scope: ActivationScope,
+    ) -> Result<Option<ActivationOverride>, ActivationError> {
+        let file = self.load()?;
+        let key = override_key(&mcp_override_for(entry, root, scope));
+        Ok(file
+            .overrides
+            .iter()
+            .find(|row| override_key(row) == key)
+            .cloned())
+    }
+
     /// One locked read-modify-write transaction.
     fn update(&self, mutate: impl FnOnce(&mut ActivationFile)) -> Result<(), ActivationError> {
         if self.path.as_os_str().is_empty() {

@@ -26,6 +26,9 @@ use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use reasonix_config::capability_activation::{
+    ActivationScope, ActivationStore, declared_default_on, mcp_enabled_from,
+};
 use reasonix_config::mcp::{InstallPluginError, validate_plugin};
 use reasonix_config::plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
 use reasonix_config::root_load::LoadForRootOptions;
@@ -560,10 +563,17 @@ fn catalog_blocking(
         ));
     }
     let config = load_effective(&state.binding, root);
+    // One activation read answers the whole list (Go `ConfiguredMCPServers`);
+    // an unread record falls back to what each declaration declares.
+    let activation = ActivationStore::new(&state.home).load();
+    let root_key = root.to_string_lossy().into_owned();
     let mut servers = Vec::with_capacity(config.plugins.len());
     for entry in &config.plugins {
         let live = state.runtime.as_ref().and_then(|rt| rt.live(&entry.name));
-        let enabled = entry.auto_start != Some(false);
+        let enabled = match &activation {
+            Ok(file) => mcp_enabled_from(file, entry, &root_key),
+            Err(_) => declared_default_on(entry),
+        };
         let remembered = live.as_ref().is_some_and(|live| live.remembered);
         let tools = match &live {
             Some(live) => live.tools,
@@ -1349,64 +1359,60 @@ fn enabled_blocking(state: &McpRouteState, body: EnabledRequest) -> Response {
     };
 
     if body.clear.unwrap_or(false) {
-        return clear_override(state, &root, &name, &config.plugins, &scope);
+        return clear_override(state, &root, &name, &current, &scope);
     }
     let Some(enabled) = body.enabled else {
         return refuse::missing_field("enabled");
     };
 
-    let mut next = current.clone();
-    next.auto_start = Some(enabled);
-    if scope == "project" {
-        // Keep the file that already declares it, so a `.mcp.json` server is
-        // switched in the file the merge reads last, not shadowed by a second
-        // copy in reasonix.toml.
-        if !current.source.is_project_scoped() {
-            next.source = PluginSource::ProjectConfig;
-        }
-    } else {
-        next.source = PluginSource::UserConfig;
+    let scope = ActivationScope::parse(&scope);
+    let store = ActivationStore::new(&state.home);
+    let root_key = root.to_string_lossy().into_owned();
+    // Read the row the switch replaces before writing it: the undo a failed
+    // start triggers must put back exactly what was there (Go reads prev first).
+    let prev = match store.mcp_stored_row(&current, &root_key, scope) {
+        Ok(prev) => prev,
+        Err(err) => return refuse::activation_refusal(&err),
+    };
+    if let Err(err) = store.set_mcp_enabled(&current, &root_key, scope, enabled) {
+        return refuse::activation_refusal(&err);
     }
-    if let Err(err) =
-        reasonix_config::mcp::upsert_plugin_in_source_for_root(&state.binding, &root, next.clone())
-    {
-        return map_source_error(err);
-    }
-    let applied = if enabled {
-        match state.runtime.as_ref() {
-            Some(runtime) => runtime.activate(&next, true, &root),
-            None => Err(McpRuntimeError::NoRuntime),
-        }
-    } else {
+    if !enabled {
         if let Some(runtime) = state.runtime.as_ref() {
             runtime.disconnect(&name);
         }
-        Ok(McpLive::state("disabled"))
+        return write_json(&EnabledView {
+            name,
+            enabled: Some(false),
+            clear: None,
+            scope: scope.as_str().to_owned(),
+            root: root.to_string_lossy().into_owned(),
+        });
+    }
+    let applied = match state.runtime.as_ref() {
+        Some(runtime) => runtime.activate(&current, true, &root),
+        None => Err(McpRuntimeError::NoRuntime),
     };
     if let Err(err) = applied {
-        let restore = reasonix_config::mcp::upsert_plugin_in_source_for_root(
-            &state.binding,
-            &root,
-            current.clone(),
-        )
-        .err();
-        let mut message = err.message();
-        if let Some(restore) = restore {
-            message.push_str(&format!(
-                "; restoring the previous declaration failed: {restore}"
-            ));
-        }
-        return coded(
-            StatusCode::BAD_GATEWAY,
-            refuse::MCP_ACTIVATION_FAILED,
-            message,
-        );
+        let undo = match prev {
+            Some(prior) => store.set_override(prior).err(),
+            None => store.clear_mcp(&current, &root_key, scope).err(),
+        };
+        let unavailable = format!("the server would not start: {}", err.message());
+        return match undo {
+            Some(undo) => coded(
+                StatusCode::CONFLICT,
+                refuse::MCP_SWITCH_NOT_UNDONE,
+                format!("{unavailable}; the durable switch could not be put back: {undo}"),
+            ),
+            None => coded(StatusCode::CONFLICT, refuse::MCP_UNAVAILABLE, unavailable),
+        };
     }
     write_json(&EnabledView {
         name,
-        enabled: Some(enabled),
+        enabled: Some(true),
         clear: None,
-        scope,
+        scope: scope.as_str().to_owned(),
         root: root.to_string_lossy().into_owned(),
     })
 }
@@ -1415,53 +1421,41 @@ fn clear_override(
     state: &McpRouteState,
     root: &Path,
     name: &str,
-    effective: &[PluginEntry],
+    current: &PluginEntry,
     scope: &str,
 ) -> Response {
     if scope != "project" {
         return refuse::bad_value("scope", &["project"]);
     }
-    let project = effective
-        .iter()
-        .find(|plugin| plugin.name == name && plugin.source.is_project_scoped());
-    let Some(project) = project else {
-        // Nothing local to clear: the declaration is already the inherited one.
-        return write_json(&EnabledView {
-            name: name.to_owned(),
-            enabled: None,
-            clear: Some(false),
-            scope: scope.to_owned(),
-            root: root.to_string_lossy().into_owned(),
-        });
+    // Dropping the project's exception returns the server to whatever the
+    // global layer and its own declaration say; the declaration itself stays.
+    let store = ActivationStore::new(&state.home);
+    if let Err(err) = store.clear_mcp(current, &root.to_string_lossy(), ActivationScope::Project) {
+        return refuse::activation_refusal(&err);
+    }
+    let enabled = match store.mcp_enabled(current, &root.to_string_lossy()) {
+        Ok(enabled) => enabled,
+        Err(err) => return refuse::activation_refusal(&err),
     };
-    let inherited = effective
-        .iter()
-        .find(|plugin| plugin.name == name && !plugin.source.is_project_scoped())
-        .cloned();
-    let Some(inherited) = inherited else {
+    if !enabled {
+        if let Some(runtime) = state.runtime.as_ref() {
+            runtime.disconnect(name);
+        }
+    } else if let Err(err) = state
+        .runtime
+        .as_ref()
+        .map(|runtime| runtime.activate(current, true, root))
+        .unwrap_or_else(|| Err(McpRuntimeError::NoRuntime))
+    {
         return coded(
             StatusCode::CONFLICT,
-            refuse::MCP_OVERRIDE_UNAVAILABLE,
-            "this project is the only declaration; clearing would remove the server, so remove it instead",
+            refuse::MCP_UNAVAILABLE,
+            format!("the server would not start: {}", err.message()),
         );
-    };
-    if let Err(err) = reasonix_config::mcp::remove_plugin_from_effective_source_for_root(
-        &state.binding,
-        root,
-        std::slice::from_ref(project),
-        name,
-    ) {
-        return map_source_error(err);
-    }
-    if let Some(runtime) = state.runtime.as_ref() {
-        runtime.disconnect(name);
-    }
-    if let Some(runtime) = state.runtime.as_ref() {
-        let _ = runtime.activate(&inherited, true, root);
     }
     write_json(&EnabledView {
         name: name.to_owned(),
-        enabled: Some(inherited.auto_start != Some(false)),
+        enabled: Some(enabled),
         clear: Some(true),
         scope: scope.to_owned(),
         root: root.to_string_lossy().into_owned(),

@@ -384,7 +384,7 @@ fn tool_ref(server: &str, raw_name: &str) -> String {
 /// Whether the activation record lets one declaration start (Go `EnabledPlugins`).
 /// An unreadable record falls back to what the declaration declares, never to
 /// `auto_start`, which would re-enable exactly the servers the gate exists for.
-fn starts_when_dialed(store: &ActivationStore, entry: &PluginEntry, root: &str) -> bool {
+pub(crate) fn starts_when_dialed(store: &ActivationStore, entry: &PluginEntry, root: &str) -> bool {
     store
         .mcp_enabled(entry, root)
         .unwrap_or_else(|_| declared_default_on(entry))

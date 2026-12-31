@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use reasonix_ext::mcp::cache::{
     CachedSchema, CachedTool, load_cached_schema_for_spec, save_cached_schema, schema_cache_key,
 };
+use reasonix_serve::boot::reasonix_config::capability_activation::{ActivationScope, ActivationStore};
 use reasonix_serve::boot::reasonix_config::plugin::{PluginEntry, PluginSource};
 use reasonix_serve::mcp_routes::{McpRuntime, McpRuntimeError, spec_from_entry};
 use serde_json::json;
@@ -30,6 +31,16 @@ fn temp_tree(name: &str) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&state).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     (state, workspace)
+}
+
+/// The home root the state directory mirrors (`<home>/.reasonix/state`), so an
+/// activation record written in a test stays out of every other one.
+fn home_of(state: &std::path::Path) -> PathBuf {
+    state
+        .parent()
+        .and_then(|parent| parent.parent())
+        .expect("state mirrors its home")
+        .to_path_buf()
 }
 
 fn user_entry() -> PluginEntry {
@@ -110,7 +121,11 @@ fn a_fresh_install_registers_the_proxy_but_reports_zero_tools() {
 fn disabled_declarations_are_not_published() {
     let (state, root) = temp_tree("disabled");
     let host = Arc::new(McpHostAssembly::new());
-    let store = McpRuntimeStore::new(host.clone(), state);
+    let store = McpRuntimeStore::with_activation(
+        host.clone(),
+        state.clone(),
+        ActivationStore::new(&home_of(&state)),
+    );
     let mut entry = user_entry();
     entry.auto_start = Some(false);
 
@@ -118,6 +133,40 @@ fn disabled_declarations_are_not_published() {
     assert_eq!(live.state, "disabled");
     assert!(host.host().proxy("demo").is_none());
     assert!(store.live("demo").is_none());
+}
+
+/// The durable record governs activation, not the declaration's auto_start: a
+/// row the user enabled starts a declaration that asks to stay off, and a row
+/// the user disabled holds a declaration that asks to start.
+#[test]
+fn the_activation_record_governs_what_a_nonforced_activation_starts() {
+    let (state, root) = temp_tree("record-governs");
+    let host = Arc::new(McpHostAssembly::new());
+    let store = McpRuntimeStore::with_activation(
+        host.clone(),
+        state.clone(),
+        ActivationStore::new(&home_of(&state)),
+    );
+    let mut entry = user_entry();
+    entry.auto_start = Some(false);
+    let activation = ActivationStore::new(&home_of(&state));
+    activation
+        .set_mcp_enabled(&entry, &root.to_string_lossy(), ActivationScope::Global, true)
+        .expect("record the enable");
+
+    let live = store.activate(&entry, false, &root).expect("activation");
+    assert_eq!(live.state, "configured", "the record says on");
+    assert!(host.host().proxy("demo").is_some());
+
+    activation
+        .set_mcp_enabled(&entry, &root.to_string_lossy(), ActivationScope::Global, false)
+        .expect("record the disable");
+    let live = store.activate(&entry, false, &root).expect("activation");
+    assert_eq!(live.state, "disabled", "the record says off");
+    assert!(
+        store.live("demo").is_none(),
+        "the disabled row leaves the published catalogue"
+    );
 }
 
 #[test]

@@ -26,9 +26,11 @@ use reasonix_ext::mcp::toolpin::{
 };
 use reasonix_ext::mcp::types::McpTool;
 
+use reasonix_serve::boot::reasonix_config::capability_activation::ActivationStore;
 use reasonix_serve::boot::reasonix_config::plugin::PluginEntry;
 use reasonix_serve::mcp_routes::{McpLive, McpRuntime, McpRuntimeError, spec_from_entry};
 
+use crate::mcp_dial::starts_when_dialed;
 use crate::mcp_host::McpHostAssembly;
 
 /// One declaration this store published. The watch's cell is the catalog the
@@ -54,6 +56,9 @@ pub struct McpRuntimeStore {
     /// The live dial, when the host has one. Absent, every redial stays the
     /// typed refusal it was; present, a reachable declaration redials for real.
     dial: Option<Arc<crate::mcp_dial::McpDial>>,
+    /// The activation record this store resolves non-forced activations
+    /// against; `new` and `with_dial` take the process home's.
+    activation: ActivationStore,
 }
 
 impl McpRuntimeStore {
@@ -64,6 +69,24 @@ impl McpRuntimeStore {
             generation: AtomicU64::new(1),
             entries: Mutex::new(BTreeMap::new()),
             dial: None,
+            activation: ActivationStore::process(),
+        }
+    }
+
+    /// Pointed at another home: test seams and embeddings that keep the record
+    /// somewhere of their own.
+    pub fn with_activation(
+        host: Arc<McpHostAssembly>,
+        state_dir: PathBuf,
+        activation: ActivationStore,
+    ) -> Self {
+        Self {
+            host,
+            state_dir,
+            generation: AtomicU64::new(1),
+            entries: Mutex::new(BTreeMap::new()),
+            dial: None,
+            activation,
         }
     }
 
@@ -81,6 +104,7 @@ impl McpRuntimeStore {
             generation: AtomicU64::new(1),
             entries: Mutex::new(BTreeMap::new()),
             dial: Some(dial),
+            activation: ActivationStore::process(),
         }
     }
 
@@ -271,7 +295,11 @@ impl McpRuntime for McpRuntimeStore {
         force_enable: bool,
         root: &Path,
     ) -> Result<McpLive, McpRuntimeError> {
-        if !force_enable && entry.auto_start == Some(false) {
+        // The activation record, not the declaration's auto_start, decides what
+        // a non-forced activation starts (Go registers through the same record).
+        if !force_enable
+            && !starts_when_dialed(&self.activation, entry, &root.to_string_lossy())
+        {
             self.disconnect(&entry.name);
             return Ok(McpLive::state("disabled"));
         }
