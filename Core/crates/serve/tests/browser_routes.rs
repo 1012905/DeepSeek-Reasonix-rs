@@ -16,9 +16,9 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::Request;
+use axum::http::Method;
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
-use axum::http::Method;
 use reasonix_agent::sink::Sink;
 use reasonix_config::RootEnv;
 use reasonix_config::paths::DirEnv;
@@ -103,7 +103,9 @@ impl Fake {
                 lock(&self.pages).retain(|(id, _, _)| *id != gone);
                 json!({"success": true})
             }
-            "Target.attachToTarget" => json!({"sessionId": format!("s-{}", text(params, "targetId"))}),
+            "Target.attachToTarget" => {
+                json!({"sessionId": format!("s-{}", text(params, "targetId"))})
+            }
             _ => json!({}),
         }
     }
@@ -154,7 +156,8 @@ impl Endpoint for FakeEndpoint {
         let params = request.get("params").cloned().unwrap_or(Value::Null);
         let result = self.fake.answer(&method, &params);
         lock(&self.fake.calls).push((method, params));
-        let reply = json!({"id": request.get("id").cloned().unwrap_or(Value::Null), "result": result});
+        let reply =
+            json!({"id": request.get("id").cloned().unwrap_or(Value::Null), "result": result});
         lock(&self.fake.outbound)
             .send(serde_json::to_vec(&reply).expect("a fake reply encodes"))
             .map_err(|_| BrowserError::Closed)
@@ -363,7 +366,10 @@ async fn a_runtime_with_no_browser_refuses_by_code() {
     assert_eq!(json["code"], CODE_BROWSER_OPEN_FAILED);
     assert_eq!(json["params"]["cause"], CODE_BROWSER_OPEN_FAILED);
     assert!(
-        json["error"].as_str().unwrap_or_default().contains("no browser"),
+        json["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("no browser"),
         "Go's own sentence: {json}"
     );
 
@@ -375,7 +381,11 @@ async fn a_runtime_with_no_browser_refuses_by_code() {
         false,
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "Go's ErrBrowserUnavailable arm");
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "Go's ErrBrowserUnavailable arm"
+    );
     assert_eq!(json["code"], BROWSER_CLOSE_FAILED);
     assert_eq!(json["params"]["cause"], CODE_BROWSER_NO_SESSION);
 }
@@ -478,7 +488,11 @@ async fn a_bound_runtime_answers_its_tabs_through_the_route() {
     assert_eq!(json[0]["url"], ADMITTED);
     assert_eq!(json[0]["title"], "One");
     assert_eq!(json[0]["active"], true);
-    assert_eq!(json.as_array().expect("a list").len(), 1, "no non-page target is a tab");
+    assert_eq!(
+        json.as_array().expect("a list").len(),
+        1,
+        "no non-page target is a tab"
+    );
 
     let (status, _, opened) = send(
         &surface.app,
@@ -500,7 +514,11 @@ async fn a_bound_runtime_answers_its_tabs_through_the_route() {
         false,
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "Go writes no body: {bytes:?}");
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "Go writes no body: {bytes:?}"
+    );
     assert!(bytes.is_empty());
 
     let (_, _, json) = send(&surface.app, Method::GET, "/browser/tabs", "", false).await;
@@ -553,4 +571,3 @@ async fn a_paired_device_reaches_the_browser_family() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(json["code"], CODE_BROWSER_URL_REFUSED);
 }
-
