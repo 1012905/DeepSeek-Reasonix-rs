@@ -265,6 +265,19 @@ pub const NO_RUNTIME_OPEN: &str = "hub.no_runtime_open";
 pub const SHELL_UNAVAILABLE: &str = "shell.unavailable_over_http";
 pub const PAGE_NOT_BUILT: &str = "page.not_built";
 pub const STREAM_UNSUPPORTED: &str = "stream.unsupported";
+/// `POST /asks/{id}/answer` for an ask id no open question carries (ask.go
+/// `answerAsk`, Go `NotFound`). A late or misdirected answer needs this name to
+/// retry against a fresh snapshot.
+pub const ASK_NOT_FOUND: &str = "ask.not_found";
+/// The answer's epoch no longer matches the broker's (ask.go `answerAsk`, Go
+/// `StatusConflict`): the kernel restarted between the snapshot and the answer.
+pub const ASK_STALE_EPOCH: &str = "ask.stale_epoch";
+/// The operation that asked has ended, so the question closed under the caller
+/// (ask.go `answerAsk`, Go `StatusConflict`).
+pub const ASK_CANCELLED: &str = "ask.cancelled";
+/// The question already settled, and an answer is not revisable (ask.go
+/// `answerAsk`, Go `StatusConflict`).
+pub const ASK_ALREADY_RESOLVED: &str = "ask.already_resolved";
 /// `GET /history/search` with nothing to look for (history_search.go:46). Go
 /// trims the query first, so whitespace-only is the same refusal.
 pub const HISTORY_QUERY_REQUIRED: &str = "history.query_required";

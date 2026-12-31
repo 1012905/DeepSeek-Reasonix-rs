@@ -7,8 +7,6 @@
   "unmounted": [
     "/agent-composition",
     "/agent-presets/import",
-    "/asks",
-    "/asks/:param/answer",
     "/attachments",
     "/attachments/upload",
     "/backups/file/apply",

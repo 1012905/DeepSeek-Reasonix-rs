@@ -114,6 +114,10 @@ pub struct RouterConfig {
     /// answering `market.unreachable`: only the composition root may join the
     /// config's proxy decision to the transport, so no frontend builds one.
     pub market: Option<Arc<dyn crate::market::MarketBrowse>>,
+    /// The operation-scoped question registry (Go `HubOptions.Asks`). `None`
+    /// leaves the `/asks` pair unmounted, as Go's `registerAskRoutes` returned
+    /// on a nil broker.
+    pub asks: Option<Arc<crate::asks::RemoteAskBroker>>,
 }
 
 impl std::fmt::Debug for RouterConfig {
@@ -126,6 +130,7 @@ impl std::fmt::Debug for RouterConfig {
             .field("on_tree_changed", &self.on_tree_changed.is_some())
             .field("extensions_reload", &self.extensions_reload.is_some())
             .field("share", &self.share.is_some())
+            .field("asks", &self.asks.is_some())
             .finish()
     }
 }
@@ -194,6 +199,9 @@ pub(crate) struct RouterState {
     /// The community-registry browse read the `/market/packages` pair answers
     /// from (Go `s.marketBrowse()`), bound by the composition root.
     pub(crate) market: Option<Arc<dyn crate::market::MarketBrowse>>,
+    /// The operation-scoped question registry the `/asks` pair serves (Go
+    /// `Hub.opts.Asks`).
+    pub(crate) asks: Option<Arc<crate::asks::RemoteAskBroker>>,
 }
 
 impl RouterState {
@@ -299,6 +307,7 @@ impl RouterState {
             feedback: cfg.feedback,
             share: cfg.share,
             market: cfg.market.clone(),
+            asks: cfg.asks,
         }
     }
 }
@@ -470,6 +479,11 @@ pub(crate) fn build_router_with_auth(
     // Go's `registerShareRoutes` returns on a nil `Share`: no door, no paths.
     if state.share.is_some() {
         routes = routes.merge(crate::device_share_routes::share_routes());
+    }
+
+    // Go's `registerAskRoutes` returns on a nil `Asks`: no broker, no questions.
+    if state.asks.is_some() {
+        routes = routes.merge(crate::asks::ask_routes());
     }
 
     let routes = routes

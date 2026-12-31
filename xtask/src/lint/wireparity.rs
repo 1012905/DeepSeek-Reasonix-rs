@@ -2894,7 +2894,7 @@ use crate::other::Spec;
         assert_eq!(
             surface_gap(&root(), &Emitter::Route("/device"), "DeviceView"),
             Some(SurfaceGap::RouteRefuses {
-                handler: "Core/crates/serve/src/router.rs:669".to_string()
+                handler: "Core/crates/serve/src/router.rs:683".to_string()
             })
         );
     }
