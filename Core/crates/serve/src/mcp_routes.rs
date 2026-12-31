@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use reasonix_config::capability_activation::{
-    ActivationScope, ActivationStore, declared_default_on, mcp_enabled_from,
+    ActivationError, ActivationScope, ActivationStore, declared_default_on, mcp_enabled_from,
 };
 use reasonix_config::mcp::{InstallPluginError, validate_plugin};
 use reasonix_config::plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
@@ -949,17 +949,6 @@ fn install_blocking(state: &McpRouteState, body: InstallRequest) -> Result<Insta
     if !matches!(scope, "user" | "local" | "project") {
         return Err(refuse::bad_value("scope", &["user", "local", "project"]));
     }
-    if scope == "local" {
-        // Local means "declare globally, switch off everywhere but here". That
-        // switch is the per-project activation store, which this build does
-        // not have; writing a global `auto_start=false` would switch it off
-        // here too, which is the opposite of what the card promised.
-        return Err(coded(
-            StatusCode::NOT_IMPLEMENTED,
-            refuse::MCP_SCOPE_UNAVAILABLE,
-            "this build has no per-project activation store, so a local-only install cannot be represented honestly; choose user or project",
-        ));
-    }
     let source = if scope == "project" {
         PluginSource::ProjectConfig
     } else {
@@ -991,7 +980,9 @@ fn install_blocking(state: &McpRouteState, body: InstallRequest) -> Result<Insta
         }
     };
 
-    if scope == "user" {
+    if scope == "project" {
+        install_project(state, entry.clone(), activation)?;
+    } else {
         let config = load_effective(&state.binding, &state.root);
         reasonix_config::mcp::install_user_plugin_for_root(
             &state.binding,
@@ -1002,8 +993,46 @@ fn install_blocking(state: &McpRouteState, body: InstallRequest) -> Result<Insta
             activation,
         )
         .map_err(map_install_error)?;
+    }
+
+    // The record the install promised: enabled, or for `local` declared
+    // globally but running only here (Go `persistMCPServer` +
+    // `confineMCPToThisProject`). A record that fails rolls the declaration
+    // back: a server present in config but missing from the record resolves by
+    // auto_start, not by the choice just made.
+    let store = ActivationStore::new(&state.home);
+    let root_key = state.root.to_string_lossy().into_owned();
+    let recorded = if scope == "local" {
+        store
+            .set_mcp_enabled(&entry, &root_key, ActivationScope::Global, false)
+            .and_then(|()| store.set_mcp_enabled(&entry, &root_key, ActivationScope::Project, true))
     } else {
-        install_project(state, entry.clone(), activation)?;
+        store.set_mcp_enabled(&entry, &root_key, ActivationScope::Global, true)
+    };
+    if let Err(err) = recorded {
+        let rollback = reasonix_config::mcp::remove_plugin_from_effective_source_for_root(
+            &state.binding,
+            &state.root,
+            std::slice::from_ref(&entry),
+            &entry.name,
+        )
+        .err();
+        let mut message = err.to_string();
+        if let Some(rollback) = rollback {
+            message.push_str(&format!("; rolling the declaration back failed: {rollback}"));
+        }
+        return Err(match err {
+            ActivationError::Unparsed { path, line } => {
+                let reason = refuse::Reason::unparsed_config(&path, &message)
+                    .with_param("line", Value::from(line));
+                refuse_response(StatusCode::CONFLICT, &reason)
+            }
+            _ => coded(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                refuse::ACTIVATION_UNAVAILABLE,
+                message,
+            ),
+        });
     }
 
     let live = outcome

@@ -449,6 +449,16 @@ async fn install_writes_the_user_file_and_activates() {
     assert_eq!(effective[0].source, PluginSource::UserConfig);
     assert_eq!(effective[0].auto_start, Some(true));
     assert_eq!(h.runtime().activations(), vec![("demo".to_owned(), true)]);
+    let entry = effective[0].clone();
+    let row = ActivationStore::new(&h.home)
+        .mcp_stored_row(
+            &entry,
+            &h.workspace.to_string_lossy(),
+            ActivationScope::Global,
+        )
+        .expect("store")
+        .expect("an install records the enable it promised");
+    assert!(row.enabled);
 }
 
 #[tokio::test]
@@ -468,9 +478,13 @@ async fn a_failed_activation_rolls_the_user_config_back() {
     assert!(h.effective().is_empty(), "the entry must be gone");
 }
 
+/// Local once answered a typed 501 because this build had no per-project
+/// activation store to hold the confinement it promises; the store exists now,
+/// so the install writes its two rows and the declaration goes to user config.
 #[tokio::test]
-async fn local_install_is_a_typed_refusal() {
-    let h = harness("install-local");
+async fn a_local_install_declares_globally_and_runs_only_here() {
+    let runtime = Arc::new(FakeRuntime::default());
+    let h = harness_with("install-local", Some(runtime));
     let (status, body) = send(
         h.router.clone(),
         Method::POST,
@@ -478,8 +492,26 @@ async fn local_install_is_a_typed_refusal() {
         Some(json!({ "server": draft("demo", "demo"), "scope": "local" })),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(body["code"], "mcp.scope_unavailable");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "demo");
+
+    let effective = h.effective();
+    assert_eq!(effective.len(), 1);
+    assert_eq!(effective[0].source, PluginSource::UserConfig);
+    assert_eq!(effective[0].auto_start, Some(true));
+    let store = ActivationStore::new(&h.home);
+    let root = h.workspace.to_string_lossy().into_owned();
+    let global = store
+        .mcp_stored_row(&effective[0], &root, ActivationScope::Global)
+        .expect("store")
+        .expect("the global row holds the off");
+    assert!(!global.enabled);
+    let project = store
+        .mcp_stored_row(&effective[0], &root, ActivationScope::Project)
+        .expect("store")
+        .expect("the project row holds the on");
+    assert!(project.enabled);
+    assert!(store.mcp_enabled(&effective[0], &root).expect("resolved"));
 }
 
 #[tokio::test]
