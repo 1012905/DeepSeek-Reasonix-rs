@@ -537,6 +537,88 @@ mod tests {
         assert!(env_file_has_value(&path, "B"));
     }
 
+    /// Slot names no production config declares: the pin is process-global, so a
+    /// borrowed real slot would shadow it for every sibling test in the binary.
+    const PIN_SLOT: &str = "CONFIG020_WIRED_SLOT";
+    const PIN_UNREGISTERED: &str = "CONFIG020_WIRED_UNREGISTERED";
+
+    #[test]
+    fn a_saved_key_resolves_for_a_session_built_after_the_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = store(dir.path());
+        reasonix_platform::envpin::unpin(PIN_SLOT);
+        let (written, applied) = set_credential(&path, PIN_SLOT, "sk-after", None).unwrap();
+        assert!(applied);
+        assert_eq!(written, path);
+        // The readers are the kernel's process-env credential reads (Go
+        // `ResolveCredentialForRoot` os.Getenv): acp_runtime's api_key_env and
+        // the account store's TOKEN_ENV, both read at session build.
+        assert_eq!(std::env::var(PIN_SLOT).ok().as_deref(), Some("sk-after"));
+        reasonix_platform::envpin::unpin(PIN_SLOT);
+        assert!(std::env::var(PIN_SLOT).is_err());
+    }
+
+    #[test]
+    fn a_removed_key_stops_resolving_without_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = store(dir.path());
+        set_credential(&path, PIN_SLOT, "sk-removed", None).unwrap();
+        remove_credential_from_file(&path, PIN_SLOT).unwrap();
+        assert!(std::env::var(PIN_SLOT).is_err());
+        // Go clears unconditionally: a name the store never held still leaves
+        // the environment, so an ambient value cannot outrank the tombstone.
+        reasonix_platform::envpin::pin(PIN_SLOT, "ambient");
+        remove_credential_from_file(&path, PIN_SLOT).unwrap();
+        assert!(std::env::var(PIN_SLOT).is_err());
+    }
+
+    #[test]
+    fn reading_the_store_writes_nothing_to_the_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = store(dir.path());
+        reasonix_platform::envpin::unpin(PIN_SLOT);
+        write_credential_file_lines(&path, &[format!("{PIN_SLOT}=from-disk")]).unwrap();
+        let resolver = crate::credential_resolve::CredentialResolver::new(
+            Some(path.clone()),
+            Path::new("."),
+            None,
+        );
+        let lines = read_credential_file_lines(&path).unwrap();
+        let resolution = resolver.resolve_global_first(PIN_SLOT);
+        assert_eq!(resolution.value, "from-disk", "the load reads the disk");
+        assert_eq!(
+            crate::credential_source::env_file_value(&path, PIN_SLOT).as_deref(),
+            Some("from-disk")
+        );
+        assert!(credential_store_revision(&path).starts_with("sha256:"));
+        assert!(parse_credential_lines(&lines).contains_key(PIN_SLOT));
+        assert!(
+            std::env::var(PIN_SLOT).is_err(),
+            "a load never pins (credentials.go:456 is store-path only)"
+        );
+    }
+
+    #[test]
+    fn the_pin_adds_no_surface_the_child_env_keeps() {
+        reasonix_core::secrets::register_credential_env_keys(&[PIN_SLOT.to_owned()]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = store(dir.path());
+        set_credential(&path, PIN_SLOT, "sk-child", None).unwrap();
+        reasonix_platform::envpin::pin(PIN_UNREGISTERED, "control");
+        let child = reasonix_core::secrets::process_env();
+        let carries = |slot: &str| {
+            child
+                .iter()
+                .any(|item| item.split_once('=').is_some_and(|(key, _)| key == slot))
+        };
+        // The control gives the second assertion teeth: the vector is the live
+        // environment and only the registered name is removed from it.
+        assert!(carries(PIN_UNREGISTERED), "an unregistered name is kept");
+        assert!(!carries(PIN_SLOT), "a pinned name must stay host-side");
+        reasonix_platform::envpin::unpin(PIN_SLOT);
+        reasonix_platform::envpin::unpin(PIN_UNREGISTERED);
+    }
+
     #[test]
     fn the_revision_is_the_content_hash_or_a_sentinel() {
         let dir = tempfile::tempdir().unwrap();
