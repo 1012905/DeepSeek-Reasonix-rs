@@ -649,6 +649,19 @@ mod tests {
     }
 
     #[test]
+    fn the_session_posture_writes_stay_on_the_kernel_mux() {
+        // Go mounts POST /plan, /preset and /effort on the server's own mux
+        // (routes.go:49-52), and names none of them in `hostOnlyRoutes` or on
+        // `hostMux`: each moves a posture of the run rather than the machine
+        // behind the window, so a paired device may drive one exactly as the
+        // window does.
+        for path in ["/plan", "/preset", "/effort"] {
+            assert!(!host_only_route(&Method::POST, path), "{path}");
+            assert!(!window_route(&Method::POST, path), "{path}");
+        }
+    }
+
+    #[test]
     fn matching_judges_structure_not_spelling() {
         // HEAD is the GET it stands for; a wildcard takes one non-empty
         // segment; a longer path is a different route.

@@ -1,16 +1,16 @@
-//! The thirteen machine-config settings panes (Go `serve/persona_settings.go`,
+//! The settings family's fourteen routes (Go `serve/persona_settings.go`,
 //! `ask_timeout_settings.go`, `session_ref_settings.go`,
 //! `progress_watch_settings.go`, `feedback_level_notice.go`,
 //! `changed_settings.go`, `tool_settings.go`, `config_file.go`,
-//! `config_problem.go`, `settings.go:20-35, :121-176` and
-//! `effort_switch.go`): each reads one family of the user config, validates a
-//! small body, and writes it back through the same load-edit-save seam the
-//! boundary panes use. None rebuilds a runtime: every one of these is read
-//! again at its next use, so the write stands on its own — including the
+//! `config_problem.go`, `settings.go:20-35, :121-176`, `plan.go:34-44` and
+//! `effort_switch.go`): a config pane reads one family of the user config,
+//! validates a small body, and writes it back through the same load-edit-save
+//! seam the boundary panes use. None rebuilds a runtime: every one of these is
+//! read again at its next use, so the write stands on its own — including the
 //! repair, which Go follows with a live `rebuildInPlace` (config_file.go:39)
 //! this build does not port.
 //!
-//! `/preset` and `/effort` carry the two session-state verbs of the family:
+//! `/preset`, `/effort` and `/plan` are the family's three session-state verbs:
 //! their write lands on the runtime's turn group, not the file, and the
 //! dispatch resolved which runtime the request rode in on.
 //!
@@ -107,6 +107,7 @@ pub(crate) fn settings_pane_routes() -> Router<RouterState> {
             "/tool-approval-mode",
             post(save_tool_approval_mode).fallback(wrong_method),
         )
+        .route("/plan", post(save_plan_mode).fallback(wrong_method))
         .route("/preset", post(save_preset).fallback(wrong_method))
         .route("/effort", post(save_effort).fallback(wrong_method))
 }
@@ -830,6 +831,34 @@ async fn save_tool_approval_mode(State(state): State<RouterState>, request: Requ
             return save_refusal(refuse::SETTINGS_SAVE_FAILED, &error);
         }
     }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+// ---------------------------------------------------------------------------
+// /plan (Go plan.go:34-44)
+// ---------------------------------------------------------------------------
+
+/// Go bounds this body with nothing (`plan.go:38`); the cap is the family's
+/// seam, and a body over it reads as Go's `badBody` arm.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PlanBody {
+    on: bool,
+}
+
+async fn save_plan_mode(State(state): State<RouterState>, request: Request) -> Response {
+    let ctrl = match session_write_side(&request, &state) {
+        Ok(ctrl) => ctrl,
+        Err(response) => return response,
+    };
+    let body: PlanBody = match read_lenient_bounded(request, PANE_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    // Go SetPlanMode (planlifecycle.go:60-67) moves the plan lifecycle on the
+    // turn group only: no file, no rebuild, so the cache-stable prefix stays
+    // byte-identical and only the next turn's tail carries the marker.
+    ctrl.set_plan_mode(body.on);
     StatusCode::NO_CONTENT.into_response()
 }
 

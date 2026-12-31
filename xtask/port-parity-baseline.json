@@ -34,7 +34,6 @@
     "/mods",
     "/notifications/feedback-reply",
     "/peers/held/:param",
-    "/plan",
     "/plan-decision",
     "/prompt/refine",
     "/providers/check/model",
