@@ -1,9 +1,9 @@
 //! The engine-side identity of a browser input/output failure.
 //!
-//! These are the reasons the transport and the CDP multiplexer can hand back,
-//! before any refusal code exists: the mapping onto `browser.*` codes belongs to
-//! the tool seam (`reasonix-tools::builtin::browser`), not here. A variant is
-//! what a caller branches on; the text beside it is presentation.
+//! These are the reasons the transport and the CDP multiplexer can hand back, and
+//! the two the navigation guard refuses an address with: the mapping onto the wire
+//! `browser.*` codes belongs to the tool seam (`reasonix-tools::builtin::browser`),
+//! not here. A variant is what a caller branches on; the text beside it is presentation.
 
 use thiserror::Error;
 
@@ -48,6 +48,13 @@ pub enum BrowserError {
     /// one rather than a failure.
     #[error("no host browser is attached")]
     NoHost,
+    /// The navigation guard refused the address. `detail` says which arm; the code is
+    /// the identity a caller branches on.
+    #[error("browser refused the URL: {detail}")]
+    UrlRefused { detail: String },
+    /// The address names a file on another machine, refused on its spelling alone.
+    #[error("browser refused a network path: {detail}")]
+    NetworkPath { detail: String },
 }
 
 /// Which leg of a browser start gave up, as the layer that ran it says so.

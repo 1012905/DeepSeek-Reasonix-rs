@@ -7,6 +7,8 @@ pub mod discover;
 pub mod endpoint;
 pub mod engine;
 pub mod fail;
+pub mod localpath;
+pub mod policy;
 pub mod pool;
 pub mod transport;
 
