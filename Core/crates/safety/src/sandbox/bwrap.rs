@@ -4,8 +4,9 @@
 //! Port of Go `internal/safety/sandbox/seatbelt_other.go` and
 //! `bwrap_devices.go`. Everything here builds and unit-tests on every target —
 //! only the platform decision is made at runtime — so the argv a Linux run
-//! ships is reviewable from a host that cannot run it. Nothing installs this
-//! engine: reaching it is a later lane's `Spec::engine` assignment.
+//! ships is reviewable from a host that cannot run it. [`super::default_engine`]
+//! installs it on a Linux host; whether this host confines is the probe's answer,
+//! asked per spec.
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{OsSandbox, Shell, Spec, unavailable_message};
-use reasonix_core::hostwrite;
+use reasonix_core::{filepath, hostwrite};
 
 /// Go `maxBoundDevices` (`bwrap_devices.go:15`): how many nodes a set of globs
 /// may bind, so a broad pattern cannot turn the sandbox's /dev back into the
@@ -403,10 +404,63 @@ pub fn base_args(spec: &Spec, binds: &[String], devices: &[String]) -> Vec<Strin
     for root in binds {
         argv.extend([String::from("--bind"), root.clone(), root.clone()]);
     }
-    // What Go appends after the binds — pinned Git metadata (`:206-236`), the
-    // forbid-read masks (`:250-295`), the denied authority endpoints
-    // (`:195-197`) — this `Spec` names no input for.
+    argv.extend(forbid_read_mounts(&forbid_read_entries(
+        &spec.forbid_read_roots,
+    )));
+    // What Go appends after these — pinned Git metadata (`:206-236`) and the
+    // denied authority endpoints (`:195-197`) — this `Spec` names no input for:
+    // the first needs the Git-metadata walk, the second the host-authority
+    // model, and neither is ported.
     argv
+}
+
+/// Go `bwrapForbidReadArgs`' host half (`seatbelt_other.go:250-273`): each
+/// configured root as the absolute, link-resolved entry the mount namespace
+/// will name, with the ones that do not exist dropped — there are no bytes to
+/// protect, and a missing mount destination fails an otherwise valid sandbox
+/// closed.
+fn forbid_read_entries(roots: &[String]) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    for root in roots {
+        let Ok(abs) = filepath::abs_path(root) else {
+            continue;
+        };
+        let abs = filepath::resolve_links(&abs);
+        let Ok(info) = std::fs::metadata(&abs) else {
+            continue;
+        };
+        out.push((abs, info.is_dir()));
+    }
+    out
+}
+
+/// Go `bwrapForbidReadArgs`' argv half (`seatbelt_other.go:275-295`): bubblewrap
+/// cannot mount a tmpfs on a file, so a directory becomes an empty mount and a
+/// file a read-only `/dev/null`. One entry per path, and a path under a masked
+/// directory is masked by it, so an over-long list costs no extra mount.
+pub fn forbid_read_mounts(entries: &[(String, bool)]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (index, (path, is_dir)) in entries.iter().enumerate() {
+        if entries[..index].iter().any(|(other, _)| other == path) {
+            continue;
+        }
+        let covered = entries
+            .iter()
+            .any(|(parent, parent_dir)| *parent_dir && parent != path && path_within(parent, path));
+        if covered {
+            continue;
+        }
+        if *is_dir {
+            out.extend([String::from("--tmpfs"), path.clone()]);
+        } else {
+            out.extend([
+                String::from("--ro-bind"),
+                String::from("/dev/null"),
+                path.clone(),
+            ]);
+        }
+    }
+    out
 }
 
 /// Go `bwrapTmpMountArgs` (`seatbelt_other.go:238-243`): the session-private

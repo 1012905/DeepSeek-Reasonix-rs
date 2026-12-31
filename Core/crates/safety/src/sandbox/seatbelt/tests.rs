@@ -517,3 +517,38 @@ mod real_probe {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Go's darwin profile denies both operations under each forbid-read root
+/// (`seatbelt_darwin.go:102-110`), after the write allowance, because SBPL takes
+/// the final match: without the write denial a blind overwrite still works.
+#[test]
+fn a_forbid_read_root_denies_reads_and_writes_after_the_write_block() {
+    let dir = created_dir("seatbelt-mask");
+    let roots = strs(&[&dir, &dir, ""]);
+    let resolved = forbid_read_dirs(&roots);
+    assert_eq!(
+        resolved.len(),
+        1,
+        "a repeated spelling and a blank root each cost no rule"
+    );
+    let text = profile(&Spec {
+        write_roots: strs(&[&dir]),
+        forbid_read_roots: roots,
+        ..enforce()
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    let rule = sbpl_string(&resolved[0]);
+    assert!(
+        text.contains(&format!("(deny file-read* (subpath {rule}))"))
+            && text.contains(&format!("(deny file-write* (subpath {rule}))")),
+        "the masked root is denied for both operations: {text}"
+    );
+    assert!(
+        text.find("(deny file-read*")
+            .expect("the read denial is emitted")
+            > text
+                .find("(allow file-write*")
+                .expect("the write block is emitted"),
+        "an earlier write allowance would reopen what the mask denies"
+    );
+}

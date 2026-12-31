@@ -41,6 +41,10 @@ pub struct Spec {
     /// Directories the command may write to. Confinement itself is the OS
     /// backend's job; the spec only carries the roots to it.
     pub write_roots: Vec<String>,
+    /// Paths the confined command may not read (Go `Spec.ForbidReadRoots`):
+    /// a directory is masked with an empty mount, a file with a read-only
+    /// `/dev/null`, so the denial holds in the OS and not only in-process.
+    pub forbid_read_roots: Vec<String>,
     /// Device-node globs the command may reach (Go `Spec.AllowDevices`),
     /// narrowed to real nodes under `/dev` by the backend.
     pub allow_devices: Vec<String>,
@@ -68,6 +72,27 @@ impl Spec {
     /// Whether the spec asks for confinement.
     pub fn enforce(&self) -> bool {
         self.mode == MODE_ENFORCE
+    }
+}
+
+/// The spec decides what one launch may reach, so it has to be printable. The
+/// backend and route objects are opaque trait cells and report only that they
+/// are there; configured environment values stay out because a shell env is
+/// where a user writes a token.
+impl std::fmt::Debug for Spec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Spec")
+            .field("mode", &self.mode)
+            .field("write_roots", &self.write_roots)
+            .field("forbid_read_roots", &self.forbid_read_roots)
+            .field("allow_devices", &self.allow_devices)
+            .field("network", &self.network)
+            .field("egress", &self.egress.as_ref().map(|_| "[route]"))
+            .field("shell_env", &self.shell_env.keys().collect::<Vec<_>>())
+            .field("shell", &self.shell)
+            .field("session_temp", &self.session_temp)
+            .field("engine", &self.engine.as_ref().map(|_| "[os sandbox]"))
+            .finish()
     }
 }
 
@@ -175,6 +200,27 @@ pub fn unavailable_message() -> String {
     )
 }
 
+/// The backend this platform offers, which is Go's per-`GOOS` build-tag
+/// selection (`seatbelt_other.go` on Linux, `seatbelt_darwin.go` on macOS)
+/// read as a value, since a Rust caller holds the spec across threads.
+/// Windows is Go's `seatbelt_windows.go` — the write-restricted token — and
+/// that backend is not ported, so a Windows host is offered none and an
+/// enforcing spec stays refused there rather than running unconfined.
+///
+/// Availability is a separate question and stays with the backend: the
+/// returned engine answers it per spec ([`bwrap::BwrapSandbox::availability`],
+/// [`seatbelt::SeatbeltSandbox::availability`]) and reports the fault, so
+/// handing back an engine never claims a launch will be confined.
+pub fn default_engine() -> Option<Arc<dyn OsSandbox>> {
+    if cfg!(target_os = "linux") {
+        return Some(Arc::new(bwrap::BwrapSandbox::new()));
+    }
+    if cfg!(target_os = "macos") {
+        return Some(Arc::new(seatbelt::SeatbeltSandbox::new()));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +253,45 @@ mod tests {
         let (argv, wrapped) = command(&spec, &sh, "echo hi");
         assert_eq!(argv, sh.argv("echo hi"));
         assert!(!wrapped, "no backend: the caller must fail closed");
+    }
+
+    /// Installing the platform's engine must never turn a refusal into a silent
+    /// unconfined run: `wrapped` is the engine's claim that it confined this
+    /// launch, and the caller fails closed when it is false.
+    #[test]
+    fn the_installed_engine_confines_or_hands_the_launch_back_unwrapped() {
+        let sh = Shell {
+            kind: ShellKind::Bash,
+            path: String::from("/bin/sh"),
+            ..Shell::default()
+        };
+        assert_eq!(
+            default_engine().is_some(),
+            cfg!(any(target_os = "linux", target_os = "macos")),
+            "the resolver offers the backend this platform has, and no other"
+        );
+        let Some(engine) = default_engine() else {
+            return;
+        };
+        let spec = Spec {
+            mode: String::from(MODE_ENFORCE),
+            engine: Some(engine),
+            ..Spec::default()
+        };
+        let (argv, wrapped) = command(&spec, &sh, "true");
+        if wrapped {
+            assert_ne!(
+                argv,
+                sh.argv("true"),
+                "a wrapped launch is not the shell argv"
+            );
+        } else {
+            assert_eq!(
+                argv,
+                sh.argv("true"),
+                "a host that cannot confine says so with the unwrapped argv"
+            );
+        }
     }
 
     #[test]

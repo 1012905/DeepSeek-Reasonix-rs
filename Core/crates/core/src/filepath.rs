@@ -28,8 +28,8 @@ pub fn is_path_separator(b: u8) -> bool {
 
 /// Go `filepath.VolumeNameLen`: drive letter or UNC prefix length. POSIX
 /// names carry no volume, so the Windows forms are compile-time dead there.
-/// Device prefixes (`\\?\`, `\\.\`, `\??\`) are not modelled; the credential
-/// boundary strips an extended-path prefix before a home reaches this module.
+/// Device prefixes (`\\?\`, `\\.\`, `\??\`) are not modelled; [`resolve_links`]
+/// strips one before a canonical path reaches the functions here.
 pub fn volume_name_len(path: &str) -> usize {
     if cfg!(unix) {
         return 0;
@@ -201,6 +201,30 @@ pub fn abs_path(path: &str) -> std::io::Result<String> {
     }
     let wd = std::env::current_dir()?;
     Ok(join(&[&wd.to_string_lossy(), path]))
+}
+
+/// Go `filepath.EvalSymlinks`, keeping the raw spelling when resolution fails.
+/// The Win32 call artifact is stripped: an extended path names no route an OS
+/// sandbox recognises, and it never equals the stored spelling of the same tree.
+pub fn resolve_links(raw: &str) -> String {
+    match std::fs::canonicalize(raw) {
+        Ok(real) => strip_extended_prefix(&real.to_string_lossy()),
+        Err(_) => raw.to_owned(),
+    }
+}
+
+/// The extended-path prefixes [`resolve_links`] can answer with: a UNC root
+/// keeps its `\\host\share` spelling, a device root loses the prefix entirely.
+pub fn strip_extended_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    for prefix in [r"\\?\", r"\\.\", r"\??\"] {
+        if let Some(rest) = path.strip_prefix(prefix) {
+            return rest.to_owned();
+        }
+    }
+    path.to_owned()
 }
 
 /// Go `filepath.Join`: empty elements dropped, result cleaned, nothing at all

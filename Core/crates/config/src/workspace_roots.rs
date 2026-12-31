@@ -23,19 +23,10 @@ use crate::workspace_grants::append_missing;
 
 /// Canonicalize's `\\?\`-prefixed answer is the Win32 file namespace, not a
 /// distinct location: a drive survives as `C:\`, a UNC share as `\\host\share`
-/// (core credpaths resolve_links). The grant store's fingerprint normalizes
+/// (core `filepath::resolve_links`). The grant store's fingerprint normalizes
 /// its own input, so this machine strips the resolved spellings it produces.
-fn strip_extended_prefix(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{rest}"));
-    }
-    for prefix in [r"\\?\", r"\\.\", r"\??\"] {
-        if let Some(rest) = text.strip_prefix(prefix) {
-            return PathBuf::from(rest);
-        }
-    }
-    PathBuf::from(text.into_owned())
+fn resolved_root(real: std::path::PathBuf) -> String {
+    reasonix_core::filepath::strip_extended_prefix(&real.to_string_lossy())
 }
 
 /// The folder under the Reasonix home that holds installed skills
@@ -149,19 +140,42 @@ pub fn vet_extra_root(
 /// widens nothing rather than failing the boot.
 pub fn session_allow_write_roots(config: &Config, roots: &RootEnv, primary: &str) -> Vec<String> {
     let mut write_roots = config.sandbox.allow_write.clone();
+    let granted = granted_roots(config, roots, primary);
+    write_roots = append_missing(&write_roots, &granted.non_absolute);
+    append_missing(&write_roots, &granted.vetted)
+}
+
+/// The write roots one live session's confined command may reach (Go
+/// `Config.WriteRootsForRoot`): the resolved workspace root and the
+/// `[sandbox] allow_write` entries, plus this workspace's saved grant. The OS
+/// sandbox binds these and nothing else, so a root missing here is a read-only
+/// path inside the namespaces even though the file tools may write it.
+pub fn session_write_roots(config: &Config, roots: &RootEnv, primary: &str) -> Vec<String> {
+    let mut write_roots = write_roots_before_extras(config, primary);
+    let granted = granted_roots(config, roots, primary);
+    write_roots = append_missing(&write_roots, &granted.non_absolute);
+    append_missing(&write_roots, &granted.vetted)
+}
+
+/// The workspace's saved grant as one load, vetted: an empty home or a blank
+/// primary has nothing stored, and an unreadable record widens nothing (Go
+/// `projectScope.extraRoots`, filled by `applyWorkspaceGrants`).
+fn granted_roots(config: &Config, roots: &RootEnv, primary: &str) -> VettedExtraRoots {
+    let empty = || VettedExtraRoots {
+        vetted: Vec::new(),
+        non_absolute: Vec::new(),
+    };
     let home = roots.dir(RootId::Home);
     if home.as_os_str().is_empty() || primary.trim().is_empty() {
-        return write_roots;
+        return empty();
     }
     let Ok(grant) = ProjectGrantStore::new(&home).grant(primary) else {
-        return write_roots;
+        return empty();
     };
     if grant.allow_write.is_empty() {
-        return write_roots;
+        return empty();
     }
-    let loaded = vetted_extra_roots(config, roots, primary, &grant.allow_write);
-    write_roots = append_missing(&write_roots, &loaded.non_absolute);
-    append_missing(&write_roots, &loaded.vetted)
+    vetted_extra_roots(config, roots, primary, &grant.allow_write)
 }
 
 /// Whether anything may be read through a granted folder: everything the
@@ -290,7 +304,7 @@ pub fn forbidden_roots_for_root(config: &Config, roots: &RootEnv, root: &str) ->
         return base;
     }
     let credential_path = match std::fs::canonicalize(&credential_path) {
-        Ok(real) => strip_extended_prefix(real).to_string_lossy().into_owned(),
+        Ok(real) => resolved_root(real),
         Err(_) => credential_path,
     };
     append_unique_resolved(base, &[credential_path])
@@ -368,7 +382,7 @@ fn vet_root(
         return refuse(WorkspaceRootRefusal::NotDirectory);
     }
     let real = match std::fs::canonicalize(clean_path(Path::new(dir))) {
-        Ok(real) => strip_extended_prefix(real).to_string_lossy().into_owned(),
+        Ok(real) => resolved_root(real),
         Err(_) => return refuse(WorkspaceRootRefusal::NotDirectory),
     };
     let Ok(info) = std::fs::metadata(&real) else {
@@ -412,7 +426,7 @@ fn root_key(path: &Path) -> String {
         p = absolute_of(&p);
     }
     if let Ok(real) = std::fs::canonicalize(&p) {
-        p = strip_extended_prefix(real);
+        p = PathBuf::from(resolved_root(real));
     }
     let text = p.to_string_lossy().into_owned();
     if cfg!(windows) || cfg!(target_os = "macos") {
@@ -480,9 +494,7 @@ fn resolve_through_existing(p: &str) -> String {
             } else {
                 real.join(&rest)
             };
-            return strip_extended_prefix(resolved)
-                .to_string_lossy()
-                .into_owned();
+            return resolved_root(resolved);
         }
         match dir.parent() {
             Some(parent) if !parent.as_os_str().is_empty() && parent != dir => {
@@ -709,7 +721,7 @@ mod tests {
     fn extra_folder() -> (TempDir, String) {
         let dir = Builder::new().prefix("extra-").tempdir_in(".").unwrap();
         let real = match std::fs::canonicalize(dir.path()) {
-            Ok(real) => strip_extended_prefix(real).to_string_lossy().into_owned(),
+            Ok(real) => resolved_root(real),
             Err(_) => dir.path().to_string_lossy().into_owned(),
         };
         (dir, real)

@@ -26,6 +26,7 @@ use crate::tree::{self, TreeInputs};
 use crate::turns::TurnController;
 use crate::workspacelist;
 
+pub(crate) mod bash_spec;
 pub(crate) mod ext_bind;
 pub mod flags;
 pub mod history;
@@ -33,6 +34,7 @@ pub(crate) mod mcp_bind;
 pub mod open;
 mod shell_pin;
 
+pub use self::bash_spec::{BashSpecFacts, declared_bash_spec};
 pub(crate) use self::ext_bind::{extension_runtime_host, mount_extension_runtimes};
 pub(crate) use self::mcp_bind::mcp_execution_authority;
 pub use self::open::{

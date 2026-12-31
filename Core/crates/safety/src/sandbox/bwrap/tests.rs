@@ -309,6 +309,16 @@ fn bind_grants(bound: &str, root: &str) -> bool {
     bound == root || path_within(bound, root)
 }
 
+/// Where `path` is a mount's destination: the index of the flag that put it
+/// there, so an order claim compares two positions instead of two strings.
+fn mount_naming(argv: &[String], path: &str) -> Option<usize> {
+    (0..argv.len()).find(|&i| match argv[i].as_str() {
+        "--tmpfs" => argv.get(i + 1).map(String::as_str) == Some(path),
+        "--bind" | "--ro-bind" | "--dev-bind" => argv.get(i + 2).map(String::as_str) == Some(path),
+        _ => false,
+    })
+}
+
 #[test]
 fn write_binds_drop_missing_roots_and_the_replaced_tmp() {
     let existing = created_dir("bind");
@@ -912,4 +922,104 @@ mod real_probe {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// The mask list Go's `bwrapForbidReadArgs` builds after the write binds: a
+/// directory is replaced by an empty mount, a file by a read-only `/dev/null`,
+/// a path under a masked directory rides that mount, and a repeated spelling
+/// costs one mount.
+#[test]
+fn a_masked_directory_is_an_empty_mount_and_a_masked_file_is_dev_null() {
+    let entries = vec![
+        (String::from("/secrets"), true),
+        (String::from("/home/u/.gitconfig"), false),
+        (String::from("/secrets/inner"), true),
+        (String::from("/secrets"), true),
+    ];
+    assert_eq!(
+        forbid_read_mounts(&entries),
+        strs(&[
+            "--tmpfs",
+            "/secrets",
+            "--ro-bind",
+            "/dev/null",
+            "/home/u/.gitconfig",
+        ]),
+        "the nested and repeated spellings mount nothing of their own"
+    );
+}
+
+/// The order is the security claim: a mask mounted before a writable bind is
+/// re-exposed by it, so Go appends the masks after every bind.
+#[test]
+fn the_masks_are_mounted_after_every_write_bind() {
+    let spec = Spec {
+        forbid_read_roots: strs(&["/secrets"]),
+        ..enforce()
+    };
+    let built = base_args(
+        &spec,
+        &strs(&["/ws"]),
+        &strs(&["--dev-bind", "/dev/dri", "/dev/dri"]),
+    );
+    let masked = mount_naming(&built, "/secrets").expect("the configured root is masked");
+    let bound = mount_naming(&built, "/ws").expect("the write root binds");
+    assert!(
+        masked > bound,
+        "a mask a later bind could re-expose protects nothing"
+    );
+}
+
+/// The host half, asserted where a filesystem is: an existing directory masks
+/// as a directory and an existing file as a file, a name that does not exist
+/// masks nothing (passing it would fail the whole sandbox closed), and a path
+/// under a masked directory rides that mount instead of costing its own.
+#[test]
+fn the_configured_read_denials_ride_the_shipped_argv() {
+    let hidden = created_dir("mask");
+    let dir = std::path::Path::new(&hidden)
+        .join("vault")
+        .to_string_lossy()
+        .into_owned();
+    std::fs::create_dir_all(&dir).expect("the fixture directory is created");
+    let other = created_dir("maskfile");
+    let file = std::path::Path::new(&other)
+        .join("credentials")
+        .to_string_lossy()
+        .into_owned();
+    std::fs::write(&file, b"secret").expect("the fixture file is written");
+    let nested = format!("{dir}/inner");
+    let gone = "/definitely/not/here/reasonix-bwrap";
+    let spec = Spec {
+        forbid_read_roots: strs(&[&dir, &file, &nested, gone]),
+        ..enforce()
+    };
+    let argv = wrap("/usr/bin/bwrap", &spec, &sh(), "cat secret");
+    let entries = forbid_read_entries(&spec.forbid_read_roots);
+    let _ = std::fs::remove_dir_all(&hidden);
+    let _ = std::fs::remove_dir_all(&other);
+
+    let (dir_path, dir_is_dir) = &entries[0];
+    assert!(
+        *dir_is_dir,
+        "the directory is the entry the argv mounts over"
+    );
+    let at = mount_naming(&argv, dir_path).expect("the masked directory is mounted empty");
+    assert_eq!(argv[at], "--tmpfs");
+    let (file_path, file_is_dir) = &entries[1];
+    assert!(!file_is_dir, "the credential file is a file, not a tree");
+    let at = mount_naming(&argv, file_path).expect("the masked file is replaced");
+    assert_eq!(
+        (argv[at].as_str(), argv[at + 1].as_str()),
+        ("--ro-bind", "/dev/null")
+    );
+    assert_eq!(
+        entries.len(),
+        2,
+        "the name with no bytes behind it and the path under a mounted tree add no mount"
+    );
+    assert!(
+        mount_naming(&argv, &nested).is_none(),
+        "a path under a masked directory is not mounted a second time"
+    );
 }

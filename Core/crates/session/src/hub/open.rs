@@ -124,6 +124,10 @@ pub struct RuntimeSpec {
     /// The stored `[tools.shell]` pin (Go boot's `ShellDiscovery` facts).
     /// `None` keeps the bash tool on lazy host detection.
     pub shell_pin: Option<reasonix_tools::wiring::ShellPin>,
+    /// The `[sandbox]` projection the shell tool launches under (Go
+    /// `resolveToolEnvironment`'s spec). The zero value confines nothing, so a
+    /// host that declares no sandbox keeps the pre-projection behavior.
+    pub bash_spec: reasonix_safety::sandbox::Spec,
     /// `[sandbox] allow_write` roots the session-data guard honors as the
     /// sanctioned escape hatch (Go `cfg.AllowWriteRoots()`).
     pub allow_write_roots: Vec<String>,
@@ -197,6 +201,7 @@ impl Default for RuntimeSpec {
             context_window: 0,
             compact_ratio: 0.0,
             shell_pin: None,
+            bash_spec: reasonix_safety::sandbox::Spec::default(),
             allow_write_roots: Vec::new(),
             external_tools: Vec::new(),
             mcp_bindings: Vec::new(),
@@ -439,6 +444,7 @@ impl Hub {
             spec.changed_files_protected,
             spec.bash_timeout,
             spec.shell_pin.clone(),
+            spec.bash_spec.clone(),
             &spec.mcp_bindings,
             &spec.mcp_dispatch,
             &spec.external_tools,
@@ -810,6 +816,7 @@ fn open_registry(
     protect_views: bool,
     bash_timeout: Duration,
     shell_pin: Option<reasonix_tools::wiring::ShellPin>,
+    bash_spec: reasonix_safety::sandbox::Spec,
     mcp_bindings: &[reasonix_tools::wiring::McpServerBinding],
     mcp_dispatch: &crate::seams::McpDispatchPort,
     external_tools: &[ExternalToolDescriptor],
@@ -835,6 +842,7 @@ fn open_registry(
         session_guard: Some(guard),
         bash_timeout,
         shell_pin,
+        bash_spec,
         delegation_runner: Some(delegation.clone()),
         subagent_store: Some(delegation),
         web_host: web.host.clone(),
