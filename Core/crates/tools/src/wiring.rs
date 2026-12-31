@@ -360,7 +360,9 @@ pub struct WireEnv {
     /// detection answering.
     pub shell_pin: Option<ShellPin>,
     /// The `[sandbox]` projection the assembled bash tool launches under (Go
-    /// `resolveToolEnvironment`'s spec). The zero value confines nothing.
+    /// `resolveToolEnvironment`'s spec). A host builds it through
+    /// `reasonix_session::hub::declared_bash_spec`, which is where the sandbox
+    /// types may be named; the zero value confines nothing.
     pub bash_spec: Spec,
     /// Execution authority the host applies to every MCP adapter (permission,
     /// sandbox and safety gates, Go `bindMCPRuntime`). Applied at assembly,

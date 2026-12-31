@@ -554,6 +554,60 @@ fn a_configured_non_zero_timeout_wins_over_the_host_cap() {
     assert_eq!(tool.timeout, Duration::from_secs(45));
 }
 
+/// The launch spec crosses the assembly walk in one step: the builtin batch
+/// copies `WireEnv.bash_spec` onto the card instead of composing a second
+/// confinement answer, so the roots and the mode a host projected are what the
+/// tool hands the OS backend (HOST-103).
+#[test]
+fn the_declared_launch_spec_lands_on_the_assembled_card() {
+    let declared = reasonix_safety::sandbox::Spec {
+        mode: reasonix_safety::sandbox::MODE_ENFORCE.to_owned(),
+        write_roots: vec![String::from("/srv/project")],
+        forbid_read_roots: vec![String::from("/home/user/.ssh")],
+        allow_devices: vec![String::from("/dev/tty")],
+        network: false,
+        ..reasonix_safety::sandbox::Spec::default()
+    };
+    let env = WireEnv {
+        bash_spec: declared.clone(),
+        ..env()
+    };
+    let registry = assemble_registry_with_env(&env);
+    let bash = registry.get("bash").expect("bash registered");
+    let tool = bash
+        .as_any()
+        .downcast_ref::<builtin::BashTool>()
+        .expect("the bash card is the concrete tool");
+    assert!(tool.spec.enforce(), "the declared mode reached the card");
+    assert_eq!(tool.spec.write_roots, declared.write_roots);
+    assert_eq!(tool.spec.forbid_read_roots, declared.forbid_read_roots);
+    assert_eq!(tool.spec.allow_devices, declared.allow_devices);
+    assert!(!tool.spec.network);
+}
+
+/// The other arm of the same seam: an environment that declares no sandbox
+/// assembles the card it assembled before the projection existed. A host that
+/// never projects one must not gain confinement it did not ask for.
+#[test]
+fn an_env_that_declares_no_sandbox_assembles_an_unconfining_card() {
+    let registry = assemble_registry_with_env(&WireEnv::default());
+    let bash = registry.get("bash").expect("bash registered");
+    let tool = bash
+        .as_any()
+        .downcast_ref::<builtin::BashTool>()
+        .expect("the bash card is the concrete tool");
+    assert!(
+        !tool.spec.enforce(),
+        "the zero spec never asks for enforcement: {:?}",
+        tool.spec
+    );
+    assert!(
+        tool.spec.engine.is_none() && tool.spec.write_roots.is_empty(),
+        "an undeclared sandbox binds nothing: {:?}",
+        tool.spec.write_roots
+    );
+}
+
 #[test]
 fn configured_mcp_server_tools_land_in_the_assembled_registry() {
     // The two production constructors merge the ext tool set after the built-in

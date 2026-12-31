@@ -953,16 +953,21 @@ fn a_masked_directory_is_an_empty_mount_and_a_masked_file_is_dev_null() {
 /// re-exposed by it, so Go appends the masks after every bind.
 #[test]
 fn the_masks_are_mounted_after_every_write_bind() {
+    // A name with no bytes behind it is dropped before the argv is built, so the
+    // mask this order protects has to be a directory the host actually has.
+    let hidden = created_dir("maskorder");
     let spec = Spec {
-        forbid_read_roots: strs(&["/secrets"]),
+        forbid_read_roots: strs(&[&hidden]),
         ..enforce()
     };
+    let entries = forbid_read_entries(&spec.forbid_read_roots);
     let built = base_args(
         &spec,
         &strs(&["/ws"]),
         &strs(&["--dev-bind", "/dev/dri", "/dev/dri"]),
     );
-    let masked = mount_naming(&built, "/secrets").expect("the configured root is masked");
+    let _ = std::fs::remove_dir_all(&hidden);
+    let masked = mount_naming(&built, &entries[0].0).expect("the configured root is masked");
     let bound = mount_naming(&built, "/ws").expect("the write root binds");
     assert!(
         masked > bound,

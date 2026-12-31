@@ -18,8 +18,9 @@ use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 use reasonix_tools::builtin::BashTool;
 
 /// The config file a CLI boot loads: a usable provider, plus the `[tools.shell]`
-/// declaration under test when one is given.
-fn seed_home(home: &Path, shell_path: Option<&str>) {
+/// and `[sandbox]` declarations under test, the latter as a raw TOML fragment
+/// because a launch projection reads sections this file's pin rows do not.
+fn seed_home_with(home: &Path, shell_path: Option<&str>, extra: &str) {
     std::fs::create_dir_all(home).expect("home");
     let mut text = String::from(
         "default_model = \"vendor/m\"\n\n[[providers]]\nname = \"vendor\"\nkind = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"\napi_key = \"sk-stored\"\ncontext_window = 128000\n",
@@ -30,6 +31,7 @@ fn seed_home(home: &Path, shell_path: Option<&str>) {
             "\n[tools.shell]\nprefer = \"bash\"\npath = \"{escaped}\"\n"
         ));
     }
+    text.push_str(extra);
     std::fs::write(home.join("config.toml"), text).expect("config");
 }
 
@@ -41,13 +43,17 @@ struct Scratch {
 
 impl Scratch {
     fn new(dir: &Path, shell_path: Option<&str>) -> Self {
+        Self::seeded(dir, shell_path, "")
+    }
+
+    fn seeded(dir: &Path, shell_path: Option<&str>, extra: &str) -> Self {
         let home = dir.join("home");
         let workspace = dir.join("ws");
         let state_root = dir.join("state");
         for path in [&home, &workspace, &state_root] {
             std::fs::create_dir_all(path).expect("scratch dir");
         }
-        seed_home(&home, shell_path);
+        seed_home_with(&home, shell_path, extra);
         Self {
             workspace,
             root_env: RootEnv::for_home(&home.to_string_lossy()),
@@ -166,5 +172,125 @@ fn a_cli_runtime_without_a_pin_leaves_bash_on_lazy_detection() {
         tool.shell.is_none(),
         "an undeclared pin must not bind an interpreter: {:?}",
         tool.shell
+    );
+}
+
+/// The `[sandbox]` section a one-shot boot reads, written so the enforced mode
+/// answers on every platform: `[sandbox] bash` decides on macOS and Linux, and
+/// `windows_integrity` is the Windows arm of the same normalization.
+fn sandbox_toml(extra_write: &Path, denied_read: &Path) -> String {
+    let quote = |path: &Path| path.to_string_lossy().replace('\\', "\\\\");
+    format!(
+        "\n[sandbox]\nbash = \"enforce\"\nwindows_integrity = true\nnetwork = false\nallow_devices = [\"/dev/null\"]\nallow_write = [\"{}\"]\nforbid_read = [\"{}\"]\n\n[tools.shell.env]\nREASONIX_L7_PROBE = \"projected\"\n",
+        quote(extra_write),
+        quote(denied_read)
+    )
+}
+
+fn scratch_with_sandbox(dir: &Path) -> (Scratch, PathBuf, PathBuf) {
+    let extra_write = dir.join("granted");
+    let denied_read = dir.join("vault");
+    for path in [&extra_write, &denied_read] {
+        std::fs::create_dir_all(path).expect("declared root");
+    }
+    let scratch = Scratch::seeded(dir, None, &sandbox_toml(&extra_write, &denied_read));
+    (scratch, extra_write, denied_read)
+}
+
+/// The stored confinement crosses the boot spec, the hub open, and the assembly
+/// walk onto the card a turn actually runs (Go `resolveToolEnvironment`'s spec,
+/// handed to `builtin.ConfineBash`). This is the projection the row's first two
+/// items say was missing: no production path assigned an engine or a mode, so
+/// every command ran unwrapped on a host that can wrap it.
+#[test]
+fn the_declared_sandbox_reaches_the_card_the_cli_runtime_executes() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let (scratch, extra_write, denied_read) = scratch_with_sandbox(tmp.path());
+    let (_hub, tool) = executed_bash(&scratch);
+
+    assert_eq!(
+        tool.spec.mode, "enforce",
+        "the normalized mode reaches the card verbatim"
+    );
+    assert!(!tool.spec.network, "[sandbox] network = false shuts egress");
+    assert_eq!(
+        tool.spec.allow_devices,
+        vec![String::from("/dev/null")],
+        "the device list is carried, and narrowed by the backend that binds it"
+    );
+    assert!(
+        tool.spec
+            .write_roots
+            .iter()
+            .any(|root| root.ends_with("granted")),
+        "an allow_write entry is a bindable root: {:?}",
+        tool.spec.write_roots
+    );
+    assert!(
+        tool.spec
+            .write_roots
+            .iter()
+            .any(|root| root.ends_with("ws")),
+        "the session's own workspace is always a write root: {:?}",
+        tool.spec.write_roots
+    );
+    assert!(
+        tool.spec
+            .forbid_read_roots
+            .iter()
+            .any(|root| root.ends_with("vault")),
+        "a declared forbid_read entry joins the denied set: {:?}",
+        tool.spec.forbid_read_roots
+    );
+    assert_eq!(
+        tool.spec
+            .shell_env
+            .get("REASONIX_L7_PROBE")
+            .map(String::as_str),
+        Some("projected"),
+        "[tools.shell.env] reaches the launch environment"
+    );
+    assert_eq!(
+        tool.spec.engine.is_some(),
+        cfg!(any(target_os = "linux", target_os = "macos")),
+        "the card carries the backend this platform has, and no other"
+    );
+    assert!(
+        !extra_write.as_os_str().is_empty() && !denied_read.as_os_str().is_empty(),
+        "the fixture declares both roots"
+    );
+}
+
+/// The fail-closed half, checked by running the card: where no OS backend exists
+/// to wrap a launch, an enforcing spec refuses it and the command never starts.
+/// The row's invariant is that installing the engine cannot turn this into a
+/// silent unconfined run.
+#[test]
+fn an_enforcing_card_refuses_the_launch_where_nothing_can_wrap_it() {
+    use reasonix_tools::abi::Tool;
+
+    let tmp = tempfile::tempdir().expect("scratch");
+    let (scratch, _extra, _denied) = scratch_with_sandbox(tmp.path());
+    let (_hub, tool) = executed_bash(&scratch);
+    if tool.spec.engine.is_some() {
+        // This host has a backend: the launch is either confined or refused by
+        // it, and neither outcome is the one this test decides.
+        return;
+    }
+    let outcome = tool.execute(
+        &reasonix_session::hub::CallContext::new(),
+        &serde_json::json!({"command": "echo reasonix-l7-probe"}),
+    );
+    let text = match outcome {
+        Ok(output) => output,
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        text.contains("refusing to run unconfined"),
+        "an enforcing spec with no backend must be refused, not run: {text}"
+    );
+    assert!(
+        !text.contains("reasonix-l7-probe"),
+        "the refused command reached a process: {text}"
     );
 }

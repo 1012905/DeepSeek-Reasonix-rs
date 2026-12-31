@@ -903,6 +903,26 @@ mod tests {
             session_allow_write_roots(&config, &f.binding, "").is_empty(),
             "no workspace means no grant to read"
         );
+        // The confinement composition reads the same grant: a folder granted for
+        // writing is bindable inside the namespaces too, beside the session root
+        // the guard's list never carries.
+        let confined = session_write_roots(&config, &f.binding, &f.primary);
+        assert!(
+            confined.contains(&real),
+            "the persisted grant binds nothing inside the sandbox"
+        );
+        assert!(
+            confined
+                .iter()
+                .any(|root| root.ends_with("relative-elsewhere")),
+            "a stored entry without a volume joins the confined write roots: {confined:?}"
+        );
+        assert!(
+            confined
+                .iter()
+                .any(|root| same_path(Path::new(root), Path::new(&f.primary))),
+            "the session root is always writable: {confined:?}"
+        );
 
         std::fs::remove_dir_all(&real).unwrap();
         let moved =
@@ -910,6 +930,11 @@ mod tests {
         assert!(
             !moved.contains(&real),
             "a stored root that stopped resolving to itself widens nothing"
+        );
+        assert!(
+            !session_write_roots(&load(&f.binding, &f.primary), &f.binding, &f.primary)
+                .contains(&real),
+            "a grant that stopped resolving binds nothing inside the sandbox either"
         );
     }
 
