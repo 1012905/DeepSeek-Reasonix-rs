@@ -389,6 +389,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/mcp/follow",
     },
+    CensusEntry {
+        family: "mcp",
+        methods: &["GET"],
+        path: "/capability-scope",
+    },
     // catalog.go:106 and :192 and serve/skill_remove.go:14, registered at
     // routes.go:100-103 — the update pair rides the same family.
     CensusEntry {
@@ -1619,7 +1624,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: forty-four families, two hundred
-        // seventy-two mounted templates, each number the sum of the vec below.
+        // seventy-three mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1638,7 +1643,7 @@ mod tests {
                 ("jobs", 2),
                 ("machine", 9),
                 ("market", 2),
-                ("mcp", 11),
+                ("mcp", 12),
                 ("memory", 10),
                 ("network", 2),
                 ("peers", 2),

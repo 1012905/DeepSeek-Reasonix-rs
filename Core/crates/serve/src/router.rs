@@ -1100,6 +1100,13 @@ pub(crate) fn runtime_routes(
         home: home.clone(),
         ctrl: ctrl.clone(),
     };
+    let mcp_target = crate::mcp_routes::McpRouteState::new(
+        mcp,
+        PathBuf::from(&runtime.root),
+        binding.clone(),
+        home.clone(),
+        files_target.workspaces.clone(),
+    );
     crate::eventstream::events_routes(bc.clone(), ctrl.clone())
         .merge(sessions_routes(
             hub.clone(),
@@ -1178,18 +1185,11 @@ pub(crate) fn runtime_routes(
         ))
         .merge(crate::wirelog::surface_routes(wire, ctrl))
         .merge(crate::skill_routes::skill_routes(
-            home,
+            home.clone(),
             runtime.root.clone(),
             binding.clone(),
         ))
-        .merge(crate::mcp_routes::mcp_routes(
-            crate::mcp_routes::McpRouteState {
-                runtime: mcp,
-                root: PathBuf::from(&runtime.root),
-                binding,
-                state_dir: reasonix_config::reasonix_state_dir(),
-            },
-        ))
+        .merge(crate::mcp_routes::mcp_routes(mcp_target))
         // The terminals family rides the pane mux (Go `routes.go:26
         // registerWorkbenchRoutes`), not the hub mux; its shells start in this
         // runtime's workspace folder.

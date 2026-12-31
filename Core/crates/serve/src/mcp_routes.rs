@@ -37,8 +37,13 @@ use reasonix_ext::mcp::naming::normalize_name;
 use reasonix_ext::mcp::projection::literal_secret_risks;
 use reasonix_ext::mcp::toolpin::{HeldTool, tool_pins_follow, tool_pins_path};
 
+use reasonix_session::capability_scope::{
+    CapabilityScope, controller_scope, describe_scopes, identity_at, scope_listing,
+};
+
 use crate::refuse::{self, Reason, refuse_response};
 use crate::router::write_json;
+use crate::workspace_list::{WorkspaceListContext, workspaces};
 
 // ---------------------------------------------------------------------------
 // The live seam.
@@ -230,6 +235,31 @@ pub(crate) struct McpRouteState {
     pub(crate) root: PathBuf,
     pub(crate) binding: RootEnv,
     pub(crate) state_dir: PathBuf,
+    /// Where the activation store that counts a project's own overrides lives.
+    pub(crate) home: PathBuf,
+    /// The remembered folders, so `?all` answers the same picker the tree lists.
+    pub(crate) workspaces: WorkspaceListContext,
+}
+
+impl McpRouteState {
+    /// Binds the family to one runtime: the open folder, the binding its catalog
+    /// is written under, and the home plus remembered list the scope bar reads.
+    pub(crate) fn new(
+        runtime: Option<Arc<dyn McpRuntime>>,
+        root: PathBuf,
+        binding: RootEnv,
+        home: PathBuf,
+        workspaces: WorkspaceListContext,
+    ) -> Self {
+        Self {
+            runtime,
+            root,
+            binding,
+            state_dir: reasonix_config::reasonix_state_dir(),
+            home,
+            workspaces,
+        }
+    }
 }
 
 /// Mounts the family under one runtime. The caller merges it into the
@@ -248,6 +278,10 @@ pub(crate) fn mcp_routes(state: McpRouteState) -> Router {
         .route("/mcp/enabled", post(enabled).fallback(wrong_method))
         .route("/mcp/load", post(load).fallback(wrong_method))
         .route("/mcp/follow", post(follow).fallback(wrong_method))
+        .route(
+            "/capability-scope",
+            get(capability_scope).fallback(wrong_method),
+        )
         .with_state(state)
 }
 
@@ -282,8 +316,7 @@ struct CatalogQuery {
 #[derive(Debug, Serialize)]
 struct CatalogView {
     servers: Vec<EntryView>,
-    /// The capability-scope resolver is not ported; `null` says so instead of
-    /// inventing a repository key.
+    /// This catalog's project (Go `catalog.go:405`'s `scopeView(ctl)`).
     scope: Option<Value>,
     live: bool,
 }
@@ -455,6 +488,47 @@ struct EnabledView {
 // GET /mcp
 // ---------------------------------------------------------------------------
 
+/// What this project decided for itself (Go `DescribeScope`'s activation leg).
+/// A store that will not read counts none, which is what Go's ignored error
+/// leaves on the wire.
+fn overrides_at(state: &McpRouteState, root: &str) -> usize {
+    reasonix_config::capability_activation::ActivationStore::new(&state.home)
+        .project_overrides(root)
+        .map(|rows| rows.len())
+        .unwrap_or(0)
+}
+
+/// This runtime's own project, marked current (Go `scopeView(ctl)`, whose
+/// `Controller.CapabilityScope` sets the flag the picker reads).
+fn current_scope(state: &McpRouteState) -> CapabilityScope {
+    let current = state.root.to_string_lossy().into_owned();
+    controller_scope(&current, |root| {
+        identity_at(root, overrides_at(state, root))
+    })
+}
+
+/// Go's `capabilityScopeHandler`: `?all` answers the whole picker, the bare verb
+/// answers the project this runtime is pointed at.
+#[derive(Debug, Deserialize)]
+struct ScopeQuery {
+    /// Go tests the key's presence (`Query().Has("all")`), so a valueless `?all`
+    /// is the list, not a malformed one.
+    all: Option<String>,
+}
+
+async fn capability_scope(
+    State(state): State<McpRouteState>,
+    Query(query): Query<ScopeQuery>,
+) -> Response {
+    let current = state.root.to_string_lossy().into_owned();
+    let resolve = |root: &str| identity_at(root, overrides_at(&state, root));
+    if query.all.is_some() {
+        let scopes = describe_scopes(&workspaces(&state.workspaces), &current, resolve);
+        return write_json(&scope_listing(&scopes));
+    }
+    write_json(&current_scope(&state).view())
+}
+
 #[allow(clippy::result_large_err)]
 async fn catalog(
     State(state): State<McpRouteState>,
@@ -553,7 +627,7 @@ fn catalog_blocking(
     servers.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(CatalogView {
         servers,
-        scope: None,
+        scope: Some(json!(current_scope(state).view())),
         live: state.runtime.is_some(),
     })
 }

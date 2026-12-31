@@ -183,6 +183,7 @@ mod tests {
         "/mcp/enabled",
         "/mcp/load",
         "/mcp/follow",
+        "/capability-scope",
         "/skills",
         "/skills/enabled",
         "/skills/remove",
