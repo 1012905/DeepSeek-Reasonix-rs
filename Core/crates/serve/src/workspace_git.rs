@@ -1,8 +1,9 @@
 //! The workspace git surface: the reads `GET /changes`, `/changes/diff`,
 //! `/git/commit`, `/git/commit/diff`, `/workspace/git`, `/workspace/branches`,
 //! and the writes `POST /changes/stage`, `POST /changes/discard`,
-//! `GET`+`POST /git/push`, `POST /workspace/branch/switch` beside the two listing
-//! reads `GET /git/repos`, `GET /workspace/git/log` — Go `serve/changes.go`,
+//! `GET`+`POST /git/push`, `POST /workspace/branch/switch`, `POST /commit/propose`,
+//! beside the two listing reads `GET /git/repos`, `GET /workspace/git/log` — Go
+//! `serve/changes.go`,
 //! `serve/branch.go`, `serve/git_push.go`, `serve/git_commit_detail.go` over the
 //! registrations in `serve/commit.go:15-30`. They ride the runtime mux, so both
 //! router faces answer.
@@ -30,6 +31,7 @@ use reasonix_platform::git::gitcommit::WriteError;
 use reasonix_platform::git::gitpush::{Plan, PushError};
 use reasonix_platform::git::status::{Change, ReadError};
 use reasonix_platform::git::summary::identity;
+use reasonix_session::commitdraft::ProposeError;
 use reasonix_session::model::GitReadRefusal;
 use reasonix_session::turns::TurnController;
 use serde::{Deserialize, Serialize};
@@ -37,12 +39,12 @@ use serde::{Deserialize, Serialize};
 use crate::refuse::{
     self, BAD_VALUE, BRANCH_BAD_NAME, BRANCH_BAD_REQUEST, BRANCH_IN_USE, BRANCH_LOCAL_CHANGES,
     BRANCH_NO_REPOSITORY, BRANCH_SWITCH_FAILED, BRANCH_TURN_RUNNING, BRANCH_UNKNOWN,
-    COMMIT_NO_REPOSITORY, DISCARD_BAD_REQUEST, DISCARD_FAILED, DISCARD_NOT_DISCARDABLE,
-    DISCARD_TURN_RUNNING, DISCARD_UNKNOWN_PATH, GIT_HISTORY_FAILED, GIT_REPOS_FAILED,
-    PUSH_AUTH_REQUIRED, PUSH_BAD_REQUEST, PUSH_DETACHED_HEAD, PUSH_FAILED, PUSH_GIT_FAILED,
-    PUSH_NO_UPSTREAM, PUSH_NOTHING_TO_PUSH, PUSH_PLAN_CHANGED, PUSH_PROTOCOL_NOT_ALLOWED,
-    PUSH_REJECTED, PUSH_WORKSPACE_UNTRUSTED, Reason, STAGE_BAD_REQUEST, STAGE_FAILED,
-    STAGE_UNKNOWN_PATH,
+    COMMIT_GIT_FAILED, COMMIT_NO_REPOSITORY, COMMIT_NOTHING_STAGED, DISCARD_BAD_REQUEST,
+    DISCARD_FAILED, DISCARD_NOT_DISCARDABLE, DISCARD_TURN_RUNNING, DISCARD_UNKNOWN_PATH,
+    GIT_HISTORY_FAILED, GIT_REPOS_FAILED, PUSH_AUTH_REQUIRED, PUSH_BAD_REQUEST, PUSH_DETACHED_HEAD,
+    PUSH_FAILED, PUSH_GIT_FAILED, PUSH_NO_UPSTREAM, PUSH_NOTHING_TO_PUSH, PUSH_PLAN_CHANGED,
+    PUSH_PROTOCOL_NOT_ALLOWED, PUSH_REJECTED, PUSH_WORKSPACE_UNTRUSTED, Reason, STAGE_BAD_REQUEST,
+    STAGE_FAILED, STAGE_UNKNOWN_PATH,
 };
 use crate::router::write_json;
 
@@ -68,6 +70,9 @@ const BRANCH_BODY: &str = "the request body is not a JSON branch switch";
 /// Go `commit.go:135`, `branch.go:76`: the running turn may hold this exact file.
 const DISCARD_RUNNING: &str = "a turn is running; it may be writing this file";
 const BRANCH_RUNNING: &str = "a turn is running; the branch cannot move under it";
+/// Go's `s.ctl()` would panic on a nil session API, so there is no oracle sentence
+/// here: this is the plain 500 a failed git read already answers with.
+const NO_CONTROLLER: &str = "this runtime bound no controller";
 
 /// What this runtime's git routes answer for: the workspace folder, the
 /// controller that resolves a repository name against it, and the home holding
@@ -110,6 +115,10 @@ pub(crate) fn git_routes(target: GitTarget) -> Router {
         .route(
             "/workspace/branch/switch",
             post(workspace_switch_branch).fallback(wrong_method),
+        )
+        .route(
+            "/commit/propose",
+            post(commit_propose).fallback(wrong_method),
         )
         .with_state(target)
 }
@@ -590,6 +599,22 @@ fn discard_refusal(err: WriteError) -> Response {
     }
 }
 
+/// Go `refuseCommit` (`commit.go:85-115`), limited to the arms a read that writes
+/// nothing reaches: the writer-only codes have no producer here, and the handler
+/// passes no cancel token, so `Cancelled` cannot occur either.
+fn propose_refusal(err: ProposeError) -> Response {
+    match &err {
+        ProposeError::Repo(GitReadRefusal::NotListed) => refusal(Cause::RepoUnknown),
+        ProposeError::Staged(WriteError::NoRepository) => {
+            refused(StatusCode::CONFLICT, COMMIT_NO_REPOSITORY, &err)
+        }
+        ProposeError::Staged(WriteError::NothingStaged) => {
+            refused(StatusCode::CONFLICT, COMMIT_NOTHING_STAGED, &err)
+        }
+        other => refused(StatusCode::INTERNAL_SERVER_ERROR, COMMIT_GIT_FAILED, other),
+    }
+}
+
 /// Go `git_push.go:49-77`: why nothing was sent, named by what failed rather than
 /// by reading what git printed.
 fn push_refusal(err: PushError) -> Response {
@@ -657,6 +682,22 @@ fn branch_refusal(err: SwitchError) -> Response {
             BRANCH_SWITCH_FAILED,
             other,
         ),
+    }
+}
+
+// Go `s.commitPropose` (`commit.go:35-43`): the repository is the query, the body
+// is never read, and nothing in the repository changes. A runtime that bound no
+// controller has no reader for the index, which is the plain 500 a failed read is.
+async fn commit_propose(
+    State(target): State<GitTarget>,
+    Query(query): Query<RepoQuery>,
+) -> Response {
+    let Some(ctrl) = target.ctrl.as_ref() else {
+        return refusal(Cause::Failed(NO_CONTROLLER.to_owned()));
+    };
+    match ctrl.propose_commit(&query.repo, None).await {
+        Ok(proposal) => write_json(&proposal),
+        Err(err) => propose_refusal(err),
     }
 }
 

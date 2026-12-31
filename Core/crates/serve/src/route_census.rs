@@ -756,7 +756,7 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     },
     // the workspace git surface (commit.go:15-30 `registerGitRoutes`): the tree's
     // difference and one path's diff, the branch list and the identity, the two
-    // reads of one commit, and the six writes and listing reads bundle 1 mounts.
+    // reads of one commit, and the seven writes and listing reads bundle 1 mounts.
     CensusEntry {
         family: "git",
         methods: &["GET"],
@@ -816,6 +816,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "git",
         methods: &["POST"],
         path: "/workspace/branch/switch",
+    },
+    CensusEntry {
+        family: "git",
+        methods: &["POST"],
+        path: "/commit/propose",
     },
     // the pending queue (inbox.go:13-24): the manifest, the two intents that
     // admit a line, and the verbs that edit, move, re-read or take one back.
@@ -1189,8 +1194,9 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     },
     // the remote family (hub.go:560-572, remote_session_flags.go:9-12): every
     // verb answers Go's unconfigured-arm refusal, because no remote manager is
-    // wired here. `GET /remotes/wsl` and `GET /remotes/{host}/tree` are Go's
-    // registrations this build leaves unmounted; the ledger row carries why.
+    // wired here. `GET /remotes/wsl` rides that same answer — this build resolves
+    // no `wsl.exe`, so it cannot report what a machine has installed. Only
+    // `GET /remotes/{host}/tree` stays unmounted; the ledger row carries why.
     CensusEntry {
         family: "remote",
         methods: &["GET", "POST"],
@@ -1200,6 +1206,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "remote",
         methods: &["GET"],
         path: "/remotes/candidates",
+    },
+    CensusEntry {
+        family: "remote",
+        methods: &["GET"],
+        path: "/remotes/wsl",
     },
     CensusEntry {
         family: "remote",
@@ -1624,7 +1635,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: forty-four families, two hundred
-        // seventy-three mounted templates, each number the sum of the vec below.
+        // seventy-five mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1635,7 +1646,7 @@ mod tests {
                 ("commands", 13),
                 ("events", 2),
                 ("feedback", 7),
-                ("git", 12),
+                ("git", 13),
                 ("history", 4),
                 ("hooks", 2),
                 ("hub", 18),
@@ -1652,7 +1663,7 @@ mod tests {
                 ("presets", 4),
                 ("providers", 11),
                 ("readmodels", 9),
-                ("remote", 13),
+                ("remote", 14),
                 ("roles", 3),
                 ("roots", 2),
                 ("running_work", 3),
@@ -1926,6 +1937,7 @@ mod tests {
             ("git", git.clone(), Method::GET, "/changes/discard"),
             ("git", git.clone(), Method::POST, "/git/repos"),
             ("git", git.clone(), Method::POST, "/workspace/git/log"),
+            ("git", git.clone(), Method::GET, "/commit/propose"),
             ("git", git, Method::GET, "/workspace/branch/switch"),
             (
                 "readmodels",

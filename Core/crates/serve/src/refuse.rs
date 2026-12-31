@@ -200,6 +200,10 @@ pub const CHANGES_DIFF_FAILED: &str = "changes.diff_failed";
 /// switch (`branch.go:62-84`) and the two listing reads (`changes.go:93/:204`).
 /// Each is a shell i18n key, so the dotted code is the contract.
 pub const COMMIT_NO_REPOSITORY: &str = "commit.no_repository";
+/// Go `commit.go:94/:113`: the proposal read's own two arms — an index identical
+/// to HEAD has nothing to name, and anything else is git failing the read.
+pub const COMMIT_NOTHING_STAGED: &str = "commit.nothing_staged";
+pub const COMMIT_GIT_FAILED: &str = "commit.git_failed";
 pub const STAGE_BAD_REQUEST: &str = "stage.bad_request";
 pub const STAGE_UNKNOWN_PATH: &str = "stage.unknown_path";
 pub const STAGE_FAILED: &str = "stage.failed";

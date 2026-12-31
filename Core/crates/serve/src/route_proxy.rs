@@ -230,6 +230,7 @@ mod tests {
         "/git/repos",
         "/workspace/git/log",
         "/workspace/branch/switch",
+        "/commit/propose",
         "/submit",
         "/cancel",
         "/new",
@@ -338,6 +339,7 @@ mod tests {
         // and every verb answers the unconfigured-arm refusal.
         "/remotes",
         "/remotes/candidates",
+        "/remotes/wsl",
         "/remotes/{host}/dirs",
         "/remotes/{host}/probe",
         "/remotes/{host}/workspaces",
