@@ -12,6 +12,8 @@
 //! no open-folder primitive, so both answer a typed refusal rather than a
 //! route that half works.
 
+use std::collections::BTreeMap;
+
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path as UrlPath, Request, State};
@@ -23,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use reasonix_config::{Config, RootId};
-use reasonix_ext::theme::{self, Error, Kind, Library, Pack};
+use reasonix_ext::theme::{self, Background, Error, Kind, Library, Recipes, Sky};
 
 use crate::refuse::{
     self, Reason, THEME_BAD_ID, THEME_FOLDER_UNPORTED, THEME_IMPORT_UNPORTED, THEME_REMOVE_FAILED,
@@ -72,11 +74,31 @@ struct AssetPath {
 }
 
 /// One pack on the wire (port/look.ts `ThemePack`): the library's own pack
-/// plus whether it is the one in force.
+/// plus whether it is the one in force. The pack's names are spelled out
+/// rather than flattened, since `#[serde(flatten)]` inlines another type's
+/// wire names and the wire-parity gate refuses to compare that.
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PackView {
-    #[serde(flatten)]
-    pack: Pack,
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    author: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    description: String,
+    tokens: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipes: Option<Recipes>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    background: Option<Background>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sky: Option<Sky>,
+    #[serde(skip_serializing_if = "is_false")]
+    has_preview: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    removable: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
     #[serde(skip_serializing_if = "is_false")]
     active: bool,
 }
@@ -108,9 +130,22 @@ async fn list_themes(State(state): State<RouterState>, headers: HeaderMap) -> Re
     let packs: Vec<PackView> = library(&state)
         .list()
         .into_iter()
-        .map(|pack| PackView {
-            active: pack.id == active,
-            pack,
+        .map(|pack| {
+            let is_active = pack.id == active;
+            PackView {
+                id: pack.id,
+                name: pack.name,
+                author: pack.author,
+                description: pack.description,
+                tokens: pack.tokens,
+                recipes: pack.recipes,
+                background: pack.background,
+                sky: pack.sky,
+                has_preview: pack.has_preview,
+                removable: pack.removable,
+                warnings: pack.warnings,
+                active: is_active,
+            }
         })
         .collect();
     cached_json(&packs, &headers)
@@ -344,5 +379,133 @@ mod tests {
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body["code"], THEME_REMOVE_FAILED);
         assert_eq!(body["params"]["detail"], "theme nope: manifest is not TOML");
+    }
+
+    /// `PackView`'s wire bytes when every field is present: the names, the
+    /// declaration order and the value spellings `port/look.ts`'s `ThemePack`
+    /// reads, held byte-for-byte.
+    const PACKVIEW_WIRE_BYTES: &str = r##"{"id":"aurora","name":"Aurora","author":"reasonix","description":"a cold blue theme","tokens":{"dark":{"accent":"#7c9dff"},"light":{"accent":"#4f7cff"}},"recipes":{"density":"comfortable","corners":"round"},"background":{"image":true,"focusX":0.5,"focusY":0.5,"safeArea":"center","homeOpacity":1.0,"taskOpacity":0.2,"overlayStrength":0.65,"textGlow":"soft","surfaceOpacity":{"light":{"nav":0.4,"rail":0.55}}},"sky":{"ray":"#ffffff","cloud":"#dde6ff","cloudLit":"#c4d4ff","rayAlpha":0.35,"cloudAlpha":0.5},"hasPreview":true,"removable":true,"warnings":["dropped token nope: unknown name"],"active":true}"##;
+
+    #[test]
+    fn packview_serializes_exactly_the_theme_pack_wire_names() {
+        use reasonix_ext::theme::{
+            Background, Pack, Recipes, Sky, SurfaceOpacities, SurfaceOpacity,
+        };
+        use std::collections::BTreeMap;
+        use std::collections::BTreeSet;
+
+        let mut tokens: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        tokens.insert(
+            "light".to_owned(),
+            BTreeMap::from([("accent".to_owned(), "#4f7cff".to_owned())]),
+        );
+        tokens.insert(
+            "dark".to_owned(),
+            BTreeMap::from([("accent".to_owned(), "#7c9dff".to_owned())]),
+        );
+        let pack = Pack {
+            id: "aurora".to_owned(),
+            name: "Aurora".to_owned(),
+            author: "reasonix".to_owned(),
+            description: "a cold blue theme".to_owned(),
+            tokens,
+            recipes: Some(Recipes {
+                density: "comfortable".to_owned(),
+                corners: "round".to_owned(),
+            }),
+            background: Some(Background {
+                image: true,
+                focus_x: 0.5,
+                focus_y: 0.5,
+                safe_area: "center".to_owned(),
+                home_opacity: 1.0,
+                task_opacity: 0.2,
+                overlay_strength: 0.65,
+                text_glow: "soft".to_owned(),
+                surface_opacity: Some(SurfaceOpacities {
+                    light: Some(SurfaceOpacity {
+                        nav: Some(0.4),
+                        rail: Some(0.55),
+                        chrome: None,
+                        side: None,
+                        compose: None,
+                    }),
+                    dark: None,
+                }),
+            }),
+            sky: Some(Sky {
+                ray: "#ffffff".to_owned(),
+                cloud: "#dde6ff".to_owned(),
+                cloud_lit: "#c4d4ff".to_owned(),
+                ray_alpha: 0.35,
+                cloud_alpha: 0.5,
+            }),
+            has_preview: true,
+            removable: true,
+            warnings: vec!["dropped token nope: unknown name".to_owned()],
+        };
+        let view = PackView {
+            id: pack.id,
+            name: pack.name,
+            author: pack.author,
+            description: pack.description,
+            tokens: pack.tokens,
+            recipes: pack.recipes,
+            background: pack.background,
+            sky: pack.sky,
+            has_preview: pack.has_preview,
+            removable: pack.removable,
+            warnings: pack.warnings,
+            active: true,
+        };
+        assert_eq!(serde_json::to_string(&view).unwrap(), PACKVIEW_WIRE_BYTES);
+        let wire = serde_json::to_value(&view).unwrap();
+        let keys: BTreeSet<&str> = wire
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            BTreeSet::from([
+                "active",
+                "author",
+                "background",
+                "description",
+                "hasPreview",
+                "id",
+                "name",
+                "recipes",
+                "removable",
+                "sky",
+                "tokens",
+                "warnings",
+            ])
+        );
+    }
+
+    #[test]
+    fn packview_omits_every_absent_value_from_the_wire() {
+        use std::collections::BTreeMap;
+
+        let view = PackView {
+            id: "bare".to_owned(),
+            name: "Bare".to_owned(),
+            author: String::new(),
+            description: String::new(),
+            tokens: BTreeMap::new(),
+            recipes: None,
+            background: None,
+            sky: None,
+            has_preview: false,
+            removable: false,
+            warnings: Vec::new(),
+            active: false,
+        };
+        assert_eq!(
+            serde_json::to_string(&view).unwrap(),
+            r#"{"id":"bare","name":"Bare","tokens":{}}"#
+        );
     }
 }
