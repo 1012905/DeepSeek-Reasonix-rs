@@ -1,5 +1,4 @@
 name: "Reasonix CodeQL"
 
-# No paths are ignored. The one entry here existed for the mirrored terminal tree
-# ADR 0010 retired; with no imported source in the tree the scanned universe is
-# everything this repository writes (`Core/`, `GUI/`, `scripts/`, `xtask/`).
+# No paths are ignored: the scanned universe is everything this repository
+# writes (`Core/`, `GUI/`, `scripts/`, `xtask/`).
