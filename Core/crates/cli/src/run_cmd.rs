@@ -33,15 +33,17 @@ use reasonix_agent::approval::{ApprovalConfig, Policy, mode};
 use reasonix_config::resolve::{UNCONFIGURED_KIND, UNCONFIGURED_MODEL, unconfigured_ref};
 use reasonix_config::root_load::{LoadForRootOptions, load_for_root_with_flags};
 use reasonix_config::{
-    Config, FlagOverrides, RootEnv, overlay_installed_packages_for_root, session_allow_write_roots,
+    Config, FlagOverrides, RootEnv, forbidden_roots_for_root, overlay_installed_packages_for_root,
+    session_allow_write_roots, session_write_roots,
 };
 use reasonix_serve::boot::arm_secrets;
 use reasonix_serve::broadcaster::Broadcaster;
 use reasonix_serve::sink;
 use reasonix_session::fanout::{BroadcasterHandle, SubscriptionMode};
 use reasonix_session::hub::{
-    Hub, HubOptions, HubPaths, MemoryProactiveMode, MemoryRuntimeOptions, ProviderPosture,
-    RuntimeKit, RuntimeKitFactory, RuntimeSpec, declared_shell_pin,
+    BashSpecFacts, Hub, HubOptions, HubPaths, MemoryProactiveMode, MemoryRuntimeOptions,
+    ProviderPosture, RuntimeKit, RuntimeKitFactory, RuntimeSpec, declared_bash_spec,
+    declared_shell_pin,
 };
 use reasonix_session::model::{HubRefusal, OpenRuntimeRequest, RuntimeId};
 use reasonix_session::permission_vocabulary::SavedRules;
@@ -612,6 +614,14 @@ fn build_spec(
         &shell.args,
         config.sandbox.bash_mode(),
     );
+    spec.bash_spec = declared_bash_spec(BashSpecFacts {
+        mode: config.sandbox.bash_mode(),
+        write_roots: &session_write_roots(config, root_env, root),
+        forbid_read_roots: &forbidden_roots_for_root(config, root_env, root),
+        allow_devices: &config.sandbox.allow_devices,
+        network: config.sandbox.network,
+        shell_env: &shell.env,
+    });
     spec
 }
 

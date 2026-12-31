@@ -76,7 +76,7 @@ impl CredentialRoots {
         }
         Self {
             raw: raw.to_owned(),
-            resolved: resolve_links(raw),
+            resolved: filepath::resolve_links(raw),
         }
     }
 
@@ -107,30 +107,6 @@ impl CredentialRoots {
 fn process_home() -> String {
     let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var(key).unwrap_or_default()
-}
-
-/// Go `filepath.EvalSymlinks`, keeping the raw spelling when resolution fails.
-/// An extended-path prefix is stripped, because a `\\?\` home would join into
-/// deny-list entries no OS sandbox recognises.
-fn resolve_links(raw: &str) -> String {
-    match std::fs::canonicalize(raw) {
-        Ok(p) => strip_extended_prefix(&p.to_string_lossy()),
-        Err(_) => raw.to_owned(),
-    }
-}
-
-fn strip_extended_prefix(path: &str) -> String {
-    // A `\\?\` root is the Win32 file namespace, not a distinct location: the
-    // UNC spelling survives as `\\host\share`, a drive as `C:\`.
-    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{rest}");
-    }
-    for prefix in [r"\\?\", r"\\.\", r"\??\"] {
-        if let Some(rest) = path.strip_prefix(prefix) {
-            return rest.to_owned();
-        }
-    }
-    path.to_owned()
 }
 
 /// Whether `abs` names a credential file (Go `CredentialReadPath`): a private

@@ -12,7 +12,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use reasonix_safety::sandbox::{Shell, ShellKind};
+use reasonix_safety::sandbox::{Shell, ShellKind, Spec};
 
 use crate::abi::{CallContext, Capability, CapabilitySet, Tool, ToolResult};
 use crate::assembly;
@@ -359,6 +359,11 @@ pub struct WireEnv {
     /// `resolveShellWithNotice` outcome). `None` keeps the tool's lazy host
     /// detection answering.
     pub shell_pin: Option<ShellPin>,
+    /// The `[sandbox]` projection the assembled bash tool launches under (Go
+    /// `resolveToolEnvironment`'s spec). A host builds it through
+    /// `reasonix_session::hub::declared_bash_spec`, which is where the sandbox
+    /// types may be named; the zero value confines nothing.
+    pub bash_spec: Spec,
     /// Execution authority the host applies to every MCP adapter (permission,
     /// sandbox and safety gates, Go `bindMCPRuntime`). Applied at assembly,
     /// so adapters registered through [`register_external_tools`],
@@ -396,6 +401,7 @@ impl Default for WireEnv {
             session_temp: None,
             bash_timeout: Duration::ZERO,
             shell_pin: None,
+            bash_spec: Spec::default(),
             mcp_execution_authority: None,
             delegation_runner: None,
             subagent_store: None,
@@ -421,6 +427,7 @@ impl std::fmt::Debug for WireEnv {
             .field("session_temp", &self.session_temp.is_some())
             .field("bash_timeout", &self.bash_timeout)
             .field("shell_pin", &self.shell_pin)
+            .field("bash_spec", &self.bash_spec)
             .field(
                 "mcp_execution_authority",
                 &self.mcp_execution_authority.is_some(),
@@ -547,6 +554,7 @@ pub fn step_tools(id: &str, env: &WireEnv) -> Vec<Arc<dyn Tool>> {
                 work_dir: env.workspace_root.clone(),
                 timeout: env.resolved_bash_timeout(),
                 shell: env.shell_pin.as_ref().and_then(ShellPin::resolve),
+                spec: env.bash_spec.clone(),
                 ..builtin::BashTool::default()
             }));
             tools.push(Arc::new(builtin::ctxfold::CompressTool));

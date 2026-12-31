@@ -138,3 +138,91 @@ fn a_pinned_family_reaches_the_card_the_host_runtime_executes() {
         "the pinned family never reached the executed card: {text}"
     );
 }
+
+/// A disposable directory's own name: the spelling a resolved root still ends
+/// with, whatever the loader did to its separators.
+fn tail(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The host's launch projection (HOST-103): the stored `[sandbox]` section and
+/// `[tools.shell.env]` reach the construction spec the hub opens from, in the
+/// normalized mode rather than the stored word. The CLI's own composition is
+/// proven in `Core/crates/cli/tests/cli_shell_pin_bind_effect.rs`.
+#[test]
+fn the_stored_sandbox_reaches_the_spec_the_host_opens_from() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let denied = workspace.path().join("vault");
+    std::fs::create_dir_all(&denied).expect("denied root");
+    let mut config = config_with_pin("auto", "", Vec::new());
+    config.sandbox.bash = "enforce".to_owned();
+    config.sandbox.windows_integrity = true;
+    config.sandbox.network = false;
+    config.sandbox.allow_devices = vec!["/dev/null".to_owned()];
+    config
+        .sandbox
+        .forbid_read
+        .push(denied.to_string_lossy().into_owned());
+    config
+        .tools
+        .shell
+        .env
+        .insert("REASONIX_L7_PROBE".to_owned(), "projected".to_owned());
+
+    let spec = runtime_spec(&config, &workspace.path().to_string_lossy());
+    assert_eq!(spec.bash_spec.mode, "enforce");
+    assert!(!spec.bash_spec.network);
+    assert_eq!(spec.bash_spec.allow_devices, vec!["/dev/null".to_owned()]);
+    assert_eq!(
+        spec.bash_spec
+            .shell_env
+            .get("REASONIX_L7_PROBE")
+            .map(String::as_str),
+        Some("projected")
+    );
+    assert!(
+        spec.bash_spec
+            .write_roots
+            .iter()
+            .any(|root| root.ends_with(&tail(workspace.path()))),
+        "the session root is a bindable write root: {:?}",
+        spec.bash_spec.write_roots
+    );
+    assert!(
+        spec.bash_spec
+            .forbid_read_roots
+            .iter()
+            .any(|root| root.ends_with("vault")),
+        "the declared deny entry joins the composition: {:?}",
+        spec.bash_spec.forbid_read_roots
+    );
+}
+
+/// The default a host gets when nobody writes `[sandbox]`: the mode the platform
+/// normalizes to, and no roots beyond the workspace. An empty section is a
+/// silent configuration, not a request to confine nothing.
+#[test]
+fn a_silent_sandbox_section_still_carries_the_platform_mode() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let spec = runtime_spec(
+        &config_with_pin("auto", "", Vec::new()),
+        &workspace.path().to_string_lossy(),
+    );
+    assert_eq!(
+        spec.bash_spec.mode,
+        if cfg!(windows) { "off" } else { "enforce" },
+        "Windows enforces only under windows_integrity; elsewhere an absent key is enforce"
+    );
+    assert!(
+        spec.bash_spec
+            .write_roots
+            .iter()
+            .any(|root| root.ends_with(&tail(workspace.path()))),
+        "an empty [sandbox] still roots the session workspace: {:?}",
+        spec.bash_spec.write_roots
+    );
+    assert!(spec.bash_spec.allow_devices.is_empty());
+    assert!(spec.bash_spec.shell_env.is_empty());
+}

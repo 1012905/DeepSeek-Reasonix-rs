@@ -14,7 +14,9 @@ use reasonix_serve as serve;
 // the composition root (ADR-0001 key choice 3).
 pub use reasonix_serve::host_grants::HostGrants;
 use reasonix_session::hub::{Hub, HubPaths};
-use serve::boot::reasonix_config::{RootEnv, session_allow_write_roots};
+use serve::boot::reasonix_config::{
+    RootEnv, forbidden_roots_for_root, session_allow_write_roots, session_write_roots,
+};
 use sha2::{Digest, Sha256};
 
 /// The launch pieces the binary needs to announce and serve. One per launch.
@@ -313,6 +315,15 @@ pub fn runtime_spec_for_roots(
         &shell.args,
         config.sandbox.bash_mode(),
     );
+    spec.bash_spec =
+        reasonix_session::hub::declared_bash_spec(reasonix_session::hub::BashSpecFacts {
+            mode: config.sandbox.bash_mode(),
+            write_roots: &session_write_roots(config, roots, workspace_root),
+            forbid_read_roots: &forbidden_roots_for_root(config, roots, workspace_root),
+            allow_devices: &config.sandbox.allow_devices,
+            network: config.sandbox.network,
+            shell_env: &shell.env,
+        });
     spec
 }
 

@@ -45,10 +45,10 @@ fn detected_candidates() -> Vec<ShellCandidate> {
         .collect()
 }
 
-/// Go `BashConfine` (`safety/sandbox/shell_confine_windows.go:20`): the filter exists only on
-/// the enforce arm. This build wires no OS sandbox backend, so the enforce
-/// closure admits every path — Go's all-true arm when no token can be minted —
-/// and this is the slot a real one replaces.
+/// Go `BashConfine` (`shell_confine_windows.go:20`): the filter exists only on
+/// the enforce arm, and Go's all-true arm is what it returns when no restricted
+/// token can be minted. This build mints none — `Spec` carries no `GrantSID` —
+/// so enforcement rests on the bash seam's refusal, not on a path filter.
 fn bash_confine(bash_mode: &str) -> Option<ShellConfine> {
     (bash_mode == "enforce").then(|| Arc::new(|_path: &str| true) as ShellConfine)
 }

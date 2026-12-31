@@ -5,8 +5,8 @@
 //! `protects.go` and the fault identities from `sandbox.go`. Everything here
 //! builds and unit-tests on every target — only the platform decision is made at
 //! runtime — so the profile a macOS run ships is reviewable from a host that
-//! cannot run it. Nothing installs this engine: reaching it is a later lane's
-//! `Spec::engine` assignment.
+//! cannot run it. [`super::default_engine`] installs it on a macOS host; whether
+//! this host confines is the probe's answer, asked per spec.
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{OsSandbox, Shell, Spec, unavailable_message};
-use reasonix_core::hostwrite;
+use reasonix_core::{filepath, hostwrite};
 
 /// The tool a confined launch is wrapped with (Go `seatbelt_darwin.go:24`).
 pub const SANDBOX_EXEC: &str = "sandbox-exec";
@@ -322,14 +322,43 @@ pub fn wrap(spec: &Spec, sh: &Shell, launch: &str) -> Vec<String> {
 /// The profile for one spec on this host (Go `seatbeltProfile`,
 /// `seatbelt_darwin.go:95-129`).
 pub fn profile(spec: &Spec) -> String {
-    profile_for(&write_allow_dirs(spec), network_open(spec))
+    let mut out = profile_for(&write_allow_dirs(spec), network_open(spec));
+    // Go puts these after every write allowance (`:102-110`): SBPL takes the
+    // final match, so a blind overwrite of a masked path needs its own denial.
+    for dir in forbid_read_dirs(&spec.forbid_read_roots) {
+        for verb in ["file-read*", "file-write*"] {
+            out.push_str(&format!("(deny {verb} (subpath {}))\n", sbpl_string(&dir)));
+        }
+    }
+    out
+}
+
+/// Go `forbidReadDirs` (`seatbelt_darwin.go:263-283`): each configured root as
+/// the absolute, link-resolved path a rule matches, blanks and unresolvable
+/// names dropped, the first spelling of a path kept. Unlike bubblewrap's mask a
+/// rule needs no existence check and covers its own subtree.
+pub fn forbid_read_dirs(roots: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for root in roots {
+        if root.is_empty() {
+            continue;
+        }
+        let Ok(abs) = filepath::abs_path(root) else {
+            continue;
+        };
+        let abs = filepath::resolve_links(&abs);
+        if !out.contains(&abs) {
+            out.push(abs);
+        }
+    }
+    out
 }
 
 /// The SBPL text for a resolved write set: writes denied everywhere and granted
 /// back under `dirs`, network denied unless `network_open`. The sections Go
-/// appends after these — forbid-read masks (`:102-110`), pinned Git metadata
-/// (`:111-173`), the egress bridge (`:205-218`), the authority endpoints
-/// (`:119-127`) — name inputs this `Spec` does not carry.
+/// appends here besides the forbid-read rules [`profile`] adds — pinned Git
+/// metadata (`:111-173`), the egress bridge (`:205-218`), the authority
+/// endpoints (`:119-127`) — name inputs this `Spec` does not carry.
 pub fn profile_for(dirs: &[String], network_open: bool) -> String {
     let mut out = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
     if !dirs.is_empty() {
