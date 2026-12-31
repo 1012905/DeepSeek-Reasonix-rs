@@ -26,6 +26,9 @@ use crate::text::{ACCOUNT_UNEXPECTED_ARG, LOGIN_CANCELLED};
 pub struct AccountSetup {
     pub service_url: String,
     pub token_path: PathBuf,
+    /// The token this process was handed in the environment, read once with the
+    /// other ambient inputs rather than at every call.
+    pub token_env: Option<String>,
     /// The endpoint this service is dialed through, when the config routes one.
     pub proxy: Option<reasonix_provider::ProxyEndpoint>,
     /// Why a configured proxy could not be used; calls fail instead of
@@ -65,6 +68,7 @@ impl AccountSetup {
         Self {
             service_url,
             token_path,
+            token_env: std::env::var(TOKEN_ENV).ok(),
             proxy,
             proxy_problem,
         }

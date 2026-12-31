@@ -32,13 +32,8 @@ pub struct TokenStore {
 }
 
 impl TokenStore {
-    /// The store the process runs with.
-    pub fn new(path: PathBuf) -> Self {
-        Self::with_env(path, std::env::var(TOKEN_ENV).ok())
-    }
-
-    /// The store pinned to an explicit override; tests inject instead of
-    /// mutating the process environment.
+    /// The store pinned to an explicit override; the ambient value arrives from
+    /// `AccountSetup`, which reads it once at the process boundary.
     pub fn with_env(path: PathBuf, env: Option<String>) -> Self {
         Self { path, env }
     }

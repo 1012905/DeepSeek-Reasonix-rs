@@ -76,7 +76,7 @@ impl DeviceAccount {
             )));
         }
         let http = HttpClient::new(&setup.service_url, setup.proxy.clone())?;
-        let store = TokenStore::new(setup.token_path.clone());
+        let store = TokenStore::with_env(setup.token_path.clone(), setup.token_env.clone());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

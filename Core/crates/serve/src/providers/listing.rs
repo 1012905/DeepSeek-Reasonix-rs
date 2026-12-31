@@ -131,15 +131,15 @@ pub(crate) fn current_provider(config: &Config) -> String {
         .to_owned()
 }
 
-/// Whether the slot holds a key: the credential store first, then the process
-/// environment the store exports into.
+/// Whether the slot holds a key: the credential store and nothing else. The
+/// reference's read is `storedCredentialValue`, which opens the file and never
+/// the process env, that being the store's own write target (CONFIG-020).
 pub(crate) fn slot_has_key(credentials_path: &Path, slot: &str) -> bool {
     let slot = slot.trim();
     if slot.is_empty() {
         return false;
     }
     reasonix_config::env_file_has_value(credentials_path, slot)
-        || std::env::var(slot).is_ok_and(|value| !value.trim().is_empty())
 }
 
 pub(crate) fn view(entry: &ProviderEntry, current: &str, has_key: bool) -> ProviderView {
@@ -280,6 +280,22 @@ mod tests {
             "DEEPSEEK_API_KEY"
         ));
         assert!(!slot_has_key(&tmp.path().join("missing.env"), "  "));
+    }
+
+    /// The pin makes an ambient name a same-process fact, so the predicate has
+    /// to keep answering from the file alone (Go `storedCredentialValue`).
+    #[test]
+    fn an_ambient_name_without_a_stored_line_is_not_a_key() {
+        const SLOT: &str = "CONFIG020_SERVE_AMBIENT_ONLY";
+        let tmp = crate::test_support::tempdir();
+        let path = tmp.path().join(".env");
+        reasonix_platform::envpin::pin(SLOT, "ambient");
+        let ambient_only = slot_has_key(&path, SLOT);
+        reasonix_config::set_credential(&path, SLOT, "stored", None).expect("store write");
+        let stored = slot_has_key(&path, SLOT);
+        reasonix_platform::envpin::unpin(SLOT);
+        assert!(!ambient_only, "the environment is not the store");
+        assert!(stored, "the stored line is");
     }
 
     #[test]
