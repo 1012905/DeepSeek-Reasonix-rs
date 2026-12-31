@@ -19,9 +19,10 @@ use reasonix_platform::browser::{
     policy::{self, System},
 };
 use reasonix_tools::builtin::browser::{
-    ActResult, BrowserFailure, BrowserHost, BrowserStep, Changes, CODE_BROWSER_ENGINE_FAILED,
+    ActResult, BrowserFailure, BrowserHost, BrowserStep, CODE_BROWSER_ENGINE_FAILED,
     CODE_BROWSER_ENGINE_MISSING, CODE_BROWSER_NETWORK_PATH, CODE_BROWSER_NO_TAB,
-    CODE_BROWSER_PROFILE_BUSY, CODE_BROWSER_URL_REFUSED, LogEntry, Request, Snapshot, TabInfo,
+    CODE_BROWSER_PROFILE_BUSY, CODE_BROWSER_URL_REFUSED, Changes, LogEntry, Request, Snapshot,
+    TabInfo,
 };
 
 /// How long one `Target` command waits for its answer (Go's per-call context).
@@ -31,8 +32,9 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 enum Source {
     /// Start one pooled browser for this session's profile, on first write.
     Pooled(Arc<Pool>, LaunchSpec),
-    /// Drive the engine the caller already reached.
-    Attached(Arc<Engine>),
+    /// Drive the engine the caller already reached, held in
+    /// [`EngineBrowserHost::engine`].
+    Attached,
 }
 
 /// One session's browser: the pages the engine holds, bounded by the navigation guard.
@@ -134,7 +136,7 @@ impl EngineBrowserHost {
     /// test's scripted one. Nothing here starts or ends a process.
     pub fn attached(engine: Arc<Engine>, roots: Vec<String>) -> Self {
         Self {
-            source: Source::Attached(Arc::clone(&engine)),
+            source: Source::Attached,
             roots,
             engine: Mutex::new(Some(engine)),
             tabs: Mutex::new(TabTable::default()),
@@ -155,7 +157,7 @@ impl EngineBrowserHost {
             return Ok(Arc::clone(engine));
         }
         match &self.source {
-            Source::Attached(_) => Err(closed_engine()),
+            Source::Attached => Err(closed_engine()),
             Source::Pooled(pool, spec) => match pool.acquire(spec) {
                 Ok(engine) => {
                     *held = Some(Arc::clone(&engine));
@@ -204,6 +206,16 @@ impl EngineBrowserHost {
             })
             .collect())
     }
+
+    /// The engine's target behind a label, or the no-tab identity (Go `Session.tab`,
+    /// which reads the session's table and nothing else: a label is only ever one a
+    /// listing handed out).
+    fn target(&self, tab: &str) -> Result<String, BrowserFailure> {
+        lock(&self.tabs)
+            .target_of(tab)
+            .map(str::to_owned)
+            .ok_or_else(|| no_tab(&format!("no tab {tab} in this session")))
+    }
 }
 
 impl BrowserHost for EngineBrowserHost {
@@ -229,10 +241,7 @@ impl BrowserHost for EngineBrowserHost {
             tabs.active = Some(label);
             return Ok(tabs.info(created, &target, ""));
         }
-        let known = lock(&self.tabs).target_of(tab).map(str::to_owned);
-        let Some(known) = known else {
-            return Err(no_tab(&format!("no tab {tab}")));
-        };
+        let known = self.target(tab)?;
         let engine = self.engine()?;
         let session = engine
             .conn()
@@ -274,10 +283,7 @@ impl BrowserHost for EngineBrowserHost {
     }
 
     fn switch(&self, tab: &str) -> Result<TabInfo, BrowserFailure> {
-        let known = lock(&self.tabs).target_of(tab).map(str::to_owned);
-        let Some(known) = known else {
-            return Err(no_tab(&format!("no tab {tab}")));
-        };
+        let known = self.target(tab)?;
         self.call("Target.activateTarget", json!({ "targetId": known }))?;
         let found = self
             .page_targets()?
@@ -291,32 +297,27 @@ impl BrowserHost for EngineBrowserHost {
     }
 
     fn close_tab(&self, tab: &str) -> Result<Vec<TabInfo>, BrowserFailure> {
-        let known = lock(&self.tabs).target_of(tab).map(str::to_owned);
-        let Some(known) = known else {
-            return Err(no_tab(&format!("no tab {tab}")));
-        };
+        let known = self.target(tab)?;
         let asked = self.call("Target.closeTarget", json!({ "targetId": known }));
-        let refused = match asked {
+        let refused = match &asked {
             Ok(answered) => answered.get("success").and_then(Value::as_bool) == Some(false),
-            Err(reason) => {
-                // A protocol refusal alone cannot prove the page survived; the
-                // browser's target list can (Go `confirmTargetGone`).
-                let survived = self
-                    .page_targets()
-                    .map(|tabs| tabs.iter().any(|info| info.target == known))
-                    .unwrap_or(true);
-                if survived {
-                    return Err(reason);
-                }
-                lock(&self.tabs).forget(&known);
-                return Ok(self.tabs());
-            }
+            Err(_) => true,
         };
-        lock(&self.tabs).forget(&known);
-        if refused {
-            return Err(no_tab("the browser refused to close the page"));
+        if !refused {
+            lock(&self.tabs).forget(&known);
+            return self.page_targets();
         }
-        self.page_targets()
+        // Neither a `success: false` nor a protocol error proves the page survived;
+        // the browser's own target list settles it (Go `confirmTargetGone`).
+        let survivors = self.page_targets()?;
+        if survivors.iter().any(|info| info.target == known) {
+            return Err(match asked {
+                Ok(_) => engine_failed(&format!("the browser refused to close tab {tab}")),
+                Err(reason) => reason,
+            });
+        }
+        lock(&self.tabs).forget(&known);
+        Ok(survivors)
     }
 
     fn snapshot(&self, _tab: &str, _reference: &str) -> Result<Snapshot, BrowserFailure> {
@@ -348,16 +349,15 @@ impl Drop for EngineBrowserHost {
     /// Hand a pooled browser back, which ends it when no other session holds it (Go
     /// `Session.Release`). An attached engine belongs to whoever opened it.
     fn drop(&mut self) {
-        let held = lock(&self.engine).take();
-        match (&self.source, held) {
-            (Source::Pooled(pool, _), Some(engine)) => pool.release(&engine),
-            _ => {}
+        let mut held = lock(&self.engine);
+        if let (Source::Pooled(pool, _), Some(engine)) = (&self.source, held.take()) {
+            pool.release(&engine);
         }
     }
 }
 
 /// A CDP string field, empty when the browser did not send it (Go's zero values).
-fn str_of(value: &Value, key: &str) -> &str {
+fn str_of<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -379,13 +379,19 @@ fn missing_driver(arm: &str) -> BrowserFailure {
     }
 }
 
+/// Go `engineFailure`'s default arm: a browser that stopped answering, or refused an
+/// input the way only an engine can, is an engine failure.
+fn engine_failed(detail: &str) -> BrowserFailure {
+    BrowserFailure {
+        code: CODE_BROWSER_ENGINE_FAILED.to_owned(),
+        detail: detail.to_owned(),
+    }
+}
+
 /// Go `engineFailure`'s default arm: a browser that stopped answering is an engine
 /// failure, and the caller restarts it by opening a page again.
 fn closed_engine() -> BrowserFailure {
-    BrowserFailure {
-        code: CODE_BROWSER_ENGINE_FAILED.to_owned(),
-        detail: "the browser closed; open a page again to restart it".to_owned(),
-    }
+    engine_failed("the browser closed; open a page again to restart it")
 }
 
 /// Go `engineFailure`: a failure that already carries a browser code keeps it, and
