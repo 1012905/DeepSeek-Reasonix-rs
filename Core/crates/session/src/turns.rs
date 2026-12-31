@@ -311,6 +311,9 @@ pub struct TurnController {
     /// The run reader behind `subagent_runs` (Go `Controller.subagents`),
     /// installed by the open machine beside the delegation seam it is bound to.
     subagent_runs: Mutex<crate::seams::SubagentRunPort>,
+    /// The browser session this runtime answers tabs and pages from (Go
+    /// `Controller.browser`); unwired is Go's nil `c.browser`.
+    browser: Mutex<crate::seams::BrowserHostPort>,
     /// Go `Controller.peers`: the spool directory this runtime answers from.
     peers: Mutex<Option<Arc<crate::peers::PeerHub>>>,
 }
@@ -491,6 +494,7 @@ impl TurnController {
             commit_draft: Arc::new(Mutex::new(None)),
             jobs: Mutex::new(crate::seams::JobTablePort::default()),
             subagent_runs: Mutex::new(crate::seams::SubagentRunPort::default()),
+            browser: Mutex::new(crate::seams::BrowserHostPort::default()),
             peers: Mutex::new(None),
             git,
         });
@@ -627,6 +631,18 @@ impl TurnController {
     /// `request_cancel_for_session`, `processes_for_session`) answer off it.
     pub fn job_table(&self) -> Option<Arc<reasonix_tools::builtin::jobs::Manager>> {
         self.jobs.lock().expect("job table lock").get()
+    }
+
+    /// Installs the browser session (Go `boot.Options.Browser`) so every face
+    /// reaching this controller drives one browser rather than its own.
+    pub fn bind_browser_host(&self, host: crate::seams::BrowserHostPort) {
+        *self.browser.lock().expect("browser host lock") = host;
+    }
+
+    /// The browser session, `None` while the host started none — the state Go's
+    /// nil `c.browser` answers with its own typed refusals.
+    pub fn browser_host(&self) -> Option<Arc<dyn reasonix_tools::builtin::browser::BrowserHost>> {
+        self.browser.lock().expect("browser host lock").get()
     }
 
     /// Installs the live-run reader (Go `Controller.subagents`) so a frontend

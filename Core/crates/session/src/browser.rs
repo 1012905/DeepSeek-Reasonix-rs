@@ -216,6 +216,60 @@ impl EngineBrowserHost {
             .map(str::to_owned)
             .ok_or_else(|| no_tab(&format!("no tab {tab} in this session")))
     }
+
+    /// A fresh page at an address the guard admitted (Go `Session.createTab`).
+    fn create_page(&self, target: &str) -> Result<TabInfo, BrowserFailure> {
+        let created = self.call("Target.createTarget", json!({ "url": target }))?;
+        let created = created.get("targetId").and_then(Value::as_str);
+        let Some(created) = created else {
+            return Err(no_tab("the browser created no page"));
+        };
+        let mut tabs = lock(&self.tabs);
+        let label = tabs.seen(created);
+        tabs.active = Some(label);
+        Ok(tabs.info(created, target, ""))
+    }
+
+    /// Loads an address in a page this session already named (Go `tab.navigate`,
+    /// which reaches the `Page` domain through that page's own session).
+    fn navigate(&self, known: &str, target: &str, tab: &str) -> Result<TabInfo, BrowserFailure> {
+        let engine = self.engine()?;
+        let session = engine
+            .conn()
+            .call(
+                "",
+                "Target.attachToTarget",
+                Some(&json!({ "targetId": known, "flatten": true })),
+                Some(COMMAND_TIMEOUT),
+            )
+            .map_err(failure)?;
+        let session = str_of(&session, "sessionId").to_owned();
+        engine
+            .conn()
+            .call(
+                &session,
+                "Page.navigate",
+                Some(&json!({ "url": target })),
+                Some(COMMAND_TIMEOUT),
+            )
+            .map_err(failure)?;
+        {
+            let mut tabs = lock(&self.tabs);
+            let label = tabs.seen(known);
+            tabs.active = Some(label);
+        }
+        Ok(self
+            .page_targets()?
+            .into_iter()
+            .find(|info| info.target == known)
+            .unwrap_or(TabInfo {
+                id: tab.to_owned(),
+                target: known.to_owned(),
+                url: target.to_owned(),
+                title: String::new(),
+                active: true,
+            }))
+    }
 }
 
 impl BrowserHost for EngineBrowserHost {
@@ -230,56 +284,19 @@ impl BrowserHost for EngineBrowserHost {
 
     fn open(&self, url: &str, tab: &str, new_tab: bool) -> Result<TabInfo, BrowserFailure> {
         let target = self.guard(url)?;
-        if new_tab || tab.is_empty() {
-            let created = self.call("Target.createTarget", json!({ "url": target }))?;
-            let created = created.get("targetId").and_then(Value::as_str);
-            let Some(created) = created else {
-                return Err(no_tab("the browser created no page"));
-            };
-            let mut tabs = lock(&self.tabs);
-            let label = tabs.seen(created);
-            tabs.active = Some(label);
-            return Ok(tabs.info(created, &target, ""));
+        // Go `Session.open`: a fresh page when one is asked for, or when no tab
+        // could take the address; a named tab that is not there is the no-tab identity.
+        let known = if new_tab {
+            None
+        } else if tab.is_empty() {
+            lock(&self.tabs).target_of("").map(str::to_owned)
+        } else {
+            Some(self.target(tab)?)
+        };
+        match known {
+            Some(known) => self.navigate(&known, &target, tab),
+            None => self.create_page(&target),
         }
-        let known = self.target(tab)?;
-        let engine = self.engine()?;
-        let session = engine
-            .conn()
-            .call(
-                "",
-                "Target.attachToTarget",
-                Some(&json!({ "targetId": known, "flatten": true })),
-                Some(COMMAND_TIMEOUT),
-            )
-            .map_err(failure)?;
-        let session = str_of(&session, "sessionId").to_owned();
-        // The page domain is per-session, which is the one `Page` call this seam
-        // needs: the guard already bounded the address.
-        engine
-            .conn()
-            .call(
-                &session,
-                "Page.navigate",
-                Some(&json!({ "url": target })),
-                Some(COMMAND_TIMEOUT),
-            )
-            .map_err(failure)?;
-        drop(engine);
-        {
-            let mut tabs = lock(&self.tabs);
-            tabs.active = Some(tabs.seen(&known));
-        }
-        Ok(self
-            .page_targets()?
-            .into_iter()
-            .find(|info| info.target == known)
-            .unwrap_or(TabInfo {
-                id: tab.to_owned(),
-                target: known,
-                url: target,
-                title: String::new(),
-                active: true,
-            }))
     }
 
     fn switch(&self, tab: &str) -> Result<TabInfo, BrowserFailure> {

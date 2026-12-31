@@ -1183,7 +1183,7 @@ pub(crate) fn runtime_routes(
             wire.clone(),
             ctrl.clone(),
         ))
-        .merge(crate::wirelog::surface_routes(wire, ctrl))
+        .merge(crate::wirelog::surface_routes(wire, ctrl.clone()))
         .merge(crate::skill_routes::skill_routes(
             home.clone(),
             runtime.root.clone(),
@@ -1200,6 +1200,9 @@ pub(crate) fn runtime_routes(
                 runtime.root.clone(),
             ),
         ))
+        // The browser family rides the same pane mux (Go `browser_close.go:34-37`);
+        // its tabs are the runtime's, not a second browser per face.
+        .merge(crate::browser::browser_routes(ctrl.clone()))
         // The worktree surface (routes.go:112-115 plus commit.go:25): the branch
         // list isolation reads, the switch, and the preparation trio. All five
         // ride this runtime's own mux, so a pane repoints the folder it opened on.

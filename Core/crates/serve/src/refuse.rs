@@ -658,6 +658,10 @@ pub const TERMINAL_UNSUPPORTED: &str = "terminal.unsupported";
 pub const TERMINAL_EXITED: &str = "terminal.exited";
 pub const TERMINAL_LIMIT: &str = "terminal.limit";
 
+/// The browser family's one wire identity Go's close handler puts on the envelope
+/// (`browser_close.go:27`); the engine's own code rides beside it as `cause`.
+pub const BROWSER_CLOSE_FAILED: &str = "browser.close_failed";
+
 /// The approval-boundary editor (`boundary.go:55`, `:70`, `:66`, `:105`): the
 /// grant, a rule naming no registered tool, a write the caller can still fix,
 /// and the remembered revoke's unnamed rule.

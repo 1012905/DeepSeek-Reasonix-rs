@@ -317,6 +317,20 @@ fn opening_an_existing_tab_navigates_it_instead_of_creating_a_page() {
 }
 
 #[test]
+fn an_unqualified_open_loads_the_active_tab_rather_than_a_new_page() {
+    let (fake, host) = host(two_pages());
+    host.tabs();
+    let opened = host
+        .open("https://three.test/", "", false)
+        .expect("the active tab");
+    assert_eq!(opened.id, "t1", "the active page takes the address");
+    assert!(
+        !fake.took("Target.createTarget"),
+        "an unqualified open made a second page"
+    );
+}
+
+#[test]
 fn an_unknown_tab_is_the_no_tab_identity_not_a_missing_engine() {
     let (_fake, host) = host(two_pages());
     host.tabs();

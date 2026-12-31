@@ -196,6 +196,9 @@ mod tests {
         "/terminals/{terminal}/resize",
         "/terminals/{terminal}/input",
         "/terminals/{terminal}/stream",
+        "/browser/tabs",
+        "/browser/open",
+        "/browser/close",
         "/sessions",
         "/sessions/viewed",
         // The runtime-side erase of a listed conversation (routes.go:128).

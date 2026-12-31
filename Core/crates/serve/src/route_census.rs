@@ -459,6 +459,24 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET"],
         path: "/terminals/{terminal}/stream",
     },
+    // browser_close.go:34-37: the pane's tabs and the agent's are one list, so
+    // the family rides the runtime mux beside the terminals (`host_routes.go`
+    // grants no host-only path here).
+    CensusEntry {
+        family: "browser",
+        methods: &["GET"],
+        path: "/browser/tabs",
+    },
+    CensusEntry {
+        family: "browser",
+        methods: &["POST"],
+        path: "/browser/open",
+    },
+    CensusEntry {
+        family: "browser",
+        methods: &["POST"],
+        path: "/browser/close",
+    },
     CensusEntry {
         family: "providers",
         methods: &["GET"],
@@ -1634,8 +1652,8 @@ mod tests {
                     acc
                 });
         counts.sort_by_key(|(family, _)| *family);
-        // The matrix this wave freezes: forty-four families, two hundred
-        // seventy-five mounted templates, each number the sum of the vec below.
+        // The matrix this wave freezes: forty-five families, two hundred
+        // seventy-eight mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1643,6 +1661,7 @@ mod tests {
                 ("auto_archive", 1),
                 ("backups", 1),
                 ("boundary", 11),
+                ("browser", 3),
                 ("commands", 13),
                 ("events", 2),
                 ("feedback", 7),
@@ -1931,6 +1950,9 @@ mod tests {
                 "/terminals/t1/restart",
             ),
             ("terminals", terminals, Method::POST, "/terminals/t1/stream"),
+            ("browser", crate::browser::browser_routes(None), Method::POST, "/browser/tabs"),
+            ("browser", crate::browser::browser_routes(None), Method::GET, "/browser/open"),
+            ("browser", crate::browser::browser_routes(None), Method::GET, "/browser/close"),
             ("git", git.clone(), Method::POST, "/changes"),
             ("git", git.clone(), Method::POST, "/workspace/branches"),
             ("git", git.clone(), Method::GET, "/changes/stage"),
