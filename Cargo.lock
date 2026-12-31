@@ -2134,7 +2134,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-acp"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "getrandom 0.3.4",
  "reasonix-contract",
@@ -2145,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-agent"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",
@@ -2164,7 +2164,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-assembly"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "axum",
  "reasonix-acp",
@@ -2186,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-cli"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "axum",
  "bytes",
@@ -2217,7 +2217,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-config"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "argon2",
  "base64",
@@ -2240,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-contract"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "reasonix-core",
  "serde",
@@ -2253,7 +2253,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-core"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "caseless",
  "encoding_rs",
@@ -2268,7 +2268,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-ext"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "base64",
  "bytes",
@@ -2299,7 +2299,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-platform"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",
@@ -2317,7 +2317,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-provider"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "base64",
  "bytes",
@@ -2339,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-remote"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "base64",
  "getrandom 0.3.4",
@@ -2360,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-rs"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "reasonix-assembly",
  "reasonix-cli",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-safety"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "getrandom 0.3.4",
  "reasonix-core",
@@ -2382,7 +2382,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-serve"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "axum",
  "base64",
@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-session"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "base64",
  "bytes",
@@ -2453,7 +2453,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-state"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "base64",
  "cap-fs-ext",
@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-studio-bootstrap"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "chrono",
  "tempfile",
@@ -2491,7 +2491,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-studio-host"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "bytes",
  "getrandom 0.3.4",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-testkit"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "russh",
  "russh-sftp",
@@ -2520,7 +2520,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-tools"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 dependencies = [
  "encoding_rs",
  "getrandom 0.3.4",
@@ -2538,7 +2538,7 @@ dependencies = [
 
 [[package]]
 name = "reasonix-tui"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 
 [[package]]
 name = "redox_syscall"
@@ -4014,7 +4014,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.0.0-alpha.8"
+version = "1.0.0-rc.1"
 
 [[package]]
 name = "yaml-rust2"
