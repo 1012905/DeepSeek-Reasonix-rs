@@ -131,15 +131,15 @@ pub(crate) fn current_provider(config: &Config) -> String {
         .to_owned()
 }
 
-/// Whether the slot holds a key: the credential store first, then the process
-/// environment the store exports into.
+/// Whether the slot holds a key: the credential store and nothing else. The
+/// reference's read is `storedCredentialValue`, which opens the file and never
+/// the process env, that being the store's own write target (CONFIG-020).
 pub(crate) fn slot_has_key(credentials_path: &Path, slot: &str) -> bool {
     let slot = slot.trim();
     if slot.is_empty() {
         return false;
     }
     reasonix_config::env_file_has_value(credentials_path, slot)
-        || std::env::var(slot).is_ok_and(|value| !value.trim().is_empty())
 }
 
 pub(crate) fn view(entry: &ProviderEntry, current: &str, has_key: bool) -> ProviderView {
