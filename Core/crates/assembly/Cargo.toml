@@ -33,6 +33,8 @@ tokio.workspace = true
 # The scripted relay seam the provider-boundary tests share.
 reasonix-testkit = { workspace = true }
 serde_json.workspace = true
+# The ask-prompt boundary tests drive the real router to a response.
+tower = { version = "0.5", features = ["util"] }
 tempfile = { workspace = true }
 # start_paused drives the coalesce window deterministically in tests.
 tokio = { version = "1", features = ["test-util"] }

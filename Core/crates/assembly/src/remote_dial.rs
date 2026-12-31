@@ -539,3 +539,7 @@ fn host_key_refusal(name: &str, error: HostKeyError) -> RemoteRefusal {
         },
     }
 }
+
+#[cfg(test)]
+#[path = "asks_prompt_tests.rs"]
+mod asks_prompt_tests;
