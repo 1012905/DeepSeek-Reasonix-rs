@@ -187,11 +187,18 @@ pub fn origin_of(raw: &str) -> String {
     };
     match url.scheme.as_str() {
         "http" | "https" if !url.host.is_empty() => {
-            format!("{}://{}", url.scheme, url.host.to_lowercase())
+            format!("{}://{}", url.scheme, lower_host(&url.host))
         }
         "file" => "file://".to_owned(),
         _ => String::new(),
     }
+}
+
+/// Go's `strings.ToLower` over host bytes: an ASCII fold, with the byte that is not
+/// valid UTF-8 becoming the single replacement character it decodes to.
+fn lower_host(host: &[u8]) -> String {
+    let folded: Vec<u8> = host.iter().map(u8::to_ascii_lowercase).collect();
+    String::from_utf8_lossy(&folded).into_owned()
 }
 
 /// `ServesWorkspace`: whether a page is this workspace's own — a file inside it, or
@@ -212,7 +219,7 @@ pub fn serves_workspace(raw: &str, roots: &[String], host: &dyn PathHost) -> boo
         },
         "http" | "https" => {
             let name = url.hostname();
-            name == "127.0.0.1" || name == "::1" || name.eq_ignore_ascii_case("localhost")
+            name == b"127.0.0.1" || name == b"::1" || name.eq_ignore_ascii_case(b"localhost")
         }
         _ => false,
     }
@@ -233,18 +240,18 @@ fn as_address(raw: &str) -> (String, PathKind) {
 /// so it names no local file, and `file://C:/x` is a drive, as browsers read it.
 fn local_file_path(url: &NavUrl, host: &dyn PathHost) -> Option<String> {
     let host_name = &url.host;
-    let path = if host_name.is_empty() || host_name.eq_ignore_ascii_case("localhost") {
+    let path = if host_name.is_empty() || host_name.eq_ignore_ascii_case(b"localhost") {
         url.path.clone()
     } else if host.windows_paths() && is_drive_letter(host_name) {
-        format!("{host_name}{}", url.path)
+        // A drive letter is two ASCII bytes; only its colon-bearing spelling reaches here.
+        format!("{}{}", String::from_utf8_lossy(host_name), url.path)
     } else {
         return None;
     };
     unescape(&path)
 }
 
-fn is_drive_letter(s: &str) -> bool {
-    let b = s.as_bytes();
+fn is_drive_letter(b: &[u8]) -> bool {
     b.len() == 2 && b[1] == b':' && is_letter(b[0])
 }
 
@@ -459,13 +466,14 @@ fn clean_on(path: &str, windows: bool) -> String {
     }
 }
 
-/// The address as the guard reads it: the parts a decision is taken on, with the
-/// path unescaped once as `net/url` does and left as written otherwise.
+/// The address as the guard reads it: the parts a decision is taken on, with the path
+/// unescaped once as `net/url` does and the host held as the bytes it decodes to.
 struct NavUrl {
     scheme: String,
     opaque: String,
-    /// The authority's host and port, as `url.Host`.
-    host: String,
+    /// The authority's host and port, as `url.Host`: bytes, because a host escape
+    /// decodes to a byte that is not a character.
+    host: Vec<u8>,
     userinfo: String,
     path: String,
     raw_path: String,
@@ -476,14 +484,13 @@ struct NavUrl {
 impl NavUrl {
     /// `url.Hostname`: the host without its port and without an IP literal's
     /// brackets.
-    fn hostname(&self) -> &str {
-        let host = self.host.as_str();
-        if let Some(close) = host.find(']') {
-            return host.get(1..close).unwrap_or(host);
+    fn hostname(&self) -> &[u8] {
+        if let Some(close) = self.host.iter().position(|c| *c == b']') {
+            return self.host.get(1..close).unwrap_or(&self.host);
         }
-        match host.rfind(':') {
-            Some(at) => &host[..at],
-            None => host,
+        match self.host.iter().rposition(|c| *c == b':') {
+            Some(at) => &self.host[..at],
+            None => &self.host,
         }
     }
 
@@ -502,7 +509,7 @@ impl NavUrl {
                 }
                 out.push_str(&escape_host(&self.host));
             }
-            let escaped = if valid_encoded(&self.raw_path) {
+            let escaped = if self.raw_path != self.path && valid_encoded(&self.raw_path) {
                 self.raw_path.clone()
             } else {
                 escape_path(&self.path)
@@ -538,7 +545,7 @@ fn parse_address(raw: &str) -> Option<NavUrl> {
         return Some(NavUrl {
             scheme,
             opaque: rest.to_owned(),
-            host: String::new(),
+            host: Vec::new(),
             userinfo: String::new(),
             path: String::new(),
             raw_path: String::new(),
@@ -591,11 +598,9 @@ fn split_scheme(s: &str) -> (String, &str) {
     }
 }
 
-/// `url.parseAuthority`: the user info is not the guard's question, but an address
-/// that cannot be placed is no address at all.
 /// `url.parseAuthority`: the userinfo is kept because it is part of the address the
 /// guard admits, and an authority this cannot place is no authority at all.
-fn parse_authority(authority: &str) -> Option<(String, String)> {
+fn parse_authority(authority: &str) -> Option<(String, Vec<u8>)> {
     let (userinfo, host) = match authority.rfind('@') {
         Some(at) => (&authority[..at], &authority[at + 1..]),
         None => ("", authority),
@@ -607,8 +612,9 @@ fn parse_authority(authority: &str) -> Option<(String, String)> {
 }
 
 /// `url.parseHost`: an IP literal keeps its brackets and its port; a regular name is
-/// validated byte by byte, with a port that is either absent or all digits.
-fn parse_host(host: &str) -> Option<String> {
+/// validated byte by byte, with a port that is either absent or all digits, and every
+/// escape it carries becomes the byte it names.
+fn parse_host(host: &str) -> Option<Vec<u8>> {
     if host.starts_with('[') {
         let close = host.rfind(']')?;
         let port = &host[close + 1..];
@@ -633,7 +639,7 @@ fn parse_host(host: &str) -> Option<String> {
         {
             return None;
         }
-        return Some(fold_host(&format!("[{inner}]{port}")));
+        return Some(decode_host(&format!("[{inner}]{port}")));
     }
     if host.contains('[') || host.contains(']') {
         return None;
@@ -643,7 +649,28 @@ fn parse_host(host: &str) -> Option<String> {
     if !optional_port(port) || !host_characters(name) {
         return None;
     }
-    Some(fold_host(&format!("{name}{port}")))
+    Some(decode_host(&format!("{name}{port}")))
+}
+
+/// `url.unescape(s, encodeHost)`: the escapes `host_characters` admits — a percent's
+/// own, and one for every other byte — become those bytes. A `%` that opens nothing is
+/// not a host byte and never reaches here.
+fn decode_host(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let Some(value) = hex2(b, i + 1)
+        {
+            out.push(value);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
 }
 
 fn optional_port(port: &str) -> bool {
@@ -673,26 +700,6 @@ fn host_characters(name: &str) -> bool {
         i += 1;
     }
     true
-}
-
-/// The `%25` of a host is the percent it decodes to; every other escape stands.
-fn fold_host(name: &str) -> String {
-    let b = name.as_bytes();
-    if !b.contains(&b'%') {
-        return name.to_owned();
-    }
-    let mut out: Vec<u8> = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && hex2(b, i + 1) == Some(b'%') {
-            out.push(b'%');
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| name.to_owned())
 }
 
 fn host_byte(c: u8) -> bool {
@@ -792,15 +799,12 @@ fn valid_encoded(s: &str) -> bool {
 }
 
 /// `url.escape` for a host: everything outside the host character set, and every
-/// non-ASCII byte, as `%XX`. A percent is escaped unless it already opens an escape.
-fn escape_host(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let b = s.as_bytes();
-    for (i, c) in b.iter().enumerate() {
-        let keep = *c < 0x80
-            && (*c != b'%' || hex2(b, i + 1).is_some())
-            && (host_byte(*c) || matches!(*c, b':' | b'@' | b'/'));
-        if keep {
+/// non-ASCII byte, as `%XX`. A decoded host's percent is a literal one, so it is
+/// escaped: the address the guard returns names the host it judged.
+fn escape_host(b: &[u8]) -> String {
+    let mut out = String::with_capacity(b.len());
+    for c in b {
+        if *c < 0x80 && (host_byte(*c) || matches!(*c, b':' | b'@' | b'/')) {
             out.push(*c as char);
         } else {
             out.push_str(&format!("%{c:02X}"));
