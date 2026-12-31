@@ -14,6 +14,7 @@
 
 pub mod adjudication;
 pub mod branch_at;
+pub mod browser;
 pub mod capability_scope;
 pub mod commitdraft;
 pub mod conflict_diagnostic;
