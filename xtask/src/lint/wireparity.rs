@@ -34,9 +34,9 @@ pub const RULE: &str = "wire-parity";
 const KIND_FILE: &str = "Core/crates/contract/src/event.rs";
 const KIND_MARKER: &str = "WIRE_NAMES";
 
-/// The modules that write frame kinds, each naming them in a `pub const` so the
-/// claim is a declaration rather than a search: a kind in the taxonomy that no
-/// producer names is a frame this tree can describe and never send.
+/// The modules that write frame kinds, each naming them in a `pub const`. That name
+/// is the handle the gate follows: a declared kind no code builds is a frame this
+/// tree can describe and never send.
 const KIND_WRITERS: [&str; 2] = [
     "Core/crates/agent/src/sink.rs",
     "Core/crates/ext/src/uihub.rs",
@@ -83,6 +83,19 @@ pub enum SurfaceGap {
     UnknownKind(&'static str),
     /// The kind is in the taxonomy and no producer module names it.
     Unproduced(&'static str),
+    /// A producer declares the kind and no code builds a frame from it, so the
+    /// row's surface is a constant with no send behind it.
+    KindNeverBuilt {
+        kind: &'static str,
+        declared_at: String,
+    },
+    /// A frame of the kind is built, and nowhere it is built does the row's type
+    /// appear as data, so the kind carries these bytes on paper only.
+    KindShapeUnproven {
+        kind: &'static str,
+        site: String,
+        type_name: String,
+    },
     /// The named site never shapes the row's type.
     NoShapeAtSite {
         site: &'static str,
@@ -144,22 +157,39 @@ fn frame_kinds(root: &Path) -> Result<BTreeSet<String>, ()> {
     Ok(kinds)
 }
 
-/// The frame kinds a kernel module declares it writes: the value of every
-/// `pub const …: &str = "…"` in the producer modules.
-fn written_kinds(root: &Path) -> Result<BTreeSet<String>, ()> {
-    let mut out = BTreeSet::new();
+/// One `pub const …: &str = "…"` line in a producer module: the wire value it
+/// declares, the name a construction has to reference, and where it sits.
+struct KindWrite {
+    file: &'static str,
+    name: String,
+    line: usize,
+}
+
+/// The frame kinds each producer module declares, keyed by wire value. The name is
+/// what an emitter must use, so a declaration can be told from a send.
+fn declared_writes(root: &Path) -> Result<BTreeMap<String, Vec<KindWrite>>, ()> {
+    let mut out: BTreeMap<String, Vec<KindWrite>> = BTreeMap::new();
     for file in KIND_WRITERS {
         let source = fs::read_to_string(root.join(file)).map_err(|_| ())?;
-        for line in source.lines() {
+        for (index, line) in source.lines().enumerate() {
             let Some(rest) = line.trim_start().strip_prefix("pub const") else {
                 continue;
             };
-            let Some((_, value)) = rest.split_once("= \"") else {
+            let Some((head, value)) = rest.split_once("= \"") else {
                 continue;
             };
-            if let Some(end) = value.find('"') {
-                out.insert(value[..end].to_string());
+            let Some(end) = value.find('"') else { continue };
+            let name = head.split(':').next().unwrap_or("").trim();
+            if !is_ident(name) {
+                continue;
             }
+            out.entry(value[..end].to_string())
+                .or_default()
+                .push(KindWrite {
+                    file,
+                    name: name.to_string(),
+                    line: index + 1,
+                });
         }
     }
     if out.is_empty() {
@@ -289,9 +319,12 @@ const READERS: [&str; 4] = [
     "serde_json::from_str::<",
     "serde_json::from_value::<",
 ];
-/// Route rows whose carriage the arm cannot prove: recorded debt, one per line,
-/// an array that only shrinks.
+/// Rows whose carriage the arm cannot prove: recorded debt, one per line, an array
+/// that only shrinks. A frame row spells its surface `/frame/<kind>`.
 pub const CARRIAGE_TABLE: &str = "xtask/wireparity-carriage-baseline.json";
+/// The namespace a frame row's carriage debt is keyed under: a frame kind is no
+/// path the router mounts, so it cannot collide with a route pattern.
+const FRAME_SURFACE: &str = "/frame/";
 
 /// What a mounted arm does where its pattern answers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -871,9 +904,11 @@ fn shapes_value(source: &str, type_name: &str) -> bool {
 pub fn surface_gap(root: &Path, emitter: &Emitter, type_name: &str) -> Option<SurfaceGap> {
     match emitter {
         Emitter::Route(pattern) => route_gap(root, pattern, type_name),
-        Emitter::Frame(kind) => kind_gap(root, kind),
+        Emitter::Frame(kind) => kind_gap(root, kind, Some(type_name)),
         Emitter::Card { frame, site } => {
-            if let Some(gap) = kind_gap(root, frame) {
+            // A card's bytes are shaped at `site`, so its kind arm proves only
+            // that a frame of the kind is ever built.
+            if let Some(gap) = kind_gap(root, frame, None) {
                 return Some(gap);
             }
             match fs::read_to_string(root.join(site)) {
@@ -955,16 +990,234 @@ fn keep(slot: &mut Option<SurfaceGap>, gap: SurfaceGap) {
     }
 }
 
-fn kind_gap(root: &Path, kind: &'static str) -> Option<SurfaceGap> {
+fn kind_gap(root: &Path, kind: &'static str, type_name: Option<&str>) -> Option<SurfaceGap> {
     match frame_kinds(root) {
-        Err(()) => Some(SurfaceGap::AuthorityUnavailable("frame-kind taxonomy")),
-        Ok(kinds) if !kinds.contains(kind) => Some(SurfaceGap::UnknownKind(kind)),
-        Ok(_) => match written_kinds(root) {
-            Err(()) => Some(SurfaceGap::AuthorityUnavailable("frame-kind writers")),
-            Ok(written) if written.contains(kind) => None,
-            Ok(_) => Some(SurfaceGap::Unproduced(kind)),
-        },
+        Err(()) => return Some(SurfaceGap::AuthorityUnavailable("frame-kind taxonomy")),
+        Ok(kinds) if !kinds.contains(kind) => return Some(SurfaceGap::UnknownKind(kind)),
+        Ok(_) => {}
     }
+    let writes = match declared_writes(root) {
+        Err(()) => return Some(SurfaceGap::AuthorityUnavailable("frame-kind writers")),
+        Ok(writes) => writes,
+    };
+    let declared = match writes.get(kind) {
+        Some(declared) => declared,
+        None => return Some(SurfaceGap::Unproduced(kind)),
+    };
+    let mut best: Option<SurfaceGap> = None;
+    for write in declared {
+        let sources = match producer_sources(root, write.file) {
+            Err(()) => {
+                return Some(SurfaceGap::AuthorityUnavailable("frame emitter sources"));
+            }
+            Ok(sources) => sources,
+        };
+        let built: Vec<(String, usize)> = sources
+            .iter()
+            .filter_map(|(file, source)| {
+                constant_site(source, file == write.file, &write.name, write.line)
+                    .map(|line| (file.clone(), line))
+            })
+            .collect();
+        if built.is_empty() {
+            continue;
+        }
+        let type_name = type_name?;
+        for (file, _) in &built {
+            let carries = sources
+                .iter()
+                .find(|(name, _)| name == file)
+                .is_some_and(|(_, source)| type_is_data(source, type_name));
+            if carries {
+                return None;
+            }
+        }
+        let (file, line) = &built[0];
+        keep(
+            &mut best,
+            SurfaceGap::KindShapeUnproven {
+                kind,
+                site: format!("{file}:{line}"),
+                type_name: type_name.to_string(),
+            },
+        );
+    }
+    best.or_else(|| {
+        let first = &declared[0];
+        Some(SurfaceGap::KindNeverBuilt {
+            kind,
+            declared_at: format!("{}:{}", first.file, first.line),
+        })
+    })
+}
+
+/// The sources that may build a frame of a producer's kind: the `src` tree of the
+/// crate owning the declaring module, comment-blanked with every `#[cfg(test)]` item
+/// removed, because a fixture that sends a frame is not a producer.
+fn producer_sources(root: &Path, file: &str) -> Result<Vec<(String, String)>, ()> {
+    static CACHE: Mutex<BTreeMap<String, Vec<(String, String)>>> = Mutex::new(BTreeMap::new());
+    let head = file
+        .split_once("/src/")
+        .map(|(head, _)| format!("{head}/src"))
+        .ok_or(())?;
+    let key = format!("{}|{head}", root.display());
+    if let Some(guard) = locked(&CACHE)
+        && let Some(found) = guard.get(&key)
+    {
+        return Ok(found.clone());
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![root.join(&head)];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = match path.file_name().and_then(|n| n.to_str()) {
+                Some(name) => name.to_string(),
+                None => continue,
+            };
+            if path.is_dir() {
+                if name != "tests" {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if !name.ends_with(".rs")
+                || name == "tests.rs"
+                || name.ends_with("_tests.rs")
+                || name.ends_with("_test.rs")
+            {
+                continue;
+            }
+            let Ok(body) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(path.as_path())
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = without_tests(&code_text(&body.replace("\r\n", "\n")));
+            out.push((rel, text));
+        }
+    }
+    if out.is_empty() {
+        return Err(());
+    }
+    out.sort();
+    locked(&CACHE).ok_or(())?.insert(key, out.clone());
+    Ok(out)
+}
+
+/// The first line where a blanked source uses `name` as a value. Another file has to
+/// reach it through a path; the declaring file may spell it bare, and its own
+/// declaration line and any `use` of it name no frame.
+fn constant_site(source: &str, declaring: bool, name: &str, declared_line: usize) -> Option<usize> {
+    let mut at = 0;
+    while let Some(start) = find_word(source, name, at) {
+        at = start + name.len();
+        let line = source[..start].lines().count();
+        if line == declared_line {
+            continue;
+        }
+        let head = source[..start].rsplit('\n').next().unwrap_or("");
+        if strip_visibility(head.trim_start()).starts_with("use ") {
+            continue;
+        }
+        if head.trim_end().ends_with("::") || declaring {
+            return Some(line);
+        }
+    }
+    None
+}
+
+/// Whether the file that builds the frame also holds the row's type as data: a local
+/// literal, a literal written through its module path, or one under the alias the
+/// file imported it as, which is how the kernel spells a wire type that collides.
+fn type_is_data(source: &str, type_name: &str) -> bool {
+    names_type(source, type_name)
+        || imported_as(source, type_name)
+            .iter()
+            .any(|alias| names_type(source, alias))
+}
+
+/// `shapes_value` plus the two spellings it reads as a path or a borrow: a literal
+/// written through its module path, and a borrowed slice's element type.
+fn names_type(source: &str, type_name: &str) -> bool {
+    if shapes_value(source, type_name) {
+        return true;
+    }
+    let mut at = 0;
+    while let Some(start) = find_word(source, type_name, at) {
+        at = start + type_name.len();
+        let left = source[..start].trim_end();
+        let right = source[at..].trim_start();
+        if left.ends_with("::") && right.starts_with('{')
+            || left.ends_with("&[") && right.starts_with(']')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// The aliases a file imports `type_name` under, read off the `as` clause.
+fn imported_as(source: &str, type_name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in source.lines() {
+        let text = strip_visibility(line.trim_start());
+        if !text.starts_with("use ") {
+            continue;
+        }
+        let Some(at) = find_word(text, type_name, 0) else {
+            continue;
+        };
+        let Some(rest) = text[at + type_name.len()..].trim_start().strip_prefix("as") else {
+            continue;
+        };
+        let alias: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if is_ident(&alias) && alias != type_name && !out.contains(&alias) {
+            out.push(alias);
+        }
+    }
+    out
+}
+
+/// The source with every `#[cfg(test)]` item's span blanked, byte for byte, so the
+/// lines a site reports stay the lines the file has.
+fn without_tests(source: &str) -> String {
+    let mut cut: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while let Some(found) = source[at..].find("#[cfg(test)]") {
+        let start = at + found;
+        at = start + "#[cfg(test)]".len();
+        if start < cut.last().map_or(0, |(_, end)| *end) {
+            continue;
+        }
+        let Some(open) = body_open(source, start) else {
+            continue;
+        };
+        if let Some(close) = brace_span(source, open) {
+            cut.push((start, close + 1));
+        }
+    }
+    let mut out = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for (start, end) in cut {
+        out.push_str(&source[cursor..start]);
+        for ch in source[start..end].chars() {
+            out.push(if ch == '\n' { '\n' } else { ' ' });
+        }
+        cursor = end;
+    }
+    out.push_str(&source[cursor..]);
+    out
 }
 
 /// One line of the recorded carriage debt: the pattern and type it excuses, and
@@ -983,7 +1236,7 @@ fn carriage_key(pattern: &str, type_name: &str) -> String {
     format!("{pattern} | {type_name}")
 }
 
-/// The rows a route arm leaves unproven, as opposed to the ones that say the
+/// The rows a surface arm leaves unproven, as opposed to the ones that say the
 /// surface is missing or unreadable — recorded debt excuses the first kind only.
 fn unproven_carriage(gap: &Option<SurfaceGap>) -> bool {
     matches!(
@@ -991,7 +1244,20 @@ fn unproven_carriage(gap: &Option<SurfaceGap>) -> bool {
         Some(SurfaceGap::RouteRefuses { .. })
             | Some(SurfaceGap::HandBuiltBody { .. })
             | Some(SurfaceGap::RouteShapeUnproven { .. })
+            | Some(SurfaceGap::KindNeverBuilt { .. })
+            | Some(SurfaceGap::KindShapeUnproven { .. })
     )
+}
+
+/// The identity a carriage row is keyed by: the route pattern, or the frame kind
+/// under `FRAME_SURFACE`.
+fn carriage_surface(emitter: &Emitter) -> String {
+    match emitter {
+        Emitter::Route(pattern) => (*pattern).to_string(),
+        Emitter::Frame(kind) | Emitter::Card { frame: kind, .. } => {
+            format!("{FRAME_SURFACE}{kind}")
+        }
+    }
 }
 
 /// The recorded rows, read one per line without a JSON dependency the way
@@ -1077,8 +1343,8 @@ fn table_finding(line: usize, message: String) -> Finding {
 }
 
 /// The recorded array against the live table: a row that cannot be read as
-/// `pattern | type | reason`, one naming no READY route row, and one repeated
-/// are all defects, because each lets a missing claim look like a retired one.
+/// `pattern | type | reason`, one naming no READY row, and one repeated are all
+/// defects, because each lets a missing claim look like a retired one.
 pub fn carriage_findings(root: &Path) -> Vec<Finding> {
     let Some(rows) = load_carriage(root) else {
         return vec![table_finding(
@@ -1091,10 +1357,7 @@ pub fn carriage_findings(root: &Path) -> Vec<Finding> {
     };
     let live: BTreeSet<String> = wireparity_table::READY
         .iter()
-        .filter_map(|row| match row.emitter {
-            Emitter::Route(pattern) => Some(carriage_key(pattern, row.rust_type)),
-            _ => None,
-        })
+        .map(|row| carriage_key(&carriage_surface(&row.emitter), row.rust_type))
         .collect();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut out = Vec::new();
@@ -1127,7 +1390,7 @@ pub fn carriage_findings(root: &Path) -> Vec<Finding> {
         if !live.contains(&key) {
             out.push(table_finding(
                 row.line,
-                format!("{key} is recorded and no READY route row names it any more"),
+                format!("{key} is recorded and no READY row names it any more"),
             ));
         }
     }
@@ -1144,18 +1407,16 @@ pub fn carriage_recorded_count(root: &Path) -> usize {
 /// catch, and the shapes tell a reader nothing about it.
 fn surface_findings(root: &Path, pair: &PairView, emitter: &Emitter) -> Vec<Finding> {
     let gap = surface_gap(root, emitter, pair.rust_type);
-    if let Emitter::Route(pattern) = emitter {
-        let record = find_carriage(root, pattern, pair.rust_type);
-        match carriage_verdict(record.as_ref(), &gap) {
-            Some(CarriageVerdict::Retired { line, key }) => {
-                return vec![table_finding(
-                    line,
-                    format!("{key} carries its row now: the array only shrinks"),
-                )];
-            }
-            Some(CarriageVerdict::Held) => return Vec::new(),
-            _ => {}
+    let record = find_carriage(root, &carriage_surface(emitter), pair.rust_type);
+    match carriage_verdict(record.as_ref(), &gap) {
+        Some(CarriageVerdict::Retired { line, key }) => {
+            return vec![table_finding(
+                line,
+                format!("{key} carries its row now: the array only shrinks"),
+            )];
         }
+        Some(CarriageVerdict::Held) => return Vec::new(),
+        _ => {}
     }
     let Some(gap) = gap else {
         return Vec::new();
@@ -1174,6 +1435,20 @@ fn surface_findings(root: &Path, pair: &PairView, emitter: &Emitter) -> Vec<Find
         SurfaceGap::Unproduced(kind) => format!(
             "{} claims frame kind {kind:?}, which the taxonomy lists and no producer \
              module names: a describable frame is not a sent one",
+            pair.rust_type
+        ),
+        SurfaceGap::KindNeverBuilt { kind, declared_at } => format!(
+            "{} claims frame kind {kind:?}, which {declared_at:?} declares and no kernel \
+             code ever builds: a constant is not an emitter",
+            pair.rust_type
+        ),
+        SurfaceGap::KindShapeUnproven {
+            kind,
+            site,
+            type_name,
+        } => format!(
+            "{} claims frame kind {kind:?} and no value at {site:?} is tied to \
+             {type_name}, so the kind's bytes are this row's on paper only",
             pair.rust_type
         ),
         SurfaceGap::NoShapeAtSite { site, type_name } => format!(
@@ -2023,6 +2298,15 @@ export interface Outer extends Base {
         fs::write(path, content).unwrap();
     }
 
+    /// A taxonomy holding the one kind the frame fixtures below claim.
+    fn write_taxonomy(root: &Path, kind: &str) {
+        write(
+            root,
+            KIND_FILE,
+            &format!("pub const WIRE_NAMES: [&str; 1] = [\n    \"{kind}\",\n];\n"),
+        );
+    }
+
     fn pair_for<'a>(
         rust_file: &'a str,
         rust_type: &'a str,
@@ -2324,21 +2608,180 @@ export interface Outer extends Base {
     #[test]
     fn a_declared_kind_nothing_builds_is_a_gap() {
         let root = fixture_root("kind-declared-never-built");
-        write(
-            &root,
-            KIND_FILE,
-            "pub const WIRE_NAMES: [&str; 1] = [\n    \"graph_delta\",\n];\n",
-        );
+        write_taxonomy(&root, "graph_delta");
         write(
             &root,
             KIND_WRITERS[0],
             "pub mod kind {\n    pub const GRAPH_DELTA: &str = \"graph_delta\";\n}\n",
         );
-        write(&root, KIND_WRITERS[1], "pub struct Hub;\n");
+        write(
+            &root,
+            KIND_WRITERS[1],
+            "pub const NOTHING: &str = \"notice\";\n",
+        );
         let gap = surface_gap(&root, &Emitter::Frame("graph_delta"), "Delta");
         assert!(
-            gap.is_some(),
+            matches!(
+                gap,
+                Some(SurfaceGap::KindNeverBuilt {
+                    kind: "graph_delta",
+                    ..
+                })
+            ),
             "a declared kind with no construction site read as produced: {gap:?}"
+        );
+    }
+
+    /// The producer file's own comment is not a send, either: the arm reads code,
+    /// so a doc mention of the constant cannot stand in for a construction.
+    #[test]
+    fn a_kind_named_only_in_prose_is_never_built() {
+        let root = fixture_root("kind-named-in-prose");
+        write_taxonomy(&root, "graph_delta");
+        write(
+            &root,
+            KIND_WRITERS[0],
+            "pub mod kind {\n    pub const GRAPH_DELTA: &str = \"graph_delta\";\n}\n",
+        );
+        write(
+            &root,
+            KIND_WRITERS[1],
+            "pub const NOTHING: &str = \"notice\";\n",
+        );
+        write(
+            &root,
+            "Core/crates/agent/src/run.rs",
+            "// kind::GRAPH_DELTA ships the next wave.\nfn idle() {}\n",
+        );
+        let gap = surface_gap(&root, &Emitter::Frame("graph_delta"), "Delta");
+        assert!(
+            matches!(gap, Some(SurfaceGap::KindNeverBuilt { .. })),
+            "a comment read as an emitter: {gap:?}"
+        );
+    }
+
+    /// A frame built only inside `#[cfg(test)]` is a fixture, and a fixture is not a
+    /// producer: the row would claim bytes no run ever sends.
+    #[test]
+    fn a_kind_built_only_in_a_test_module_is_never_built() {
+        let root = fixture_root("kind-built-in-tests");
+        write_taxonomy(&root, "graph_delta");
+        write(
+            &root,
+            KIND_WRITERS[0],
+            "pub mod kind {\n    pub const GRAPH_DELTA: &str = \"graph_delta\";\n}\n",
+        );
+        write(
+            &root,
+            KIND_WRITERS[1],
+            "pub const NOTHING: &str = \"notice\";\n",
+        );
+        write(
+            &root,
+            "Core/crates/agent/src/run.rs",
+            "use reasonix_contract::agentgraph::Delta;\n#[cfg(test)]\nmod tests {\n    fn sample() -> Delta {\n        Delta { nodes: Vec::new() }\n    }\n}\n",
+        );
+        let gap = surface_gap(&root, &Emitter::Frame("graph_delta"), "Delta");
+        assert!(
+            matches!(gap, Some(SurfaceGap::KindNeverBuilt { .. })),
+            "a test fixture read as an emitter: {gap:?}"
+        );
+    }
+
+    /// Naming the kind is half the claim: the frame has to carry the row's type, or
+    /// the pair is compared and the row's bytes belong to nobody.
+    #[test]
+    fn a_built_frame_that_never_handles_the_type_is_a_gap() {
+        let root = fixture_root("kind-built-type-absent");
+        write_taxonomy(&root, "graph_delta");
+        write(
+            &root,
+            KIND_WRITERS[0],
+            "pub mod kind {\n    pub const GRAPH_DELTA: &str = \"graph_delta\";\n}\n",
+        );
+        write(
+            &root,
+            KIND_WRITERS[1],
+            "pub const NOTHING: &str = \"notice\";\n",
+        );
+        write(
+            &root,
+            "Core/crates/agent/src/run.rs",
+            "fn send(sink: &dyn Sink) {\n    sink.emit(Event {\n        kind: kind::GRAPH_DELTA.to_owned(),\n        ..Event::default()\n    });\n}\n",
+        );
+        let gap = surface_gap(&root, &Emitter::Frame("graph_delta"), "Delta");
+        let Some(SurfaceGap::KindShapeUnproven {
+            kind: "graph_delta",
+            site,
+            type_name,
+        }) = &gap
+        else {
+            panic!("a frame without the row's type read as carried: {gap:?}");
+        };
+        assert_eq!(
+            (site.as_str(), type_name.as_str()),
+            ("Core/crates/agent/src/run.rs:3", "Delta")
+        );
+    }
+
+    /// The type is carried under the name the file imports it as, which is how the
+    /// kernel spells a wire type that collides with a local one.
+    #[test]
+    fn a_built_frame_carries_its_row_under_an_alias() {
+        let root = fixture_root("kind-built-under-alias");
+        write_taxonomy(&root, "graph_delta");
+        write(
+            &root,
+            KIND_WRITERS[0],
+            "pub mod kind {\n    pub const GRAPH_DELTA: &str = \"graph_delta\";\n}\n",
+        );
+        write(
+            &root,
+            KIND_WRITERS[1],
+            "pub const NOTHING: &str = \"notice\";\n",
+        );
+        write(
+            &root,
+            "Core/crates/agent/src/run.rs",
+            "use reasonix_contract::agentgraph::Delta as GraphDelta;\nfn send(sink: &dyn Sink) {\n    sink.emit(Event {\n        kind: kind::GRAPH_DELTA.to_owned(),\n        graph: Some(GraphDelta { nodes: Vec::new() }),\n        ..Event::default()\n    });\n}\n",
+        );
+        assert_eq!(
+            surface_gap(&root, &Emitter::Frame("graph_delta"), "Delta"),
+            None
+        );
+    }
+
+    /// A card's bytes are shaped at its own site, so its kind arm stops at the
+    /// construction: the type tie is the site's to prove.
+    #[test]
+    fn a_cards_kind_arm_stops_at_the_construction() {
+        let root = fixture_root("card-kind-built");
+        write_taxonomy(&root, "graph_delta");
+        write(
+            &root,
+            KIND_WRITERS[0],
+            "pub mod kind {\n    pub const GRAPH_DELTA: &str = \"graph_delta\";\n}\n",
+        );
+        write(
+            &root,
+            KIND_WRITERS[1],
+            "pub const NOTHING: &str = \"notice\";\n",
+        );
+        write(
+            &root,
+            "Core/crates/agent/src/run.rs",
+            "fn send(sink: &dyn Sink) {\n    sink.emit(Event {\n        kind: kind::GRAPH_DELTA.to_owned(),\n        graph: Some(Delta { nodes: Vec::new() }),\n        ..Event::default()\n    });\n}\n",
+        );
+        assert_eq!(
+            surface_gap(
+                &root,
+                &Emitter::Card {
+                    frame: "graph_delta",
+                    site: "Core/crates/agent/src/run.rs",
+                },
+                "Delta"
+            ),
+            None
         );
     }
 
@@ -2511,7 +2954,8 @@ use crate::other::Spec;
     }
 
     /// The committed array is read the way the gate reads it: every row parses, is
-    /// unique, names a live READY pair, and its route is mounted.
+    /// unique, names a live READY pair, and its surface is a mounted route or a
+    /// declared frame kind.
     #[test]
     fn the_committed_carriage_array_is_credible() {
         let r = root();
@@ -2523,12 +2967,20 @@ use crate::other::Spec;
         let rows = load_carriage(&r).expect("the array is committed");
         assert_eq!(carriage_recorded_count(&r), rows.len());
         let mounted = mounted_routes(&r).expect("the mounted inventory reads");
+        let kinds = frame_kinds(&r).expect("the declared frame taxonomy reads");
         for row in &rows {
-            assert!(
-                mounted.contains(&crate::ports::canonical(&row.pattern)),
-                "{} is recorded and not mounted",
-                row.pattern
-            );
+            match row.pattern.strip_prefix(FRAME_SURFACE) {
+                Some(kind) => assert!(
+                    kinds.contains(kind),
+                    "{} is recorded and no taxonomy lists it",
+                    row.pattern
+                ),
+                None => assert!(
+                    mounted.contains(&crate::ports::canonical(&row.pattern)),
+                    "{} is recorded and not mounted",
+                    row.pattern
+                ),
+            }
         }
     }
 
