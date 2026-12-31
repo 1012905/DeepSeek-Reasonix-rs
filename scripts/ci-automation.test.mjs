@@ -2210,6 +2210,35 @@ test("the staging leg reads the pin, downloads, and weighs the bytes before it u
   }
 });
 
+// The order above guards the step by name. A second fetch tucked into that same step, or an
+// address typed straight into a run line beside the pin that names it, would carry no weight and
+// no digest and still leave the named step green, so the class of external fetches is read off
+// the commands themselves.
+const IS_FETCH = /(^|[\s("'=])((curl|wget)(\.exe)?|invoke-webrequest|iwr|start-bitstransfer)\b/i;
+test("the release leg's external fetches take a pinned address and a guarded step", () => {
+  const body = stepsOf(code(workflow("release-studio-tauri")));
+  const fetchLines = commandLines(body).flat().filter((line) => IS_FETCH.test(line));
+  // A filter that matches nothing turns both assertions below into a tautology, which is the
+  // shape this suite already refuses: only judge a class that is inhabited.
+  assert.ok(
+    fetchLines.length > 0,
+    "no fetch command runs anywhere in the Studio release leg: the class this test reads is empty, so it decides nothing",
+  );
+  // An address spelled into a run line is a second source of truth for the artifact. The byte
+  // count and the digests can be lifted to match it, and then nothing left ties the package to
+  // TUI/bundle.json, which is the only record of what this leg is meant to ship.
+  const inline = fetchLines.filter((line) => /https?:\/\//.test(line));
+  assert.deepEqual(inline, [], "these fetch commands name their address inline instead of taking it from a committed pin");
+  const unheld = body
+    .filter((step) => step.split(/\r?\n/).some((line) => IS_FETCH.test(line)))
+    .filter((step) => !step.includes(`- name: ${STAGING_STEP}`));
+  assert.deepEqual(
+    unheld.map((step) => (step.match(/^ {6}- name: (.+)$/m) ?? [, "(unnamed)"])[1]),
+    [],
+    `these Studio release steps fetch outside ${STAGING_STEP}, which is the only leg held to a pin, a byte count, and a digest before the unpack`,
+  );
+});
+
 test("the staged launch profiles reach only for a host the package lays down beside them", () => {
   const staged = stagingStep().match(/\$dest = "([^"]+)"/);
   assert.ok(staged, `the ${STAGING_STEP} step no longer declares the $dest it stages into`);

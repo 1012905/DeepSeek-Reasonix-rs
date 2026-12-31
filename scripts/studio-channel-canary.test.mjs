@@ -481,8 +481,33 @@ test("the channel read-back outwaits the freshness the edge advertises", () => {
   }
   // And the transport is the only thing that reads the public address in either workflow: the
   // guarantee is worthless if a caller can ask once, unbusted, and call that verification.
+  // The class is a read of the channel, so the ban is keyed on the address the transport
+  // composes, not on the word for a downloader: a channel read spelled with any other tool
+  // passes a token ban, and a fetch of an unrelated pinned release archive asks it nothing.
+  // A pinned archive is a different promise — it is held to declare its size and digest
+  // before it is unpacked by `scripts/ci-automation.test.mjs`, which owns step structure.
+  const channelHost = channel.raw_host.replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "");
+  assert.ok(
+    /^[^/]+$/i.test(channelHost) && channelHost.includes("."),
+    `studio-update-channel.sh defaults raw_host to ${channel.raw_host}, which yields no bare host to key the ban on`,
+  );
   for (const name of ["release-studio-tauri", "withdraw-studio-version"]) {
-    ban(code(workflow(name)), /\bcurl\b/, `${name} fetches a channel document without the transport's probe`);
+    const body = code(workflow(name));
+    // A fence around an empty field decides nothing, so the channel has to be addressed
+    // here at all before the ban on addressing it anywhere else means anything.
+    assert.match(
+      flattened(body),
+      /studio-update-channel\.sh/,
+      `${name} never invokes the channel transport: nothing here decides how the channel is read`,
+    );
+    for (const [i, step] of stepsOf(body).entries()) {
+      if (/studio-update-channel\.sh/.test(step)) continue;
+      ban(
+        flattened(step),
+        new RegExp(escape(channelHost), "i"),
+        `${name} step ${i + 1} names the channel host ${channelHost} outside the transport, reading the channel without its probe`,
+      );
+    }
   }
 });
 
