@@ -82,7 +82,7 @@ impl ProdHttp {
             .map_err(|_| format!("unparsable OAuth URL {url:?}"))?;
         let mut builder = Request::builder().method(method).uri(uri);
         builder = builder.header(ACCEPT, "application/json");
-        if let Some((content_type, bytes)) = &body {
+        if let Some((content_type, _)) = &body {
             builder = builder.header(CONTENT_TYPE, *content_type);
         }
         let request = builder
@@ -95,7 +95,7 @@ impl ProdHttp {
                 .await
                 .map_err(|err| redact_credentials(&err.to_string()))?;
             let status = response.status();
-            let bytes = drain_body(response, MAX_HTTP_BODY)
+            let bytes = drain_body(response.into_body(), MAX_HTTP_BODY)
                 .await
                 .map_err(|err| redact_credentials(&err.to_string()))?;
             if !status.is_success() {
@@ -258,14 +258,6 @@ impl CallbackSource for LoopbackCallback {
     }
 }
 
-impl std::fmt::Display for LoopbackCallbackAddrDisplay {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-struct LoopbackCallbackAddrDisplay(SocketAddr);
-
 /// Reads one request head, bounded so a connection that never finishes cannot
 /// hold the loop open. `None` when the head never arrived.
 fn read_request_head(stream: &mut TcpStream) -> Option<String> {
@@ -345,7 +337,6 @@ mod tests {
     use super::*;
     use crate::mcp::oauth::flow::{OAuthRequest, ScriptedHttp};
     use crate::mcp::oauth::state;
-    use std::io::Write as _;
 
     /// A scratch state directory.
     fn state_dir() -> tempfile::TempDir {
@@ -502,8 +493,11 @@ mod tests {
             let (mut stream, _) = listener.accept().expect("one connection");
             let mut buf = Vec::new();
             let mut chunk = [0u8; 1024];
-            while matches!(stream.read(&mut chunk), Ok(n) if n > 0) {
-                buf.extend_from_slice(&chunk[..n]);
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
             }
             let head = String::from_utf8_lossy(&buf).into_owned();
             stream
@@ -610,8 +604,8 @@ mod tests {
         );
         assert!(
             seen.iter().any(|request| matches!(request,
-                OAuthRequest::PostForm { url, body }
-                    if url == "https://auth.example.test/token" && body.contains(&redirect_uri)
+                OAuthRequest::PostForm { url, form }
+                    if url == "https://auth.example.test/token" && form.contains(&redirect_uri)
             )),
             "the token exchange carries the bound redirect URI: {seen:?}"
         );

@@ -201,6 +201,18 @@ fn catalog_failure(failure: &CatalogFailure) -> String {
     }
 }
 
+/// Go's two signin classes a caller must tell apart: a request that can
+/// never sign in, and everything the server's side said no to.
+fn signin_error(error: OAuthError) -> McpRuntimeError {
+    match error {
+        OAuthError::NotHttpTransport | OAuthError::ExplicitAuthConfigured => {
+            McpRuntimeError::SignInIneligible
+        }
+        OAuthError::CallbackTimeout => McpRuntimeError::SignInTimedOut,
+        other => McpRuntimeError::Failed(other.to_string()),
+    }
+}
+
 fn mcp_tool_from_cached(tool: &CachedTool) -> McpTool {
     let mut annotations = serde_json::Map::new();
     if tool.read_only {
@@ -404,20 +416,8 @@ impl McpRuntime for McpRuntimeStore {
         };
         // Go authorizeAndReconnect: the stored token first, then the server
         // reconnects with it.
-        oauth::authorize_in_production(&request).map_err(Self::signin_error)?;
+        oauth::authorize_in_production(&request).map_err(signin_error)?;
         self.reconnect(entry, root)
-    }
-
-    /// Go's two signin classes a caller must tell apart: a request that can
-    /// never sign in, and everything the server's side said no to.
-    fn signin_error(error: OAuthError) -> McpRuntimeError {
-        match error {
-            OAuthError::NotHttpTransport | OAuthError::ExplicitAuthConfigured => {
-                McpRuntimeError::SignInIneligible
-            }
-            OAuthError::CallbackTimeout => McpRuntimeError::SignInTimedOut,
-            other => McpRuntimeError::Failed(other.to_string()),
-        }
     }
 
     fn trust(&self, name: &str, digest: &str) -> Result<Vec<String>, McpRuntimeError> {

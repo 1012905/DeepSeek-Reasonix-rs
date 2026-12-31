@@ -809,7 +809,7 @@ pub fn authorize(
     let method =
         choose_token_endpoint_auth_method(&auth_meta.token_endpoint_auth_methods_supported);
     let redirect_uri = callback.redirect_uri();
-    let dcr_body = dynamic_registration_body(redirect_uri, &method);
+    let dcr_body = dynamic_registration_body(&redirect_uri, &method);
     let dcr_raw = http
         .post_json(&auth_meta.registration_endpoint, &dcr_body)
         .map_err(OAuthError::Registration)?;
@@ -837,7 +837,7 @@ pub fn authorize(
     let authorization_url = build_authorization_url(
         &authorization_endpoint,
         &registration.client_id,
-        redirect_uri,
+        &redirect_uri,
         &state,
         &verifier,
         &resource,
