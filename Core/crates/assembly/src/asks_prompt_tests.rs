@@ -12,7 +12,7 @@ use axum::extract::Request;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
 use axum::http::{Method, StatusCode};
 use reasonix_remote::knownhosts::{HostKeyPolicy, SshKeyData};
-use reasonix_serve::asks::{AskStop, RemoteAskBroker};
+use reasonix_serve::asks::RemoteAskBroker;
 use reasonix_serve::boot::reasonix_config::RootEnv;
 use reasonix_serve::router::{RouterConfig, build_router_with_token_mode};
 use reasonix_session::hub::{Hub, HubPaths};
@@ -65,7 +65,10 @@ async fn answering_a_host_key_question_unblocks_the_verify_and_records_the_key()
     assert_eq!(ask["operationId"], json!("op-the-client-named"));
     assert_eq!(ask["keyType"], json!("ssh-ed25519"));
     assert_eq!(ask["epoch"], json!(broker.epoch()));
-    let ask_id = ask["askId"].as_str().expect("the ask carries its id").to_owned();
+    let ask_id = ask["askId"]
+        .as_str()
+        .expect("the ask carries its id")
+        .to_owned();
 
     // The answer the shell sends (hub.ts answerRemote's exact body shape).
     let reply = json!({

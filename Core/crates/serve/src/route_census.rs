@@ -72,6 +72,17 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/provider-setup",
     },
+    // ask.go: the operation-scoped question registry the shell reads.
+    CensusEntry {
+        family: "hub",
+        methods: &["GET"],
+        path: "/asks",
+    },
+    CensusEntry {
+        family: "hub",
+        methods: &["POST"],
+        path: "/asks/{id}/answer",
+    },
     // appearance.go: the window's scales and the wallpaper assets.
     CensusEntry {
         family: "hub",
@@ -1653,7 +1664,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: forty-five families, two hundred
-        // seventy-eight mounted templates, each number the sum of the vec below.
+        // eighty mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1668,7 +1679,7 @@ mod tests {
                 ("git", 13),
                 ("history", 4),
                 ("hooks", 2),
-                ("hub", 18),
+                ("hub", 20),
                 ("inbox", 8),
                 ("jobs", 2),
                 ("machine", 9),

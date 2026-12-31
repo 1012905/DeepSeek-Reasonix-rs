@@ -116,16 +116,15 @@ fn raise(
         if let Some(first) = open.first() {
             return (first.id.clone(), stop, handle);
         }
-        assert!(Instant::now() < deadline, "the question never became visible");
+        assert!(
+            Instant::now() < deadline,
+            "the question never became visible"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
-async fn answer(
-    app: &Router,
-    ask_id: &str,
-    body: Value,
-) -> (StatusCode, Value) {
+async fn answer(app: &Router, ask_id: &str, body: Value) -> (StatusCode, Value) {
     window(
         app,
         Method::POST,
@@ -159,7 +158,10 @@ async fn the_snapshot_read_carries_the_epoch_and_the_open_questions() {
     assert_eq!(body["asks"][0]["host"], json!("gpu-box"));
     assert_eq!(body["asks"][0]["address"], json!("192.0.2.10:22"));
     assert_eq!(body["asks"][0]["keyType"], json!("ssh-ed25519"));
-    assert_eq!(body["asks"][0]["fingerprint"], json!("SHA256:test-fingerprint"));
+    assert_eq!(
+        body["asks"][0]["fingerprint"],
+        json!("SHA256:test-fingerprint")
+    );
     assert_eq!(body["asks"][0]["epoch"], json!(broker.epoch()));
     assert!(body["asks"][0]["createdAt"].as_str().is_some());
 
@@ -168,6 +170,24 @@ async fn the_snapshot_read_carries_the_epoch_and_the_open_questions() {
         .expect("cleanup answer lands");
     let _ = handle.join();
     let _ = stop;
+}
+
+/// The boundary the family rides: the token auth owns both routes (Go `deny`),
+/// answering the deliberately generic 401 plain text — no envelope, no mode
+/// leak — while the credentialed snapshot and answer carry the family's own
+/// refusals.
+#[tokio::test]
+async fn an_uncredentialed_caller_is_refused_the_auth_401() {
+    let broker = Arc::new(RemoteAskBroker::new().expect("epoch mints"));
+    let (app, _home) = surface(broker);
+
+    let (status, _headers, bytes) = send(&app, Method::GET, "/asks", "", false).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(bytes, b"Unauthorized\n");
+
+    let (status, _headers, bytes) = send(&app, Method::POST, "/asks/ask-x/answer", "{}", false).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(bytes, b"Unauthorized\n");
 }
 
 /// An answer aimed at no question names that, rather than inventing a
@@ -255,11 +275,17 @@ async fn a_question_ends_with_its_operation() {
     stop.trip();
     let deadline = Instant::now() + Duration::from_secs(3);
     while !broker.pending("op").is_empty() {
-        assert!(Instant::now() < deadline, "the question outlived its operation");
+        assert!(
+            Instant::now() < deadline,
+            "the question outlived its operation"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
     let outcome = handle.join().expect("the ask thread ran");
-    assert!(matches!(outcome, Err(AskFailure::Cancelled)), "got {outcome:?}");
+    assert!(
+        matches!(outcome, Err(AskFailure::Cancelled)),
+        "got {outcome:?}"
+    );
 
     let (status, body) = answer(
         &app,
@@ -343,7 +369,12 @@ async fn a_body_past_the_limit_is_refused_bad_body() {
         broker.epoch(),
         "x".repeat(64 * 1024 + 16),
     );
-    let (status, body) = answer(&app, &id, serde_json::from_str(&oversized).unwrap_or(Value::Null)).await;
+    let (status, body) = answer(
+        &app,
+        &id,
+        serde_json::from_str(&oversized).unwrap_or(Value::Null),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["code"], json!(BAD_BODY));
 

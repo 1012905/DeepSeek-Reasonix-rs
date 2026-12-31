@@ -10,7 +10,7 @@
 //! refusal codes are the reference's so a surface never gets two names for one
 //! failure.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use reasonix_remote::auth::{AuthOptions, SecretResolver};
@@ -19,10 +19,11 @@ use reasonix_remote::dial::{Connector, DEFAULT_DIAL_TIMEOUT, EstablishedChain, d
 use reasonix_remote::error::{DialError, HostKeyError, PoolError, ResolveError};
 use reasonix_remote::exec::{Cancel, SshRunner};
 use reasonix_remote::host::{ResolvedHost, resolve_host, resolve_jump_hosts};
-use reasonix_remote::knownhosts::HostKeyPolicy;
+use reasonix_remote::knownhosts::{HostKeyPolicy, HostKeyPrompt, HostKeyQuestion};
 use reasonix_remote::pool::{Lease, Pool};
 use reasonix_remote::sshconfig::{SshConfigSource, load_user_ssh_config};
 
+use reasonix_serve::asks::{AskQuestion, AskStop, RemoteAskBroker};
 use reasonix_serve::boot::Config;
 use reasonix_serve::boot::reasonix_config::remote::RemoteBook;
 use reasonix_serve::boot::reasonix_config::{CredentialResolver, RootEnv};
@@ -267,6 +268,66 @@ impl RemoteAttach {
     }
 }
 
+/// The dial's host-key question over the ask broker (Go remotehost.go's
+/// `prompts.hostKey`): the verify parks on the broker until a person answers,
+/// the operation ends, or patience elapses. The operation it scopes questions
+/// to is the dial driver's to name (`note_operation`); one nobody named still
+/// gets a question that can be found, minted by the broker.
+pub struct AskKeyPrompt {
+    asks: Arc<RemoteAskBroker>,
+    current: Mutex<Option<(String, AskStop)>>,
+}
+
+impl AskKeyPrompt {
+    pub fn new(asks: Arc<RemoteAskBroker>) -> Self {
+        Self {
+            asks,
+            current: Mutex::new(None),
+        }
+    }
+
+    /// Names the operation the next dials ask under (Go's `WithOperationID`
+    /// context) and arms its stop, returned for the driver to trip when the
+    /// operation ends. One slot: whoever owns the dial names it first, and the
+    /// next name replaces it.
+    pub fn note_operation(&self, operation_id: &str) -> AskStop {
+        let stop = AskStop::arm();
+        let mut current = self
+            .current
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *current = Some((operation_id.to_owned(), stop.clone()));
+        stop
+    }
+}
+
+impl HostKeyPrompt for AskKeyPrompt {
+    fn prompt(&self, question: &HostKeyQuestion) -> Result<bool, String> {
+        let (operation_id, stop) = self
+            .current
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .unwrap_or_else(|| (String::new(), AskStop::arm()));
+        let answer = self.asks.ask(
+            &operation_id,
+            AskQuestion {
+                kind: "hostkey".to_owned(),
+                host: question.host.clone(),
+                address: Some(question.address.clone()),
+                key_type: Some(question.key_type.clone()),
+                fingerprint: Some(question.fingerprint.clone()),
+                identity_file: None,
+            },
+            &stop,
+        );
+        match answer {
+            Ok(answer) => Ok(answer.ok),
+            Err(failure) => Err(failure.to_string()),
+        }
+    }
+}
+
 /// The machines this launch can reach over SSH, and the transport that reaches
 /// them. One per launch, shared by whoever mounts it.
 pub struct RemoteDial {
@@ -297,11 +358,23 @@ impl RemoteDial {
     /// host-key verification over russh. A first-seen key is refused rather than
     /// accepted quietly, because this seam has no question to ask with.
     pub fn from_launch(config: &Config) -> Self {
+        Self::from_launch_with_asks(config, None)
+    }
+
+    /// The same authority with the ask channel bound (Go `prompts.build`): a
+    /// first-seen host key becomes a question the dial parks on instead of the
+    /// strict arm's quiet refusal. `None` keeps strict — the TUI/CLI case,
+    /// which has no question to ask with.
+    pub fn from_launch_with_asks(config: &Config, asks: Option<Arc<RemoteAskBroker>>) -> Self {
+        let host_keys = match asks {
+            Some(asks) => HostKeyPolicy::new().with_prompt(Arc::new(AskKeyPrompt::new(asks))),
+            None => HostKeyPolicy::new(),
+        };
         Self::new(
             config.remote.clone(),
             load_user_ssh_config(),
             CredentialResolver::for_root(&RootEnv::process()),
-            HostKeyPolicy::new(),
+            host_keys,
             Arc::new(RusshConnector),
         )
     }

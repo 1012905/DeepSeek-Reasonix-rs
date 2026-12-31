@@ -66,6 +66,10 @@ mod tests {
         "/device/leave",
         "/guard",
         "/provider-setup",
+        // The link-layer questions a remote dial parks on (Go registerAskRoutes,
+        // ask.go), merged only behind a broker.
+        "/asks",
+        "/asks/{id}/answer",
         "/appearance",
         "/appearance/wallpaper",
         "/appearance/wallpaper/scene",

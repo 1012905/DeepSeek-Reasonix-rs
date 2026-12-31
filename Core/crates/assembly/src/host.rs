@@ -618,6 +618,12 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
 
     let updater = host_updater_stage(opts.install.as_ref(), &config, on_log.as_ref());
     let (share, market) = build_host_faces(&opts, &config, &page);
+    // Go `main.go:415` (`asks := serve.NewAskBroker(nil)`): the launch-scoped
+    // question registry a remote dial parks on. One per launch, shared by the
+    // mounted routes and the SSH authority.
+    let asks = Arc::new(
+        serve::asks::RemoteAskBroker::new().map_err(|error| BootError::Serve(error.to_string()))?,
+    );
     let (router, extensions_reload) = build_launch_router(
         &opts,
         &bind,
@@ -630,6 +636,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         extensions,
         peers,
         market,
+        asks.clone(),
     );
     on_phase("bind");
 
@@ -646,8 +653,12 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
 
     // The SSH authority is built from the config this boot loaded, so a saved
     // host needs the next launch to become dialable (Go's `remotehost.New`
-    // takes the same snapshot lifetime).
-    let remote = Arc::new(crate::remote_dial::RemoteDial::from_launch(&config));
+    // takes the same snapshot lifetime). The ask channel rides with it: a
+    // first-seen host key becomes a question instead of a quiet refusal.
+    let remote = Arc::new(crate::remote_dial::RemoteDial::from_launch_with_asks(
+        &config,
+        Some(asks),
+    ));
 
     Ok(HostBoot {
         listener: bind.listener,
@@ -914,6 +925,7 @@ fn build_launch_router(
     extensions: Option<Arc<crate::ext_runtime::ExtensionRuntimeBridge>>,
     peers: Option<Arc<reasonix_session::peers::PeerHost>>,
     market: Option<Arc<crate::market::MarketFace>>,
+    asks: Arc<serve::asks::RemoteAskBroker>,
 ) -> (
     axum::Router,
     Option<Arc<dyn serve::plugin_store::ExtensionsReload>>,
@@ -956,6 +968,7 @@ fn build_launch_router(
             },
             share,
             market: market.map(|face| face as Arc<dyn serve::market::MarketBrowse>),
+            asks: Some(asks),
         },
         opts.token_mode,
     );
