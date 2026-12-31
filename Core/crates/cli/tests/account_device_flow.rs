@@ -102,6 +102,7 @@ impl MockService {
         AccountSetup {
             service_url: self.base.clone(),
             token_path: dir.join(TOKEN_FILE_NAME),
+            token_env: None,
             proxy: None,
             proxy_problem: None,
         }
@@ -554,6 +555,7 @@ fn an_unreachable_service_is_not_a_signed_out_answer() {
     let setup = AccountSetup {
         service_url: dead.base.clone(),
         token_path: dir.path().join(TOKEN_FILE_NAME),
+        token_env: None,
         proxy: None,
         proxy_problem: None,
     };
@@ -587,6 +589,7 @@ fn a_non_loopback_plain_http_service_is_refused() {
     let setup = AccountSetup {
         service_url: "http://id.example".to_owned(),
         token_path: dir.path().join(TOKEN_FILE_NAME),
+        token_env: None,
         proxy: None,
         proxy_problem: None,
     };
