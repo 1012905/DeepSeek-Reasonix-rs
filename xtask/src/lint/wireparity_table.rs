@@ -3195,6 +3195,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: PLUGIN,
         ts_type: "ModPreviewFinding",
     },
+    // `mcp_routes.rs:326 EntryView` carries 13 of these 24 names; `description`,
+    // `prompts`, `resources`, `toolList`, `httpStatus` and 6 more reach no wire
+    // name on it, so no declared subset can cover this pair.
     PendingRow {
         go_file: "internal/frontend/serve/catalog.go",
         go_type: "mcpEntry",
@@ -3276,6 +3279,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: SESSION,
         ts_type: "Decision",
     },
+    // `providers/listing.rs:19 ProviderView` carries 29 of these 47 names; `mark`,
+    // `modelShorts`, `lastCheck`, `inheritedEfforts` and 14 more reach no wire
+    // name on it, so no declared subset can cover this pair.
     PendingRow {
         go_file: "internal/frontend/serve/providers.go",
         go_type: "providerView",
@@ -3288,12 +3294,18 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: PROVIDER,
         ts_type: "ProviderModelCheck",
     },
+    // `machine_settings.rs:107 ModelEntryView` carries 20 of these 23 names: it
+    // has no `mark`, `modelShort` or `serviceMark` to send, so no declared subset
+    // can cover this pair.
     PendingRow {
         go_file: "internal/frontend/serve/settings.go",
         go_type: "modelEntry",
         ts_file: MODEL,
         ts_type: "ModelEntry",
     },
+    // `roles.rs:90 RolesView` answers `roles`, `efforts` and `web_search` alone;
+    // the three `web_search_*` provenance names are kernel-absent, so no declared
+    // subset can cover this pair.
     PendingRow {
         go_file: "internal/frontend/serve/roles.go",
         go_type: "rolesResponse",
@@ -3472,24 +3484,36 @@ pub(crate) const PENDING: &[PendingRow] = &[
     },
     // tail: port
     // tail: provider
+    // The mirror posts to `/providers/check/model`, which no route registers, and
+    // the body `providers/check.rs:66 CheckRequest` decodes has no `model`,
+    // `authHeader` or `noProxy`, so neither half of this pair is a claim to make.
     PendingRow {
         go_file: "internal/frontend/serve/provider_check.go",
         go_type: "providerModelCheckRequest",
         ts_file: PROVIDER,
         ts_type: "ProviderModelCheckRequest",
     },
+    // `providers/listing.rs:92 ModelPriceView` sends every name here but
+    // `official`, which no kernel struct declares as a wire name, so no declared
+    // subset can cover this pair.
     PendingRow {
         go_file: "internal/frontend/serve/provider_model_prices.go",
         go_type: "modelPriceView",
         ts_file: PROVIDER,
         ts_type: "ModelRate",
     },
+    // `providers/listing.rs:76 ModelEffortView` sends `supportedEfforts` and
+    // `defaultEffort` only; `official` is a wire name no kernel struct declares,
+    // so no declared subset can cover this pair.
     PendingRow {
         go_file: "internal/frontend/serve/provider_model_effort.go",
         go_type: "modelEffortView",
         ts_file: PROVIDER,
         ts_type: "ModelEffort",
     },
+    // `provider_setup.rs:31 ProviderSetupBody` answers six of these eight: it has
+    // no `error` and no `activationPending` to send, so no declared subset can
+    // cover this pair.
     PendingRow {
         go_file: "internal/frontend/serve/provider_setup.go",
         go_type: "providerSetupState",
