@@ -31,16 +31,25 @@ pub fn working_dir(dir: &str, workspace_root: &str, require_approval: bool) -> O
     None
 }
 
-/// Builds the subprocess environment: inherited base, manifest overrides
-/// layered in sorted key order, then the forced identity marker last, so a
-/// manifest can tune the environment but cannot forge its own identity.
+/// Builds the subprocess environment: the credential-filtered process base,
+/// manifest overrides layered in sorted key order, then the forced identity
+/// marker last, so a manifest can tune the environment but cannot forge it.
 pub fn build_env(overrides: &[(String, String)]) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars().collect();
+    // The pair form has no home for a Windows drive-relative block: its item
+    // splits into an empty name, which is not something a child can be given.
+    let mut env: Vec<(String, String)> = reasonix_core::secrets::process_env()
+        .iter()
+        .filter_map(|item| item.split_once('='))
+        .filter(|(key, _)| !key.is_empty())
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect();
     let mut sorted: Vec<&(String, String)> = overrides.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
     for (key, value) in sorted {
         set_env(&mut env, key, value);
     }
+    // The marker is forced after the overrides, not only in the base: a
+    // manifest that names it must not choose its own identity.
     env.retain(|(key, _)| !env_key_equal(key, AGENT_CHILD_ENV));
     env.push((AGENT_CHILD_ENV.to_string(), "1".to_string()));
     env
