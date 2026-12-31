@@ -1493,6 +1493,17 @@ pub(crate) const READY: &[ReadyPair] = &[
         emitter: route("/themes"),
     },
     ReadyPair {
+        go_file: "internal/frontend/serve/themes.go",
+        go_type: "themeView",
+        ts_file: LOOK,
+        ts_type: "ThemePack",
+        rust_file: "Core/crates/serve/src/themes.rs",
+        rust_type: "PackView",
+        reason: "the theme pack listing row (GET /themes): the pack plus the one in force",
+        fields: None,
+        emitter: route("/themes"),
+    },
+    ReadyPair {
         go_file: "internal/frontend/serve/appearance.go",
         go_type: "appearanceView",
         ts_file: LOOK,
@@ -3335,12 +3346,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "File",
         ts_file: WORKSPACE,
         ts_type: "CommitFile",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/themes.go",
-        go_type: "themeView",
-        ts_file: LOOK,
-        ts_type: "ThemePack",
     },
     PendingRow {
         go_file: "internal/ext/theme/install.go",
