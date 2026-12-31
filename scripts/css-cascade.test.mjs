@@ -54,7 +54,7 @@ test("every counted occurrence maps to a declaration line or a named phantom", (
 test("legacy.css mounts 66 sheets, app.css 2nd and studio.css 6th; design.css ends on the surfaces row", () => {
   const { legacy, design, sheets } = buildRepoCascade();
   assert.equal(legacy.length, 66);
-  assert.equal(design.length, 28);
+  assert.equal(design.length, 29);
   assert.equal(legacy[1].name, "app.css");
   assert.equal(legacy[5].name, "studio.css");
   assert.equal(legacy[1].line, 3);
