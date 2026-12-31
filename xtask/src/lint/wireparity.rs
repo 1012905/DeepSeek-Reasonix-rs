@@ -2319,6 +2319,29 @@ export interface Outer extends Base {
         assert_eq!(gap, Some(SurfaceGap::Unproduced("graph_delta")));
     }
 
+    /// A `pub const` line in a producer module is a taxonomy entry, not a frame
+    /// somebody builds: a READY row promoted onto one claims bytes nothing sends.
+    #[test]
+    fn a_declared_kind_nothing_builds_is_a_gap() {
+        let root = fixture_root("kind-declared-never-built");
+        write(
+            &root,
+            KIND_FILE,
+            "pub const WIRE_NAMES: [&str; 1] = [\n    \"graph_delta\",\n];\n",
+        );
+        write(
+            &root,
+            KIND_WRITERS[0],
+            "pub mod kind {\n    pub const GRAPH_DELTA: &str = \"graph_delta\";\n}\n",
+        );
+        write(&root, KIND_WRITERS[1], "pub struct Hub;\n");
+        let gap = surface_gap(&root, &Emitter::Frame("graph_delta"), "Delta");
+        assert!(
+            gap.is_some(),
+            "a declared kind with no construction site read as produced: {gap:?}"
+        );
+    }
+
     #[test]
     fn a_site_that_never_shapes_the_type_is_a_gap() {
         let gap = surface_gap(
