@@ -10,6 +10,7 @@
 pub mod browser;
 pub mod crashreport;
 pub mod editor;
+pub mod envpin;
 pub mod fatallog;
 pub mod folder_picker;
 pub mod git;
