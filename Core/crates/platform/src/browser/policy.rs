@@ -401,12 +401,10 @@ fn at_or_under(path: &str, root: &str, windows: bool) -> bool {
         return false;
     }
     let (pb, rb) = (path.as_bytes(), root.as_bytes());
-    if pb == rb {
-        return true;
+    if pb.len() < rb.len() || !fold_prefix(&pb[..rb.len()], rb, windows) {
+        return false;
     }
-    pb.len() > rb.len()
-        && is_sep_on(windows, pb[rb.len()])
-        && fold_prefix(&pb[..rb.len()], rb, windows)
+    pb.len() == rb.len() || is_sep_on(windows, pb[rb.len()])
 }
 
 fn fold_prefix(head: &[u8], root: &[u8], windows: bool) -> bool {
@@ -427,11 +425,19 @@ fn clean_on(path: &str, windows: bool) -> String {
         ""
     };
     let rest = &path[volume.len()..];
-    let rooted = (volume.is_empty() && rest.starts_with(['/', '\\']))
-        || (!volume.is_empty() && rest.starts_with(['/', '\\']))
-        || (windows && volume.is_empty() && b.len() >= 2 && is_sep(b[0]) && is_sep(b[1]));
+    let rooted = if windows {
+        rest.starts_with(['/', '\\'])
+    } else {
+        rest.starts_with('/')
+    };
+    // A POSIX backslash is a filename, not a boundary, so it survives the clean.
+    let components: Vec<&str> = if windows {
+        rest.split(['/', '\\']).collect()
+    } else {
+        rest.split('/').collect()
+    };
     let mut parts: Vec<&str> = Vec::new();
-    for component in rest.split(['/', '\\']) {
+    for component in components {
         match component {
             "" | "." => {}
             ".." => {
@@ -444,6 +450,8 @@ fn clean_on(path: &str, windows: bool) -> String {
     let body = parts.join(&sep.to_string());
     if rooted {
         format!("{volume}{sep}{body}")
+    } else if !volume.is_empty() {
+        format!("{volume}{body}")
     } else if body.is_empty() {
         ".".to_owned()
     } else {
@@ -456,7 +464,9 @@ fn clean_on(path: &str, windows: bool) -> String {
 struct NavUrl {
     scheme: String,
     opaque: String,
+    /// The authority's host and port, as `url.Host`.
     host: String,
+    userinfo: String,
     path: String,
     raw_path: String,
     query: String,
@@ -468,8 +478,8 @@ impl NavUrl {
     /// brackets.
     fn hostname(&self) -> &str {
         let host = self.host.as_str();
-        if let Some(rest) = host.strip_prefix('[') {
-            return rest.strip_suffix(']').unwrap_or(rest);
+        if let Some(close) = host.find(']') {
+            return host.get(1..close).unwrap_or(host);
         }
         match host.rfind(':') {
             Some(at) => &host[..at],
@@ -484,9 +494,13 @@ impl NavUrl {
         if !self.opaque.is_empty() {
             out.push_str(&self.opaque);
         } else {
-            if !self.host.is_empty() || !self.path.is_empty() {
+            if !self.host.is_empty() || !self.userinfo.is_empty() || !self.path.is_empty() {
                 out.push_str("//");
-                out.push_str(&self.host);
+                if !self.userinfo.is_empty() {
+                    out.push_str(&self.userinfo);
+                    out.push('@');
+                }
+                out.push_str(&escape_host(&self.host));
             }
             let escaped = if valid_encoded(&self.raw_path) {
                 self.raw_path.clone()
@@ -504,7 +518,7 @@ impl NavUrl {
         }
         if !self.fragment.is_empty() {
             out.push('#');
-            out.push_str(&self.fragment);
+            out.push_str(&escape_fragment(&self.fragment));
         }
         out
     }
@@ -525,6 +539,7 @@ fn parse_address(raw: &str) -> Option<NavUrl> {
             scheme,
             opaque: rest.to_owned(),
             host: String::new(),
+            userinfo: String::new(),
             path: String::new(),
             raw_path: String::new(),
             query: query.to_owned(),
@@ -538,12 +553,13 @@ fn parse_address(raw: &str) -> Option<NavUrl> {
         },
         None => ("", rest),
     };
-    let host = parse_authority(authority)?;
+    let (userinfo, host) = parse_authority(authority)?;
     let path = unescape(raw_path)?;
     Some(NavUrl {
         scheme,
         opaque: String::new(),
         host,
+        userinfo,
         path,
         raw_path: raw_path.to_owned(),
         query: query.to_owned(),
@@ -577,16 +593,29 @@ fn split_scheme(s: &str) -> (String, &str) {
 
 /// `url.parseAuthority`: the user info is not the guard's question, but an address
 /// that cannot be placed is no address at all.
-fn parse_authority(authority: &str) -> Option<String> {
-    let host = match authority.rfind('@') {
-        Some(at) => {
-            unescape(&authority[..at])?;
-            &authority[at + 1..]
-        }
-        None => authority,
+/// `url.parseAuthority`: the userinfo is kept because it is part of the address the
+/// guard admits, and an authority this cannot place is no authority at all.
+fn parse_authority(authority: &str) -> Option<(String, String)> {
+    let (userinfo, host) = match authority.rfind('@') {
+        Some(at) => (&authority[..at], &authority[at + 1..]),
+        None => ("", authority),
     };
+    if !userinfo.is_empty() {
+        unescape(userinfo)?;
+    }
+    Some((userinfo.to_owned(), parse_host(host)?))
+}
+
+/// `url.parseHost`: an IP literal keeps its brackets and its port; a regular name is
+/// validated byte by byte, with a port that is either absent or all digits.
+fn parse_host(host: &str) -> Option<String> {
     if host.starts_with('[') {
-        let inner = host.strip_prefix('[')?.strip_suffix(']')?;
+        let close = host.rfind(']')?;
+        let port = &host[close + 1..];
+        if !optional_port(port) {
+            return None;
+        }
+        let inner = &host[1..close];
         let address = match inner.find('%') {
             Some(at) => {
                 let zone = &inner[at + 1..];
@@ -604,45 +633,66 @@ fn parse_authority(authority: &str) -> Option<String> {
         {
             return None;
         }
-        return Some(host.to_owned());
+        return Some(fold_host(&format!("[{inner}]{port}")));
     }
-    if host.contains('[') {
+    if host.contains('[') || host.contains(']') {
         return None;
     }
-    let (name, port) = match host.rfind(':') {
-        Some(at) => (&host[..at], &host[at + 1..]),
-        None => (host, ""),
-    };
-    if !port.bytes().all(|c| c.is_ascii_digit()) || !host_characters(name) {
+    let colon = host.find(':').unwrap_or(host.len());
+    let (name, port) = (&host[..colon], &host[colon..]);
+    if !optional_port(port) || !host_characters(name) {
         return None;
     }
-    Some(host.to_owned())
+    Some(fold_host(&format!("{name}{port}")))
 }
 
-/// `url.parseHost`: the bytes a host may carry, with every escape resolving to one
-/// of them. A backslash or a brace is not a host, and neither is an escape that
-/// decodes to a separator.
+fn optional_port(port: &str) -> bool {
+    port.is_empty() || (port.starts_with(':') && port[1..].bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// `url.parseHost`: a host carries only host bytes, and the only escape it carries is
+/// the one a percent itself needs. An escape for a separator, a colon, or an
+/// ordinary letter is not a host, which is the answer `net/url` gives.
 fn host_characters(name: &str) -> bool {
     let b = name.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        let c = b[i];
-        if c == b'%' {
+        if b[i] == b'%' {
             let Some(value) = hex2(b, i + 1) else {
                 return false;
             };
-            if !host_byte(value) {
+            if value != b'%' && value < 0x80 {
                 return false;
             }
             i += 3;
             continue;
         }
-        if !host_byte(c) {
+        if !host_byte(b[i]) {
             return false;
         }
         i += 1;
     }
     true
+}
+
+/// The `%25` of a host is the percent it decodes to; every other escape stands.
+fn fold_host(name: &str) -> String {
+    let b = name.as_bytes();
+    if !b.contains(&b'%') {
+        return name.to_owned();
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && hex2(b, i + 1) == Some(b'%') {
+            out.push(b'%');
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| name.to_owned())
 }
 
 fn host_byte(c: u8) -> bool {
@@ -739,6 +789,38 @@ fn valid_encoded(s: &str) -> bool {
                     | b'%'
             )
     })
+}
+
+/// `url.escape` for a host: everything outside the host character set, and every
+/// non-ASCII byte, as `%XX`. A percent is escaped unless it already opens an escape.
+fn escape_host(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let b = s.as_bytes();
+    for (i, c) in b.iter().enumerate() {
+        let keep = *c < 0x80
+            && (*c != b'%' || hex2(b, i + 1).is_some())
+            && (host_byte(*c) || matches!(*c, b':' | b'@' | b'/'));
+        if keep {
+            out.push(*c as char);
+        } else {
+            out.push_str(&format!("%{c:02X}"));
+        }
+    }
+    out
+}
+
+/// `url.escape` for a fragment: the characters a fragment cannot carry as written.
+/// Every control byte is here, so none of them reaches the engine.
+fn escape_fragment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.bytes() {
+        if c <= 0x20 || c == 0x7f || matches!(c, b'"' | b'<' | b'>' | b'`') || c >= 0x80 {
+            out.push_str(&format!("%{c:02X}"));
+        } else {
+            out.push(c as char);
+        }
+    }
+    out
 }
 
 /// `url.escape` for a path: everything outside the unreserved and sub-delimited
