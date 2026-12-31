@@ -36,6 +36,7 @@ use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, ProviderPosture, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
 };
 use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
+use reasonix_session::plan_mode::Phase;
 use reasonix_tools::{FEATURE_GOAL_MODE, FEATURE_PLAN_STEPS, FEATURE_TURN_EXIT};
 use tempfile::TempDir;
 use tower::ServiceExt as _;
@@ -581,6 +582,7 @@ async fn the_panes_reject_wrong_methods_with_the_envelope() {
         (Method::DELETE, "/tools/disabled"),
         (Method::DELETE, "/config/repair"),
         (Method::PUT, "/tool-approval-mode"),
+        (Method::PUT, "/plan"),
         (Method::PUT, "/preset"),
         (Method::DELETE, "/effort"),
     ] {
@@ -1243,7 +1245,7 @@ const BARE_PROVIDER_SEED: &str = "[[providers]]\nname = \"bare\"\nkind = \"opena
 #[tokio::test]
 async fn the_session_verbs_refuse_while_no_runtime_is_open() {
     let host = surface("session-verbs-cold", "");
-    for path in ["/preset", "/effort"] {
+    for path in ["/preset", "/effort", "/plan"] {
         let (status, json) = call(&host.app, Method::POST, path, "{}").await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {json}");
         assert_eq!(json["code"], LOCAL_RUNTIME_REQUIRED, "{path}: {json}");
@@ -1405,4 +1407,60 @@ async fn the_effort_refuses_when_no_provider_resolves() {
             .contains("ghost/chat"),
         "{json}"
     );
+}
+
+/// The plan switch moves the lifecycle on the turn group and nothing else. Go
+/// answers 204 with no body (`plan.go:43`) because the shell's port is
+/// `Promise<void>` (`port.ts:750`), and `{}` is the zero value that turns the
+/// workflow off (`plan.go:35-37`), not a no-op.
+#[tokio::test]
+async fn the_plan_switch_moves_the_lifecycle_on_the_turn_group() {
+    let host = session_surface("plan-switch", "", RuntimeSpec::default());
+    let ctrl = host
+        .hub
+        .turn_controller(RuntimeId("r1".to_owned()))
+        .expect("turn controller");
+    assert_eq!(ctrl.plan_phase(), Phase::Inactive);
+
+    let (status, json) = call(&host.app, Method::POST, "/plan", r#"{"on":true}"#).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    assert_eq!(json, serde_json::Value::Null, "the verb answers no body");
+    assert!(ctrl.plan_mode());
+    assert_eq!(ctrl.plan_phase(), Phase::Planning);
+    assert_eq!(written(&host.config), "", "a plan write touched no file");
+    let epoch = ctrl.plan_runtime().state().epoch;
+
+    // Every face the family is merged into moves the same runtime, and repeating
+    // the current value is not a transition (`plan_mode.rs:160-165`), so a
+    // double click cannot raise the authority that admits a card's work.
+    for path in ["/plan", "/host/settings/plan", "/rt/r1/plan"] {
+        let (status, json) = call(&host.app, Method::POST, path, r#"{"on":true}"#).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{path}: {json}");
+        assert_eq!(ctrl.plan_runtime().state().epoch, epoch, "{path}: {json}");
+    }
+
+    let (status, json) = call(&host.app, Method::POST, "/plan", "{}").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    assert!(!ctrl.plan_mode(), "an absent field reads as off");
+
+    // The typed arms: an undecodable or mistyped body is Go's `badBody`, and the
+    // lifecycle keeps the last accepted value; an unknown field is ignored the
+    // way Go's plain decoder ignores it, so the write still lands.
+    let (status, json) = call(&host.app, Method::POST, "/plan", r#"{"on":true}"#).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    for body in ["not json", r#"{"on":"yes"}"#] {
+        let (status, json) = call(&host.app, Method::POST, "/plan", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {json}");
+        assert_eq!(json["code"], BAD_BODY, "{body}: {json}");
+        assert!(ctrl.plan_mode(), "{body}: a refused body wrote nothing");
+    }
+    let (status, json) = call(&host.app, Method::POST, "/plan", r#"{"mode":"plan"}"#).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{json}");
+    assert!(!ctrl.plan_mode(), "an unknown field is not an absent one");
+
+    // A runtime the host adopted has no plan lifecycle for this kernel to move.
+    host.hub
+        .adopt(RuntimeId("r2".to_owned()), Arc::new(HostRuntime), None);
+    let (status, json) = call(&host.app, Method::POST, "/rt/r2/plan", r#"{"on":true}"#).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
 }

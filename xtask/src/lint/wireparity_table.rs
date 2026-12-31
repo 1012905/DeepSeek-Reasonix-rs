@@ -1647,6 +1647,18 @@ pub(crate) const READY: &[ReadyPair] = &[
         emitter: route("/appearance/wallpaper"),
     },
     ReadyPair {
+        go_file: "internal/session/control/capability_scope.go",
+        go_type: "CapabilityScope",
+        ts_file: MCP,
+        ts_type: "CapabilityScope",
+        rust_file: "Core/crates/contract/src/capability.rs",
+        rust_type: "CapabilityScope",
+        reason: "the project a capability listing answers for, carried by the \
+                 scope bar's own verb and by the catalog's `scope` block",
+        fields: None,
+        emitter: route("/capability-scope"),
+    },
+    ReadyPair {
         go_file: "internal/frontend/serve/catalog.go",
         go_type: "mcpHeld",
         ts_file: MCP,
@@ -3398,15 +3410,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "mcpTool",
         ts_file: MCP,
         ts_type: "McpTool",
-    },
-    // `reasonix-session`'s CapabilityScope (capability_scope.rs:40) is a domain
-    // type with no serde derive, and the catalog that would carry it answers
-    // `scope: null` (mcp_routes.rs:287); no route serialises these names yet.
-    PendingRow {
-        go_file: "internal/session/control/capability_scope.go",
-        go_type: "CapabilityScope",
-        ts_file: MCP,
-        ts_type: "CapabilityScope",
     },
     // tail: model
     PendingRow {

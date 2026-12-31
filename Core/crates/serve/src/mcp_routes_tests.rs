@@ -13,9 +13,13 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
 use reasonix_config::RootEnv;
+use reasonix_config::capability_activation::{
+    ActivationOverride, ActivationScope, CapabilityKind, project_key,
+};
 use reasonix_config::plugin::{PluginEntry, PluginSource};
 
 use crate::mcp_routes::{McpLive, McpRouteState, McpRuntime, McpRuntimeError, mcp_routes};
+use crate::workspace_list::WorkspaceListContext;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -194,6 +198,7 @@ struct Harness {
     state: PathBuf,
     runtime: Option<Arc<FakeRuntime>>,
     binding: RootEnv,
+    home: PathBuf,
     _tree: TempTree,
 }
 
@@ -213,6 +218,13 @@ fn harness_with(name: &str, runtime: Option<Arc<FakeRuntime>>) -> Harness {
         root: workspace.clone(),
         binding: binding.clone(),
         state_dir: state.clone(),
+        home: tree.home.clone(),
+        workspaces: WorkspaceListContext {
+            state_root: state.clone(),
+            auto_workspace: tree.root.join("auto"),
+            managed_root: tree.root.join("worktrees"),
+            limit: 0,
+        },
     };
     Harness {
         router: mcp_routes(route_state),
@@ -220,6 +232,7 @@ fn harness_with(name: &str, runtime: Option<Arc<FakeRuntime>>) -> Harness {
         state,
         runtime,
         binding,
+        home: tree.home.clone(),
         _tree: tree,
     }
 }
@@ -773,15 +786,18 @@ async fn a_paired_device_stays_frozen_out_of_the_write_surface() {
         assert_eq!(body["code"], crate::refuse::DEVICE_HOST_ONLY, "{path}");
     }
 
-    // A read-only route in the same family stays reachable to the device.
-    let mut request = axum::extract::Request::builder()
-        .method(Method::GET)
-        .uri("/mcp")
-        .body(Body::empty())
-        .unwrap();
-    crate::reach::mark_device_reach(&mut request, "d1", 1);
-    let response = app.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    // A read-only route in the same family stays reachable to the device, the
+    // scope bar included: it answers which folder a listing speaks for.
+    for path in ["/mcp", "/capability-scope"] {
+        let mut request = axum::extract::Request::builder()
+            .method(Method::GET)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
+        crate::reach::mark_device_reach(&mut request, "d1", 1);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
 }
 
 #[test]
@@ -798,5 +814,92 @@ fn a_dropped_harness_removes_its_temp_tree() {
         !root.exists(),
         "the temp tree survived the harness: {}",
         root.display()
+    );
+}
+
+/// `GET /capability-scope` answers the runtime's own project, current and keyed
+/// (Go `capability_scope.go:48`, `scopeView(ctl)`).
+#[tokio::test]
+async fn the_scope_verb_answers_the_project_it_rides() {
+    let h = harness("scope-current");
+    let (status, body) = send(h.router.clone(), Method::GET, "/capability-scope", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["root"],
+        h.workspace.to_string_lossy().as_ref(),
+        "the scope names the folder this runtime rides"
+    );
+    assert_eq!(body["current"], true, "{body}");
+    assert_ne!(body["key"], Value::Null, "{body}");
+    assert_ne!(body["name"], Value::Null, "{body}");
+    assert_eq!(body["overrides"], 0, "a fresh home holds no project rows");
+    // Go's `omitempty` half of the pair: a flag nothing read leaves the body.
+    assert!(body.get("label").is_none(), "{body}");
+}
+
+/// The override tally is the leg only this crate may read: a project row counts,
+/// a global one reaches every project and so belongs to none.
+#[tokio::test]
+async fn the_scope_counts_this_projects_overrides_only() {
+    let h = harness("scope-overrides");
+    let root = h.workspace.to_string_lossy().into_owned();
+    let store = reasonix_config::capability_activation::ActivationStore::new(&h.home);
+    let row = |scope, key: &str| ActivationOverride {
+        kind: CapabilityKind::Skill,
+        scope,
+        key: key.to_owned(),
+        source: "p".into(),
+        owner: "o".into(),
+        name: "n".into(),
+        enabled: false,
+        identity: "i".into(),
+        identities: vec![],
+    };
+    store
+        .set_override(row(ActivationScope::Project, &project_key(&root)))
+        .expect("write project row");
+    store
+        .set_override(row(ActivationScope::Global, ""))
+        .expect("write global row");
+
+    let (_, body) = send(h.router.clone(), Method::GET, "/capability-scope", None).await;
+    assert_eq!(body["overrides"], 1, "{body}");
+
+    // A second project folder is a second tally, not the first one's.
+    let (status, listed) = send(h.router, Method::GET, "/capability-scope?all", None).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(
+        listed["scopes"].as_array().expect("an array").len(),
+        1,
+        "the picker holds this project alone: {listed}"
+    );
+    assert_eq!(listed["scopes"][0]["current"], true, "{listed}");
+}
+
+/// The catalog carries the same scope the standalone verb answers, so a pane
+/// cannot draw one project under another's heading (Go `catalog.go:405`).
+#[tokio::test]
+async fn the_catalog_names_the_project_it_lists() {
+    let h = harness("catalog-scope");
+    let (status, body) = send(h.router, Method::GET, "/mcp", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_ne!(body["scope"], Value::Null, "the catalog answers no project");
+    assert_eq!(
+        body["scope"]["root"],
+        h.workspace.to_string_lossy().as_ref(),
+        "{body}"
+    );
+    assert_eq!(body["scope"]["current"], true, "{body}");
+}
+
+#[tokio::test]
+async fn the_scope_verb_refuses_a_method_the_shell_never_drives() {
+    let h = harness("scope-method");
+    let (status, body) = send(h.router, Method::POST, "/capability-scope", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{body}");
+    assert_eq!(
+        body["code"],
+        crate::refuse::METHOD_NOT_ALLOWED,
+        "the refusal carries its identity"
     );
 }
