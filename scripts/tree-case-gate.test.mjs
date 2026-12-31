@@ -29,11 +29,8 @@ const RUNNABLE = [
   /^(Makefile|Dockerfile)$/,
   /(^|\/)\.(gitignore|editorconfig)$/,
 ];
-// The mirrored terminal tree is imported, not authored here, and the repo has no
-// standing to rewrite it (see .github/codeql/codeql-config.yml, xtask lint).
-const MIRROR = /^TUI\/rikka\//;
 const skip = /node_modules|package-lock|pnpm-lock|Cargo\.lock|^target\//;
-const runnable = (rel) => !MIRROR.test(rel) && RUNNABLE.some((re) => re.test(rel));
+const runnable = (rel) => RUNNABLE.some((re) => re.test(rel));
 
 // The product trees, so a nested directory of the same name (src/core/,
 // chat-core/) is not mistaken for one: a reference must start a path.
@@ -134,8 +131,8 @@ test("the gate reads a universe of runnable files, not the whole tree", () => {
 });
 
 // The extension is the point: these are opened by a program, and each one sat
-// outside the old pattern set. Narrowing RUNNABLE, or widening MIRROR past the
-// mirrored tree, fails here rather than quietly shrinking what is proven.
+// outside the old pattern set. Narrowing RUNNABLE fails here rather than quietly
+// shrinking what is proven.
 test("the runnable universe holds the files that actually open a path", () => {
   for (const rel of [
     ".github/workflows/release-studio-tauri.yml",

@@ -32,6 +32,20 @@ export interface GlobalShortcutInfo {
 
 const unsupportedShortcut: GlobalShortcutInfo = { binding: "", status: "unsupported" };
 
+/** Whether the bundled RikkaTUI folder is on PATH, and which PATH carries it. */
+export interface TuiPathInfo {
+  /** The bundled rikkatui folder the switch manages; "" where this shell has none. */
+  dir: string;
+  /** Whether PATH already reaches that folder. */
+  on: boolean;
+  /** Which PATH carries it: "user", "system", or "" when it is absent. */
+  scope: "" | "user" | "system";
+  /** Whether this shell has a PATH it can read and edit. */
+  supported: boolean;
+}
+
+const unsupportedTuiPath: TuiPathInfo = { dir: "", on: false, scope: "", supported: false };
+
 export interface TextContextMenuRequest {
   editable: boolean;
   selected: boolean;
@@ -63,6 +77,9 @@ export interface HostPort {
   graphics(): Promise<GraphicsInfo | null>;
   globalShortcut(): Promise<GlobalShortcutInfo>;
   setGlobalShortcut(binding: string): Promise<GlobalShortcutInfo>;
+  /** The bundled RikkaTUI folder's place on PATH; unsupported outside a Windows shell. */
+  tuiPath(): Promise<TuiPathInfo>;
+  setTuiPath(enabled: boolean): Promise<TuiPathInfo>;
   /** The shell's own processes as a type and two sizes each, for the memory a
    *  report may carry; empty where there is no shell to ask, as in a tab. */
   processMemory(): Promise<FeedbackProcessMemory[]>;
@@ -220,6 +237,8 @@ interface ShellBridge {
   graphics?(): Promise<GraphicsInfo | null>;
   globalShortcut?(): Promise<GlobalShortcutInfo | null>;
   setGlobalShortcut?(binding: string): Promise<GlobalShortcutInfo | null>;
+  tuiPath?(): Promise<TuiPathInfo | null>;
+  setTuiPath?(enabled: boolean): Promise<TuiPathInfo | null>;
   processMemory?(): Promise<unknown>;
   openExternal(url: string): Promise<void>;
   setUnreadBadge?(unread: boolean): Promise<void>;
@@ -305,6 +324,12 @@ class NativeHost implements HostPort {
   }
   setGlobalShortcut(binding: string) {
     return this.api.setGlobalShortcut?.(binding).then(value => value ?? unsupportedShortcut) ?? Promise.resolve(unsupportedShortcut);
+  }
+  tuiPath() {
+    return this.api.tuiPath?.().then(value => value ?? unsupportedTuiPath) ?? Promise.resolve(unsupportedTuiPath);
+  }
+  setTuiPath(enabled: boolean) {
+    return this.api.setTuiPath?.(enabled).then(value => value ?? unsupportedTuiPath) ?? Promise.resolve(unsupportedTuiPath);
   }
   processMemory() {
     return this.api.processMemory?.().then((rows: unknown) => (Array.isArray(rows) ? (rows as FeedbackProcessMemory[]) : [])).catch(() => []) ?? Promise.resolve([]);
@@ -433,6 +458,12 @@ class BrowserHost implements HostPort {
   }
   setGlobalShortcut() {
     return Promise.resolve(unsupportedShortcut);
+  }
+  tuiPath() {
+    return Promise.resolve(unsupportedTuiPath);
+  }
+  setTuiPath() {
+    return Promise.resolve(unsupportedTuiPath);
   }
   processMemory() {
     return Promise.resolve([]);

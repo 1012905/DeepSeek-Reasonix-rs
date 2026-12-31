@@ -1316,28 +1316,6 @@ test("the workflow running the market-address guard triggers on the docs it read
   }
 });
 
-// A grep that leaves at its first match closes the read end of the pipe, and the writer dies of
-// SIGPIPE — which under `pipefail` arrives as the download's failure rather than as a satisfied
-// search, i.e. a release stopped by a healthy artifact. The TUI release's self-check fixed it
-// by writing the archive listing to a file and searching the file; nothing in any suite read
-// that workflow, so the idiom could move back. Scoped to that one step on purpose: a probe of
-// a short in-memory string cannot be killed by an early reader, and a file-wide ban would fire
-// on the next unrelated `echo … | grep -q`.
-test("a release self-check does not let a searching grep kill the command it reads", () => {
-  const steps = stepsOf(job(workflow("release-tui"), "publish"));
-  const at = steps.findIndex((step) => /^ {6}- name: Post-publish self-check/.test(step));
-  assert.ok(at > -1, "the TUI release no longer runs a post-publish self-check");
-  const lines = commandLines([steps[at]])[0];
-  const searched = lines.filter((line) => /(^|\s)grep\s/.test(line));
-  assert.ok(searched.length >= 2, `the self-check inspects ${searched.length} archive listings, expected one per format`);
-  // The flags that stop a grep at its first match, in any bundle the step writes them in.
-  const early = /(?:^|\s)-{1,2}[a-z-]*q[a-z-]*(?=\s|$)/;
-  for (const line of lines) {
-    const piped = line.split("|").slice(1).some((segment) => /^\s*grep\b/.test(segment) && early.test(segment));
-    assert.ok(!piped, `an archive listing is searched through a pipe, which can kill its writer: ${line}`);
-  }
-});
-
 // The `changes` job decides what a pull request proves, and it decides it in shell: a
 // `grep -qvE` and a `case` loop that no YAML schema can read. Pinning those words would
 // prove the file still contains them and nothing about what they classify, so this runs
@@ -1734,19 +1712,35 @@ const cargoLegs = () => {
   return found;
 };
 
+// The floor is the tree's own cargo-job count, read from a workflow's indentation alone: it
+// shares no job, step, or command helper with cargoLegs(), so a drift in that chain leaves
+// this count standing and reddens the pin, while a retired workflow moves both sides.
+const cargoJobsFromText = () => {
+  const ids = new Set();
+  for (const name of workflowNames()) {
+    let inJobs = false;
+    let id = null;
+    for (const line of code(workflow(name)).split(/\r?\n/)) {
+      if (line.startsWith("jobs:")) inJobs = true;
+      const key = inJobs ? line.match(/^ {2}([a-z][\w-]*):$/) : null;
+      if (key) id = key[1];
+      else if (id && /^ {6,}(?:- )?(?:run: )?cargo\s/.test(line)) ids.add(`${name}#${id}`);
+    }
+  }
+  return [...ids];
+};
+
 test("every leg that runs cargo installs the pinned toolchain as its own step", () => {
   const legs = cargoLegs();
-  assert.ok(legs.length >= 10, `only ${legs.length} cargo legs were read: the enumeration is wrong`);
+  const onDisk = cargoJobsFromText();
+  assert.ok(onDisk.length > 0, "no cargo command line was read from any workflow: the tree is not being read");
+  assert.ok(legs.length >= onDisk.length,
+    `only ${legs.length} cargo legs were read where the workflows declare ${onDisk.length}: the enumeration is wrong`);
   const uninstalled = legs.filter((leg) => leg.installs === 0).map((leg) => `${leg.name}#${leg.id}`);
   assert.deepEqual(uninstalled, [], `these legs run cargo with no install step: ${uninstalled.join(", ")}`);
   const direct = workflowNames().filter((name) => /uses:\s*dtolnay\/rust-toolchain/.test(code(workflow(name))));
   assert.deepEqual(direct, [],
     `${direct.join(", ")} installs a toolchain of its own, so the version is no longer decided in one place`);
-  // The vendored terminal workspace pins apart from the kernel, and tui#check runs steps whose
-  // working directory is inside it: one install call there would leave that step's toolchain to
-  // rustup, which is the shape this pin exists to forbid.
-  const tuiCheck = legs.find((leg) => `${leg.name}#${leg.id}` === "tui#check");
-  assert.equal(tuiCheck?.installs, 2, "tui#check no longer installs both the kernel pin and the workspace's own");
 });
 
 test("no workflow names a toolchain version the pin file does not already say", () => {
@@ -1771,6 +1765,11 @@ test("no change this suite pins can merge without running it", () => {
     TOOLCHAIN_ACTION,
     "workers/remote/package-lock.json",
     ...tracked("workers"),
+    // The staged-terminal pins read these two, so a drifted pin owes the leg that
+    // runs them; naming the files rather than the directory keeps the list to what
+    // is actually opened.
+    "TUI/bundle.json",
+    "TUI/startup.toml",
   ];
   assert.ok(files.length > 30, `the pinned surface is ${files.length} files: the directory was read wrong`);
   // Both legs run the identical suite, so both owe the identical filter: a twin gated
@@ -1800,6 +1799,11 @@ test("no change this suite pins can merge without running it", () => {
   });
   assert.equal(dropActions.scripts, "false",
     "the widened clause is not what covers the shared toolchain install step");
+  const dropTui = classify(["TUI/bundle.json"], {
+    mutate: (shell) => shell.split("|TUI/").join(""),
+  });
+  assert.equal(dropTui.scripts, "false",
+    "the TUI clause this lane added is not what covers the staged-terminal inputs above");
   // The exclusions hold: widening the leg to the surfaces it pins must not turn it into a leg
   // that a documentation-only or Studio-only pull request spends a runner on. Lists, not just
   // single paths, because the classifier greps the whole diff — one unrelated file in a
@@ -2150,4 +2154,111 @@ test("the acceptance probe waits out a transient status and reserves the migrati
   });
   assert.notEqual(unclassified.status, 0, "removing the transient classification still leaves the throttled mint green, so the probe never depended on it");
   assert.match(unclassified.out, /v2 migration/, "the mutated probe did not re-create the migration misdiagnosis, so this harness is not running the real script");
+});
+
+// `TUI/bundle.json` is the only artifact this repository ships without building it, and
+// nothing but the release leg reads it, so a drifted pin surfaces first as a failed
+// release. These three hold the pin, the leg that consumes it, and the launch profiles.
+const STAGING_STEP = "Stage the bundled terminal";
+const stagingStep = () => {
+  const found = stepsOf(job(workflow("release-studio-tauri"), "build")).find((step) => step.includes(`- name: ${STAGING_STEP}`));
+  assert.ok(found, `the release build job has no ${STAGING_STEP} step`);
+  return found;
+};
+
+test("the staged terminal's pin names a fixed release and identities of the declared shape", () => {
+  const bundle = JSON.parse(readFileSync(new URL("../TUI/bundle.json", import.meta.url), "utf8"));
+  for (const field of ["version", "url", "size_bytes", "sha256_zip", "sha256_exe"]) {
+    assert.ok(bundle[field], `TUI/bundle.json declares no ${field}`);
+  }
+  // A moving tag makes one commit build two installers, which is the failure the
+  // pin exists to prevent, so it is banned in both spellings.
+  assert.notEqual(String(bundle.version), "latest", "TUI/bundle.json pins the moving `latest` tag");
+  assert.ok(!/\/latest\//.test(bundle.url), "TUI/bundle.json downloads through the `latest` alias");
+  assert.ok(bundle.url.includes(String(bundle.version)), `the url does not carry the pinned tag ${bundle.version}`);
+  assert.ok(
+    Number.isInteger(bundle.size_bytes) && bundle.size_bytes > 0,
+    `TUI/bundle.json size_bytes is ${bundle.size_bytes}, not a positive integer`,
+  );
+  for (const field of ["sha256_zip", "sha256_exe"]) {
+    assert.match(bundle[field], /^[0-9a-f]{64}$/, `TUI/bundle.json ${field} is not 64 lowercase hex`);
+  }
+});
+
+test("the staging leg reads the pin, downloads, and weighs the bytes before it unpacks", () => {
+  const lines = commandLines([stagingStep()]);
+  const marks = [
+    ["pin read", /Get-Content -LiteralPath "TUI\/bundle\.json"/],
+    ["download", /^curl\.exe\b/],
+    ["size", /\$got -ne \$wantSize/],
+    ["archive digest", /Get-FileHash -Algorithm SHA256 -LiteralPath \$archive/],
+    ["unpack", /^Expand-Archive\b/],
+    ["binary digest", /Get-FileHash -Algorithm SHA256 -LiteralPath \$exe/],
+    ["move", /^Move-Item\b/],
+  ].map(([name, re]) => [name, rank(lines, re)]);
+  for (const [name, at] of marks) {
+    assert.ok(at, `the ${STAGING_STEP} step no longer has a ${name} line to order`);
+  }
+  // A short read is a different failure from a moved artifact, and collapsing the two
+  // sends a maintainer to the wrong door: the size and the archive digest both have
+  // to be taken before anything is expanded, and the binary digest before the move.
+  for (const [later, earlier] of marks.slice(1).map((mark, i) => [mark, marks[i]])) {
+    assert.ok(
+      runsAfter(later[1], earlier[1]),
+      `${STAGING_STEP} no longer takes its ${later[0]} after its ${earlier[0]}`,
+    );
+  }
+});
+
+// The order above guards the step by name. A second fetch tucked into that same step, or an
+// address typed straight into a run line beside the pin that names it, would carry no weight and
+// no digest and still leave the named step green, so the class of external fetches is read off
+// the commands themselves.
+const IS_FETCH = /(^|[\s("'=])((curl|wget)(\.exe)?|invoke-webrequest|iwr|start-bitstransfer)\b/i;
+test("the release leg's external fetches take a pinned address and a guarded step", () => {
+  const body = stepsOf(code(workflow("release-studio-tauri")));
+  const fetchLines = commandLines(body).flat().filter((line) => IS_FETCH.test(line));
+  // A filter that matches nothing turns both assertions below into a tautology, which is the
+  // shape this suite already refuses: only judge a class that is inhabited.
+  assert.ok(
+    fetchLines.length > 0,
+    "no fetch command runs anywhere in the Studio release leg: the class this test reads is empty, so it decides nothing",
+  );
+  // An address spelled into a run line is a second source of truth for the artifact. The byte
+  // count and the digests can be lifted to match it, and then nothing left ties the package to
+  // TUI/bundle.json, which is the only record of what this leg is meant to ship.
+  const inline = fetchLines.filter((line) => /https?:\/\//.test(line));
+  assert.deepEqual(inline, [], "these fetch commands name their address inline instead of taking it from a committed pin");
+  const unheld = body
+    .filter((step) => step.split(/\r?\n/).some((line) => IS_FETCH.test(line)))
+    .filter((step) => !step.includes(`- name: ${STAGING_STEP}`));
+  assert.deepEqual(
+    unheld.map((step) => (step.match(/^ {6}- name: (.+)$/m) ?? [, "(unnamed)"])[1]),
+    [],
+    `these Studio release steps fetch outside ${STAGING_STEP}, which is the only leg held to a pin, a byte count, and a digest before the unpack`,
+  );
+});
+
+test("the staged launch profiles reach only for a host the package lays down beside them", () => {
+  const staged = stagingStep().match(/\$dest = "([^"]+)"/);
+  assert.ok(staged, `the ${STAGING_STEP} step no longer declares the $dest it stages into`);
+  const builder = readFileSync(new URL("../GUI/desktop-tauri/tools/build-host.mjs", import.meta.url), "utf8");
+  const filled = builder.match(/^const destDir = join\(([^)]*)\)/m);
+  assert.ok(filled, "build-host.mjs no longer declares the destDir it copies the host into");
+  const segments = [...filled[1].matchAll(/"([^"]+)"/g)].map((part) => part[1]);
+  const parent = staged[1].split("/").slice(0, -1);
+  assert.deepEqual(
+    parent.slice(-segments.length),
+    segments,
+    `${STAGING_STEP} stages into ${staged[1]}, whose parent is not the directory build-host.mjs fills`,
+  );
+  // `${RIKKA_TUI_EXE_DIR}` is the staged folder, so a `../` reference names the
+  // package's own bin/ — the one thing about the layout this tree can vouch for.
+  const startup = readFileSync(new URL("../TUI/startup.toml", import.meta.url), "utf8");
+  const laid = new Set([...builder.matchAll(/binName:[^\n]*\?\s*"([^"]+)"/g)].map((name) => name[1]));
+  assert.ok(laid.size > 0, "build-host.mjs names no binName: the set was read wrong");
+  const siblings = [...startup.matchAll(/\$\{RIKKA_TUI_EXE_DIR\}\/\.\.\/([^\s"']+)/g)].map((name) => name[1]);
+  assert.ok(siblings.length > 0, "TUI/startup.toml reaches for nothing outside the staged folder: the pattern was read wrong");
+  const missing = siblings.filter((name) => !laid.has(name));
+  assert.deepEqual(missing, [], `TUI/startup.toml names ${missing.join(", ")}, which nothing copies into the packaged bin/`);
 });

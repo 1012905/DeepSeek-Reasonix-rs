@@ -159,7 +159,8 @@ cargo xtask lint
   - The `studio` line holds the kernel `[workspace.package] version` against the
     versions the Tauri shell carries (`tauri.conf.json`, its `Cargo.toml`, its
     `package.json`) and `release-notes/studio/`.
-  - The `tui` line holds `TUI/rikka/Cargo.toml` against `release-notes/tui/`.
+  - The `tui` line has no manifest here since `docs/adr/0010`: the terminal is
+    built upstream, so the command reports the line absent and checks nothing.
   - A line's manifest that is absent from the tree leaves no line to check; once
     it lands, a missing note or mirror is ordinary drift. The lines version
     independently and are never compared across.

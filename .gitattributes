@@ -27,7 +27,8 @@
 *.yml text eol=lf
 Makefile text eol=lf
 .githooks/** text eol=lf
-# TUI/ is a vendored distribution (ADR 0003); its bytes are stored as shipped.
+# TUI/ keeps its bytes as shipped (ADR 0010). The tree is two text files now, and
+# the rule stays because retiring it rewrites a committed blob's line endings.
 TUI/** -text
 # The committed release signatures under each crate's testdata/minisig/ are
 # judged byte-for-byte by the Ed25519 leg over their trusted comment, so a

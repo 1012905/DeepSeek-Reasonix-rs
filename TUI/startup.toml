@@ -1,0 +1,8 @@
+[adapter]
+command = "${RIKKA_TUI_EXE_DIR}/adapters/reasonix/reasonix-adapter.exe"
+args = ["--host-bin", "${RIKKA_TUI_EXE_DIR}/../reasonix-studio-host.exe"]
+
+[[kernel]]
+id = "reasonix"
+description = "Reasonix Studio"
+args = ["--adapter", "${RIKKA_TUI_EXE_DIR}/adapters/reasonix/reasonix-adapter.exe", "--", "--host-bin", "${RIKKA_TUI_EXE_DIR}/../reasonix-studio-host.exe"]

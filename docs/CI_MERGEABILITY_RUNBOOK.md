@@ -131,8 +131,8 @@ request's own workflow version never emitted leaves that request unmergeable eve
 It records mechanics, not product decisions. Two open items are named here so a reader does not
 mistake a mechanic for an answer:
 
-- The product decision in issue #480 — `agent-tui` / `ReasonixTUI-*` naming against what
-  `TUI/rikka/AGENTS.md` says.
+- The product decision in issue #480 — `agent-tui` / `rstui` / `ReasonixTUI-*` naming against what
+  the terminal's own `AGENTS.md` says upstream; the imported copy left the tree with ADR 0010.
 - The GitHub Support ticket for §3.7, which is the only thing that ends `pull_request_target`
   being inert.
 

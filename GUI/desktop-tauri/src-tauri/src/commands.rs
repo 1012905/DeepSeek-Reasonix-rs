@@ -32,6 +32,8 @@ pub const NAMES: &[&str] = &[
     "shell_graphics",
     "shell_global_shortcut",
     "shell_set_global_shortcut",
+    "shell_tui_path",
+    "shell_set_tui_path",
     "shell_process_memory",
     "text_context_menu",
     "browser_show",

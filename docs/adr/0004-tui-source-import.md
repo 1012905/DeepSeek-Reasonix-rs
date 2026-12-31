@@ -46,6 +46,11 @@ each stored blob equal to the upstream git blob SHA-1. No
 upstream file was renamed, merged, edited or dropped, and no directory was
 pruned. `tui/rikka/LICENSE` is upstream's MIT text as shipped.
 
+`7f4bf8a052` is a pre-rebase id that no ref in this repository reaches; the
+same import — same subject, same 1475-file list, identical `tui` tree
+`6195223a171` — is `dfaeaec3cf7`, reachable from `fix/tui-windows-input` and
+from the local `refs/heads/backup/tui-import-pre-rebase`.
+
 The import is a **snapshot without history**, pinned to upstream commit
 `6151e4ce07d16e712e8d072c326091e1dd4ea16a`, dated 2026-12-17T19:21:41+08:00. It
 is not a submodule and carries no remote. Re-pinning the terminal frontend is a

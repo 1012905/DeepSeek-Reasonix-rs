@@ -203,10 +203,9 @@ function clientCodes() {
   return { branch, rendered };
 }
 
-// Client codes still answering with the Go host's identity: each is present in the
-// shipped `TUI/reasonix-studio-host.exe` and absent from every Rust source. Recorded the
-// way `wireparity_table.rs` records `PENDING` rows — an exclusion the gate can see, not
-// one it drops — and re-checked below, so this list cannot absorb a new wrong literal.
+// Client codes still answering with the Go host's identity: each is branched on by a
+// client and produced by no Rust source. Recorded the way `wireparity_table.rs`
+// records `PENDING` rows — an exclusion the gate can see — and re-checked below.
 const PORT_PENDING = [
   "history.pagination_unsupported",
   "provider.saved_model_unlisted",

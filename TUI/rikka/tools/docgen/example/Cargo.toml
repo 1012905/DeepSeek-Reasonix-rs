@@ -1,6 +1,0 @@
-[workspace]
-resolver = "2"
-members = ["crates/docgen-example", "crates/docgen-cli"]
-
-[profile.dev]
-debug = 0
