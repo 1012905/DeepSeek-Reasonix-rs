@@ -537,73 +537,86 @@ mod tests {
         assert!(env_file_has_value(&path, "B"));
     }
 
-    /// Slot names no production config declares: the pin is process-global, so a
-    /// borrowed real slot would shadow it for every sibling test in the binary.
-    const PIN_SLOT: &str = "CONFIG020_WIRED_SLOT";
+    /// One slot per case: the pin is process-global, the suite runs these in
+    /// parallel, and a shared name makes a sibling's value ambient. None of them
+    /// is a name any production config declares.
+    const PIN_RESOLVE: &str = "CONFIG020_WIRED_RESOLVE";
+    const PIN_REMOVE: &str = "CONFIG020_WIRED_REMOVE";
+    const PIN_LOAD: &str = "CONFIG020_WIRED_LOAD";
+    const PIN_CHILD: &str = "CONFIG020_WIRED_CHILD";
     const PIN_UNREGISTERED: &str = "CONFIG020_WIRED_UNREGISTERED";
 
     #[test]
     fn a_saved_key_resolves_for_a_session_built_after_the_save() {
         let dir = tempfile::tempdir().unwrap();
         let path = store(dir.path());
-        reasonix_platform::envpin::unpin(PIN_SLOT);
-        let (written, applied) = set_credential(&path, PIN_SLOT, "sk-after", None).unwrap();
+        reasonix_platform::envpin::unpin(PIN_RESOLVE);
+        let (written, applied) = set_credential(&path, PIN_RESOLVE, "sk-after", None).unwrap();
         assert!(applied);
         assert_eq!(written, path);
         // The readers are the kernel's process-env credential reads (Go
         // `ResolveCredentialForRoot` os.Getenv): acp_runtime's api_key_env and
         // the account store's TOKEN_ENV, both read at session build.
-        assert_eq!(std::env::var(PIN_SLOT).ok().as_deref(), Some("sk-after"));
-        reasonix_platform::envpin::unpin(PIN_SLOT);
-        assert!(std::env::var(PIN_SLOT).is_err());
+        assert_eq!(std::env::var(PIN_RESOLVE).ok().as_deref(), Some("sk-after"));
+        reasonix_platform::envpin::unpin(PIN_RESOLVE);
+        assert!(std::env::var(PIN_RESOLVE).is_err());
     }
 
     #[test]
     fn a_removed_key_stops_resolving_without_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = store(dir.path());
-        set_credential(&path, PIN_SLOT, "sk-removed", None).unwrap();
-        remove_credential_from_file(&path, PIN_SLOT).unwrap();
-        assert!(std::env::var(PIN_SLOT).is_err());
+        set_credential(&path, PIN_REMOVE, "sk-removed", None).unwrap();
+        assert_eq!(
+            std::env::var(PIN_REMOVE).ok().as_deref(),
+            Some("sk-removed"),
+            "a saved key is pinned, so the removal has something to undo"
+        );
+        remove_credential_from_file(&path, PIN_REMOVE).unwrap();
+        assert!(std::env::var(PIN_REMOVE).is_err());
         // Go clears unconditionally: a name the store never held still leaves
         // the environment, so an ambient value cannot outrank the tombstone.
-        reasonix_platform::envpin::pin(PIN_SLOT, "ambient");
-        remove_credential_from_file(&path, PIN_SLOT).unwrap();
-        assert!(std::env::var(PIN_SLOT).is_err());
+        reasonix_platform::envpin::pin(PIN_REMOVE, "ambient");
+        remove_credential_from_file(&path, PIN_REMOVE).unwrap();
+        assert!(std::env::var(PIN_REMOVE).is_err());
     }
 
     #[test]
     fn reading_the_store_writes_nothing_to_the_environment() {
         let dir = tempfile::tempdir().unwrap();
         let path = store(dir.path());
-        reasonix_platform::envpin::unpin(PIN_SLOT);
-        write_credential_file_lines(&path, &[format!("{PIN_SLOT}=from-disk")]).unwrap();
+        reasonix_platform::envpin::unpin(PIN_LOAD);
+        write_credential_file_lines(&path, &[format!("{PIN_LOAD}=from-disk")]).unwrap();
         let resolver = crate::credential_resolve::CredentialResolver::new(
             Some(path.clone()),
             Path::new("."),
             None,
         );
         let lines = read_credential_file_lines(&path).unwrap();
-        let resolution = resolver.resolve_global_first(PIN_SLOT);
+        let resolution = resolver.resolve_global_first(PIN_LOAD);
         assert_eq!(resolution.value, "from-disk", "the load reads the disk");
         assert_eq!(
-            crate::credential_source::env_file_value(&path, PIN_SLOT).as_deref(),
+            crate::credential_source::env_file_value(&path, PIN_LOAD).as_deref(),
             Some("from-disk")
         );
         assert!(credential_store_revision(&path).starts_with("sha256:"));
-        assert!(parse_credential_lines(&lines).contains_key(PIN_SLOT));
+        assert!(parse_credential_lines(&lines).contains_key(PIN_LOAD));
         assert!(
-            std::env::var(PIN_SLOT).is_err(),
+            std::env::var(PIN_LOAD).is_err(),
             "a load never pins (credentials.go:456 is store-path only)"
         );
     }
 
     #[test]
     fn the_pin_adds_no_surface_the_child_env_keeps() {
-        reasonix_core::secrets::register_credential_env_keys(&[PIN_SLOT.to_owned()]);
+        reasonix_core::secrets::register_credential_env_keys(&[PIN_CHILD.to_owned()]);
         let dir = tempfile::tempdir().unwrap();
         let path = store(dir.path());
-        set_credential(&path, PIN_SLOT, "sk-child", None).unwrap();
+        set_credential(&path, PIN_CHILD, "sk-child", None).unwrap();
+        assert!(
+            std::env::var(PIN_CHILD).is_ok(),
+            "the name is in this process, which is what a child must not get"
+        );
         reasonix_platform::envpin::pin(PIN_UNREGISTERED, "control");
         let child = reasonix_core::secrets::process_env();
         let carries = |slot: &str| {
@@ -614,8 +627,8 @@ mod tests {
         // The control gives the second assertion teeth: the vector is the live
         // environment and only the registered name is removed from it.
         assert!(carries(PIN_UNREGISTERED), "an unregistered name is kept");
-        assert!(!carries(PIN_SLOT), "a pinned name must stay host-side");
-        reasonix_platform::envpin::unpin(PIN_SLOT);
+        assert!(!carries(PIN_CHILD), "a pinned name must stay host-side");
+        reasonix_platform::envpin::unpin(PIN_CHILD);
         reasonix_platform::envpin::unpin(PIN_UNREGISTERED);
     }
 
