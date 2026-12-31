@@ -3123,9 +3123,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: SESSION,
         ts_type: "BrowserTab",
     },
-    // The serve view (history.rs:50) carries every name the mirror declares
-    // except `attachments`, which the Go row sends (history.go:42), so no
-    // declared subset can cover this pair: the kernel field comes first.
+    // `/history` carries these bytes and `history.rs:55 HistoryMessage` covers all
+    // but `attachments`: the record folds an attachment into a data URL
+    // (`sessionv4/message.rs:91`), so no stored path survives a reload to re-send.
     PendingRow {
         go_file: "internal/frontend/serve/history.go",
         go_type: "historyMessage",
@@ -3294,18 +3294,18 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: PROVIDER,
         ts_type: "ProviderModelCheck",
     },
-    // `machine_settings.rs:107 ModelEntryView` carries 20 of these 23 names: it
-    // has no `mark`, `modelShort` or `serviceMark` to send, so no declared subset
-    // can cover this pair.
+    // `/models` carries these bytes; `machine_settings.rs:107 ModelEntryView` sends
+    // none of `mark`, `serviceMark`, `modelShort`: this kernel's preset table
+    // (`provider_presets.rs:13`) has no relay flag, and no model-prefix rule exists.
     PendingRow {
         go_file: "internal/frontend/serve/settings.go",
         go_type: "modelEntry",
         ts_file: MODEL,
         ts_type: "ModelEntry",
     },
-    // `roles.rs:90 RolesView` answers `roles`, `efforts` and `web_search` alone;
-    // the three `web_search_*` provenance names are kernel-absent, so no declared
-    // subset can cover this pair.
+    // `/roles` carries these bytes; `roles.rs:90 RolesView` answers the stored
+    // `web_search` alone because the search-model resolver is unported — its five
+    // codes (`eventwire/notice.rs:88`) have no emitter. Only `source` is derivable.
     PendingRow {
         go_file: "internal/frontend/serve/roles.go",
         go_type: "rolesResponse",
@@ -3511,9 +3511,9 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: PROVIDER,
         ts_type: "ModelEffort",
     },
-    // `provider_setup.rs:31 ProviderSetupBody` answers six of these eight: it has
-    // no `error` and no `activationPending` to send, so no declared subset can
-    // cover this pair.
+    // `/provider-setup` carries these bytes; `provider_setup.rs:31` is a stateless
+    // read (:139) with no held snapshot and no post-save activation, so neither the
+    // lock-failure `error` nor `activationPending` has any state to project from.
     PendingRow {
         go_file: "internal/frontend/serve/provider_setup.go",
         go_type: "providerSetupState",
