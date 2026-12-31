@@ -13,7 +13,10 @@ use std::collections::BTreeMap;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-use super::helpers::{CallbackExpectation, PkceUnadvertisedError, issuer_matches};
+use super::helpers::{
+    CallbackExpectation, ConsentAnswer, ConsentRefusal, PkceUnadvertisedError, SignInConsentGate,
+    authorization_host, issuer_matches, remember_sign_in_host, sign_in_host_remembered,
+};
 use super::state::{OAuthState, save_oauth_state_if_generation_unchanged};
 use super::url::{
     OAuthUrl, is_http_mcp_transport, parse_secure_oauth_url, same_canonical_resource,
@@ -80,6 +83,10 @@ pub enum OAuthError {
     AuthorizationRejected,
     #[error("MCP OAuth sign-in was not completed in time")]
     CallbackTimeout,
+    #[error("MCP OAuth sign-in: the authorization host {0:?} has not been agreed to yet")]
+    ConsentRequired(String),
+    #[error("MCP OAuth sign-in was declined")]
+    SignInDeclined,
     #[error("MCP OAuth: {0}")]
     Token(String),
     #[error("MCP OAuth token response rejected")]
@@ -773,15 +780,21 @@ fn discover_json<T: serde::de::DeserializeOwned>(
 /// The order mirrors `internal/ext/plugin/oauth.go` `AuthorizeHTTPMCP`: validate
 /// the request, discover the protected resource, resolve the resource and
 /// issuer, discover and check the authorization server, register a client,
-/// build the PKCE state, open the browser, read and validate the callback,
-/// exchange the code for a token, apply it, and persist under the generation
-/// guard. What is real is the peers' choice: scripted peers touch no socket,
-/// browser, or network peer, and `prod.rs`'s arms touch all three.
+/// build the PKCE state, ask the consent question, open the browser, read and
+/// validate the callback, exchange the code for a token, apply it, and persist
+/// under the generation guard. What is real is the peers' choice: scripted
+/// peers touch no socket, browser, or network peer, and `prod.rs`'s arms touch
+/// all three.
+///
+/// `consent` is Go's open-callback consent ask: it is consulted only for a host
+/// the consent store does not already remember, and a host that is neither
+/// remembered nor agreed stops the flow before the browser opens.
 pub fn authorize(
     request: &AuthorizationRequest,
     http: &dyn OAuthHttp,
     opener: &dyn BrowserOpener,
     callback: &dyn CallbackSource,
+    consent: &dyn SignInConsentGate,
 ) -> Result<AuthorizationOutcome, OAuthError> {
     validate_authorization(request)?;
     let endpoint = parse_secure_oauth_url(&request.endpoint, true)
@@ -843,6 +856,17 @@ pub fn authorize(
         &resource,
         &scope,
     );
+    let host = authorization_host(&authorization_url);
+    if !sign_in_host_remembered(&request.state_dir, &host) {
+        match consent.consent(&host) {
+            Ok(ConsentAnswer::AllowAndRemember) => {
+                remember_sign_in_host(&request.state_dir, &host).map_err(OAuthError::Token)?
+            }
+            Ok(ConsentAnswer::Allow) => {}
+            Err(ConsentRefusal::NotAsked) => return Err(OAuthError::ConsentRequired(host)),
+            Err(ConsentRefusal::Declined) => return Err(OAuthError::SignInDeclined),
+        }
+    }
     opener
         .open(&authorization_url)
         .map_err(OAuthError::BrowserOpen)?;
@@ -1174,6 +1198,114 @@ mod tests {
         }
     }
 
+    /// The gate the scripted flows agree with: remembered on first ask.
+    struct Agreed;
+
+    impl SignInConsentGate for Agreed {
+        fn consent(&self, _host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+            Ok(ConsentAnswer::AllowAndRemember)
+        }
+    }
+
+    /// The ask that has not been answered yet.
+    struct NobodyAsked;
+
+    impl SignInConsentGate for NobodyAsked {
+        fn consent(&self, _host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+            Err(ConsentRefusal::NotAsked)
+        }
+    }
+
+    /// The user refusing to be sent to the host.
+    struct Refused;
+
+    impl SignInConsentGate for Refused {
+        fn consent(&self, _host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+            Err(ConsentRefusal::Declined)
+        }
+    }
+
+    /// A consultation is a bug when the store already remembers the host.
+    struct NeverConsulted;
+
+    impl SignInConsentGate for NeverConsulted {
+        fn consent(&self, host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+            panic!("the gate was consulted for {host} the store already remembered");
+        }
+    }
+
+    /// Asserts, at the browser boundary, that the store already remembers the
+    /// host the URL is about to open.
+    struct RecordsFirst {
+        urls: std::sync::Mutex<Vec<String>>,
+        state_dir: String,
+    }
+
+    impl BrowserOpener for RecordsFirst {
+        fn open(&self, url: &str) -> Result<(), String> {
+            assert!(
+                sign_in_host_remembered(&self.state_dir, &authorization_host(url)),
+                "the browser opens only after the host is remembered"
+            );
+            self.urls.lock().expect("opener mutex").push(url.to_owned());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_browser_does_not_open_for_a_host_nobody_agreed_to() {
+        let (_answers, peer, opener, callback, request, _consent) = scripted_flow();
+        let err = authorize(&request, &peer, &opener, &callback, &NobodyAsked)
+            .expect_err("nobody agreed");
+        assert_eq!(
+            err,
+            OAuthError::ConsentRequired("auth.example.test".to_owned())
+        );
+        assert!(opener.urls.lock().expect("opener mutex").is_empty());
+        // Discovery and registration ran, but the flow stopped before any
+        // exchange: no token was stored and no token request was made.
+        assert!(
+            state::load_oauth_state(&request.state_dir)
+                .expect("no stored state")
+                .access_token
+                .is_empty()
+        );
+        assert!(!peer.seen().iter().any(
+            |request| matches!(request, OAuthRequest::PostForm { url, .. } if url.ends_with("/token"))
+        ));
+    }
+
+    #[test]
+    fn a_declined_answer_stops_the_flow_before_the_browser_opens() {
+        let (_answers, peer, opener, callback, request, _consent) = scripted_flow();
+        let err =
+            authorize(&request, &peer, &opener, &callback, &Refused).expect_err("the user refused");
+        assert_eq!(err, OAuthError::SignInDeclined);
+        assert!(opener.urls.lock().expect("opener mutex").is_empty());
+    }
+
+    #[test]
+    fn a_remembered_host_opens_without_asking_the_gate() {
+        let (_answers, peer, opener, callback, request, _consent) = scripted_flow();
+        state::save_oauth_generation(&request.state_dir, "gen-1").expect("generation");
+        remember_sign_in_host(&request.state_dir, "auth.example.test").expect("remember");
+        authorize(&request, &peer, &opener, &callback, &NeverConsulted)
+            .expect("the remembered host needs no ask");
+        assert_eq!(opener.urls.lock().expect("opener mutex").len(), 1);
+    }
+
+    #[test]
+    fn an_agreed_host_is_recorded_before_the_browser_opens() {
+        let (_answers, peer, _opener, callback, request, _consent) = scripted_flow();
+        state::save_oauth_generation(&request.state_dir, "gen-1").expect("generation");
+        let recorder = RecordsFirst {
+            urls: std::sync::Mutex::new(Vec::new()),
+            state_dir: request.state_dir.clone(),
+        };
+        authorize(&request, &peer, &recorder, &callback, &Agreed).expect("the flow completes");
+        assert_eq!(recorder.urls.lock().expect("opener mutex").len(), 1);
+    }
+
     struct FakeCallback {
         expectations: std::sync::Mutex<Vec<CallbackExpectation>>,
         code: String,
@@ -1211,6 +1343,7 @@ mod tests {
         FakeOpener,
         FakeCallback,
         AuthorizationRequest,
+        Agreed,
     ) {
         let answers = vec![
             (
@@ -1239,6 +1372,7 @@ mod tests {
             code: "auth-code-1".to_owned(),
             state_override: None,
         };
+        let consent = Agreed;
         let request = AuthorizationRequest {
             endpoint: "https://mcp.example.test/mcp".to_owned(),
             transport: "http".to_owned(),
@@ -1250,15 +1384,15 @@ mod tests {
             generation: "gen-1".to_owned(),
             ..AuthorizationRequest::default()
         };
-        (answers, peer, opener, callback, request)
+        (answers, peer, opener, callback, request, consent)
     }
 
     #[test]
     fn the_authorize_runner_discovers_registers_opens_exchanges_and_persists() {
-        let (_answers, peer, opener, callback, request) = scripted_flow();
+        let (_answers, peer, opener, callback, request, consent) = scripted_flow();
         state::save_oauth_generation(&request.state_dir, "gen-1").expect("generation");
 
-        let outcome = authorize(&request, &peer, &opener, &callback).expect("authorize");
+        let outcome = authorize(&request, &peer, &opener, &callback, &consent).expect("authorize");
 
         let urls = opener.urls.lock().expect("opener mutex").clone();
         assert_eq!(urls.len(), 1);
@@ -1318,7 +1452,7 @@ mod tests {
 
     #[test]
     fn a_token_response_carrying_an_error_is_rejected_before_persistence() {
-        let (answers, _peer, opener, callback, request) = scripted_flow();
+        let (answers, _peer, opener, callback, request, _consent) = scripted_flow();
         let rejected = ScriptedHttp::new(
             answers
                 .into_iter()
@@ -1331,7 +1465,7 @@ mod tests {
                 })
                 .collect(),
         );
-        let result = authorize(&request, &rejected, &opener, &callback);
+        let result = authorize(&request, &rejected, &opener, &callback, &Agreed);
         assert_eq!(result, Err(OAuthError::TokenRejected));
         assert!(
             state::load_oauth_state(&request.state_dir)
@@ -1359,7 +1493,7 @@ mod tests {
             ..AuthorizationRequest::default()
         };
         assert!(matches!(
-            authorize(&request, &peer, &opener, &callback),
+            authorize(&request, &peer, &opener, &callback, &Agreed),
             Err(OAuthError::ResourceDiscovery(_))
         ));
     }

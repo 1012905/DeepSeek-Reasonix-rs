@@ -20,6 +20,7 @@ use reasonix_config::plugin::{PluginEntry, PluginSource};
 
 use crate::mcp_routes::{McpLive, McpRouteState, McpRuntime, McpRuntimeError, mcp_routes};
 use crate::workspace_list::WorkspaceListContext;
+use reasonix_ext::mcp::oauth::SignInConsentGate;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -108,6 +109,7 @@ struct FakeRuntime {
     held: Mutex<Vec<reasonix_ext::mcp::toolpin::HeldTool>>,
     trusted: Mutex<Vec<String>>,
     signin_error: Mutex<Option<McpRuntimeError>>,
+    consent_seen: Mutex<Vec<String>>,
 }
 
 impl FakeRuntime {
@@ -123,6 +125,10 @@ impl FakeRuntime {
 
     fn disconnects(&self) -> Vec<String> {
         self.disconnects.lock().unwrap().clone()
+    }
+
+    fn consent_seen(&self) -> Vec<String> {
+        self.consent_seen.lock().unwrap().clone()
     }
 }
 
@@ -171,9 +177,26 @@ impl McpRuntime for FakeRuntime {
         Err(McpRuntimeError::NoLauncher)
     }
 
-    fn signin(&self, _entry: &PluginEntry, _root: &Path) -> Result<McpLive, McpRuntimeError> {
-        // A stdio entry is what most fixtures declare, and it is what the real
-        // store answers for one.
+    fn signin(
+        &self,
+        _entry: &PluginEntry,
+        _root: &Path,
+        consent: &dyn SignInConsentGate,
+    ) -> Result<McpLive, McpRuntimeError> {
+        // The pinned host stands in for the one the real flow discovers; what
+        // the route's gate answered is the observable under test.
+        match consent.consent("auth.example.test") {
+            Ok(answer) => self
+                .consent_seen
+                .lock()
+                .unwrap()
+                .push(format!("{answer:?}")),
+            Err(refusal) => self
+                .consent_seen
+                .lock()
+                .unwrap()
+                .push(format!("{refusal:?}")),
+        }
         Err(self
             .signin_error
             .lock()
@@ -657,7 +680,11 @@ async fn enabled_load_and_follow_write_the_declaring_file() {
     );
     let entry = h.effective()[0].clone();
     let row = ActivationStore::new(&h.home)
-        .mcp_stored_row(&entry, &h.workspace.to_string_lossy(), ActivationScope::Global)
+        .mcp_stored_row(
+            &entry,
+            &h.workspace.to_string_lossy(),
+            ActivationScope::Global,
+        )
         .expect("store")
         .expect("the switch was recorded");
     assert!(!row.enabled);
@@ -832,12 +859,8 @@ async fn clearing_the_project_exception_keeps_the_declaration() {
             .is_none(),
         "the project row is gone"
     );
-    assert_eq!(store.mcp_enabled(&entry, &root).expect("read"), false);
-    assert_eq!(
-        h.effective().len(),
-        1,
-        "the declaration survives a clear"
-    );
+    assert!(!store.mcp_enabled(&entry, &root).expect("read"));
+    assert_eq!(h.effective().len(), 1, "the declaration survives a clear");
     assert_eq!(
         h.runtime().disconnects(),
         vec!["demo".to_owned()],
@@ -870,6 +893,18 @@ async fn reconnect_and_signin_name_the_missing_machine() {
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body["code"], "mcp.launcher_unavailable");
 
+    // A store that answers is what turns a stdio entry into the eligibility
+    // refusal (Go ErrMCPSignInIneligible); without one the route has no
+    // machine to name at all.
+    let runtime = Arc::new(FakeRuntime::default());
+    let h = harness_with("reconnect-signin", Some(runtime.clone()));
+    h.write_user(PluginEntry {
+        name: "demo".to_owned(),
+        kind: "stdio".to_owned(),
+        command: "demo".to_owned(),
+        source: PluginSource::UserConfig,
+        ..PluginEntry::default()
+    });
     let (status, body) = send(
         h.router.clone(),
         Method::POST,
@@ -877,10 +912,9 @@ async fn reconnect_and_signin_name_the_missing_machine() {
         Some(json!({ "name": "demo" })),
     )
     .await;
-    // A stdio server can never sign in, so the real store refuses the request
-    // itself instead of naming a missing machine (Go ErrMCPSignInIneligible).
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["code"], "mcp.signin_ineligible");
+    assert_eq!(runtime.consent_seen(), vec!["NotAsked"]);
 
     let (status, body) = send(
         h.router.clone(),
@@ -924,7 +958,9 @@ async fn signin_projects_the_runtime_error_it_is_given() {
         .signin_error
         .lock()
         .unwrap()
-        .replace(McpRuntimeError::Failed("the authorization server said no".to_owned()));
+        .replace(McpRuntimeError::Failed(
+            "the authorization server said no".to_owned(),
+        ));
     let (status, body) = send(
         h.router.clone(),
         Method::POST,
@@ -935,6 +971,97 @@ async fn signin_projects_the_runtime_error_it_is_given() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body["code"], "mcp.runtime_failed");
     assert_eq!(body["error"], "the authorization server said no");
+
+    runtime
+        .signin_error
+        .lock()
+        .unwrap()
+        .replace(McpRuntimeError::SignInConsentRequired(
+            "auth.example.test".to_owned(),
+        ));
+    let (status, body) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/signin",
+        Some(json!({ "name": "demo" })),
+    )
+    .await;
+    // The ask names the host the flow discovered so the re-post can answer it
+    // (Go consentMCPSignIn's card carries the same host).
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "mcp.signin_consent_required");
+    assert_eq!(body["params"]["host"], "auth.example.test");
+
+    runtime
+        .signin_error
+        .lock()
+        .unwrap()
+        .replace(McpRuntimeError::SignInDeclined);
+    let (status, body) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/signin",
+        Some(json!({ "name": "demo" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "mcp.signin_declined");
+}
+
+#[tokio::test]
+async fn signin_consensus_gate_answers_carry_through_the_route() {
+    let runtime = FakeRuntime::with_live("demo", McpLive::state("ready"));
+    let h = harness_with("signin-consent", Some(runtime.clone()));
+    h.write_user(PluginEntry {
+        name: "demo".to_owned(),
+        kind: "stdio".to_owned(),
+        command: "demo".to_owned(),
+        source: PluginSource::UserConfig,
+        ..PluginEntry::default()
+    });
+
+    // Phase 1 is the ask itself: the route's gate sees no answer.
+    runtime
+        .signin_error
+        .lock()
+        .unwrap()
+        .replace(McpRuntimeError::SignInConsentRequired(
+            "auth.example.test".to_owned(),
+        ));
+    let (status, _) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/signin",
+        Some(json!({ "name": "demo" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(runtime.consent_seen(), vec!["NotAsked"]);
+
+    // The re-post carrying the host the ask named answers it, case-blind.
+    let (status, _) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/signin",
+        Some(json!({ "name": "demo", "consentHost": "Auth.Example.Test" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(runtime.consent_seen(), vec!["NotAsked", "AllowAndRemember"]);
+
+    // A host the flow never named asks again rather than trusting the body.
+    let (status, _) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/signin",
+        Some(json!({ "name": "demo", "consentHost": "other.example.test" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        runtime.consent_seen(),
+        vec!["NotAsked", "AllowAndRemember", "NotAsked"]
+    );
 }
 
 #[tokio::test]

@@ -37,6 +37,7 @@ use reasonix_config::{FlagOverrides, RootEnv};
 use reasonix_ext::mcp::cache::load_cached_schema_for_spec;
 use reasonix_ext::mcp::lifecycle::Spec;
 use reasonix_ext::mcp::naming::normalize_name;
+use reasonix_ext::mcp::oauth::{ConsentAnswer, ConsentRefusal, SignInConsentGate};
 use reasonix_ext::mcp::projection::literal_secret_risks;
 use reasonix_ext::mcp::toolpin::{HeldTool, tool_pins_follow, tool_pins_path};
 
@@ -96,6 +97,12 @@ pub enum McpRuntimeError {
     /// The browser callback never came back inside the sign-in bound (Go
     /// answers `DeadlineExceeded`).
     SignInTimedOut,
+    /// The authorization host has not been agreed to yet; the payload names it
+    /// (Go asks through a blocking consent card).
+    SignInConsentRequired(String),
+    /// The user refused to be sent to the authorization host (Go
+    /// `ErrMCPSignInDeclined`).
+    SignInDeclined,
     /// The host holds no withheld definitions for this server.
     NoHeldTools,
     /// The digest the user saw is not the digest the host holds.
@@ -112,6 +119,8 @@ impl McpRuntimeError {
             Self::NoLauncher => refuse::MCP_LAUNCHER_UNAVAILABLE,
             Self::SignInIneligible => refuse::MCP_SIGNIN_INELIGIBLE,
             Self::SignInTimedOut => refuse::MCP_SIGNIN_TIMED_OUT,
+            Self::SignInConsentRequired(_) => refuse::MCP_SIGNIN_CONSENT_REQUIRED,
+            Self::SignInDeclined => refuse::MCP_SIGNIN_DECLINED,
             Self::NoHeldTools => refuse::MCP_NO_HELD_TOOLS,
             Self::DigestMismatch => refuse::MCP_DIGEST_MISMATCH,
             Self::Failed(_) => refuse::MCP_RUNTIME_FAILED,
@@ -124,6 +133,7 @@ impl McpRuntimeError {
             Self::DigestMismatch => StatusCode::CONFLICT,
             Self::SignInIneligible => StatusCode::BAD_REQUEST,
             Self::SignInTimedOut => StatusCode::GATEWAY_TIMEOUT,
+            Self::SignInConsentRequired(_) | Self::SignInDeclined => StatusCode::CONFLICT,
             Self::NoLauncher | Self::NoRuntime => StatusCode::NOT_IMPLEMENTED,
             Self::NoHeldTools | Self::Failed(_) => StatusCode::BAD_GATEWAY,
         }
@@ -139,6 +149,10 @@ impl McpRuntimeError {
             }
             Self::SignInIneligible => "this MCP server does not use OAuth sign-in".to_owned(),
             Self::SignInTimedOut => "sign-in was not completed in time".to_owned(),
+            Self::SignInConsentRequired(host) => {
+                format!("the authorization host {host} has not been agreed to for sign-in")
+            }
+            Self::SignInDeclined => "sign-in was declined".to_owned(),
             Self::NoHeldTools => {
                 "this server holds no withheld tool definitions to approve".to_owned()
             }
@@ -180,8 +194,15 @@ pub trait McpRuntime: Send + Sync {
     /// Re-dials. No launcher means a typed refusal, never a fake `ready`.
     fn reconnect(&self, entry: &PluginEntry, root: &Path) -> Result<McpLive, McpRuntimeError>;
 
-    /// Runs the account sign-in machine.
-    fn signin(&self, entry: &PluginEntry, root: &Path) -> Result<McpLive, McpRuntimeError>;
+    /// Runs the account sign-in machine. `consent` is the ask's answer side:
+    /// the machine consults it only for a host the consent store does not
+    /// already remember, and the browser opens only after an answer.
+    fn signin(
+        &self,
+        entry: &PluginEntry,
+        root: &Path,
+        consent: &dyn SignInConsentGate,
+    ) -> Result<McpLive, McpRuntimeError>;
 
     /// Approves the held definitions bound to `digest`; returns their raw names.
     fn trust(&self, name: &str, digest: &str) -> Result<Vec<String>, McpRuntimeError>;
@@ -452,6 +473,10 @@ struct InstallView {
 #[derive(Debug, Deserialize)]
 struct NameRequest {
     name: String,
+    /// The host the user agreed to be sent to; absent until the ask is
+    /// answered (Go's card rides a blocking approval instead).
+    #[serde(default, rename = "consentHost")]
+    consent_host: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1024,7 +1049,9 @@ fn install_blocking(state: &McpRouteState, body: InstallRequest) -> Result<Insta
         .err();
         let mut message = err.to_string();
         if let Some(rollback) = rollback {
-            message.push_str(&format!("; rolling the declaration back failed: {rollback}"));
+            message.push_str(&format!(
+                "; rolling the declaration back failed: {rollback}"
+            ));
         }
         return Err(match err {
             ActivationError::Unparsed { path, line } => {
@@ -1257,13 +1284,37 @@ async fn signin(State(state): State<McpRouteState>, request: Request) -> Respons
     if name.is_empty() {
         return refuse::missing_field("name");
     }
-    match tokio::task::spawn_blocking(move || signin_blocking(&state, &name)).await {
+    match tokio::task::spawn_blocking(move || signin_blocking(&state, &name, body.consent_host))
+        .await
+    {
         Ok(result) => result,
         Err(err) => internal_error(&format!("signin task ended: {err}")),
     }
 }
 
-fn signin_blocking(state: &McpRouteState, name: &str) -> Response {
+/// The consent answer the request carries — the two-phase shape of Go's
+/// blocking card: the frontend asks its user, then re-posts with the host the
+/// user agreed to. A request without an answer, or with one naming a host the
+/// flow did not discover, is the ask itself.
+struct RequestSignInConsent {
+    agreed: Option<String>,
+}
+
+impl SignInConsentGate for RequestSignInConsent {
+    fn consent(&self, host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+        match self
+            .agreed
+            .as_deref()
+            .map(str::trim)
+            .filter(|agreed| agreed.eq_ignore_ascii_case(host))
+        {
+            Some(_) => Ok(ConsentAnswer::AllowAndRemember),
+            None => Err(ConsentRefusal::NotAsked),
+        }
+    }
+}
+
+fn signin_blocking(state: &McpRouteState, name: &str, consent_host: Option<String>) -> Response {
     let config = load_effective(&state.binding, &state.root);
     let Some(entry) = config.plugins.iter().find(|plugin| plugin.name == name) else {
         return refuse::not_found("MCP server", name);
@@ -1271,7 +1322,10 @@ fn signin_blocking(state: &McpRouteState, name: &str) -> Response {
     let Some(runtime) = state.runtime.as_ref() else {
         return runtime_refusal(McpRuntimeError::NoRuntime);
     };
-    match runtime.signin(entry, &state.root) {
+    let consent = RequestSignInConsent {
+        agreed: consent_host,
+    };
+    match runtime.signin(entry, &state.root, &consent) {
         Ok(live) => write_json(&json!({
             "name": name,
             "state": live.state,
@@ -1304,6 +1358,14 @@ async fn upgrade(State(state): State<McpRouteState>, request: Request) -> Respon
 }
 
 fn runtime_refusal(err: McpRuntimeError) -> Response {
+    // The ask has to name the host machine-readably: the frontend renders the
+    // consent card from it and re-posts it as consentHost.
+    if let McpRuntimeError::SignInConsentRequired(host) = &err {
+        return refuse::refuse_response(
+            err.status(),
+            &refuse::Reason::new(err.code(), err.message()).with_param("host", host.clone()),
+        );
+    }
     coded(err.status(), err.code(), err.message())
 }
 

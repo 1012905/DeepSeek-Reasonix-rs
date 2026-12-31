@@ -23,7 +23,7 @@ use super::flow::{
     AuthorizationOutcome, AuthorizationRequest, BrowserOpener, CallbackSource, OAuthError,
     OAuthHttp, authorize, parse_query, validate_authorization,
 };
-use super::helpers::{CallbackExpectation, IssuerMismatchError, issuer_matches};
+use super::helpers::{CallbackExpectation, IssuerMismatchError, SignInConsentGate, issuer_matches};
 use crate::mcp::http::{MAX_HTTP_BODY, drain_body};
 use crate::mcp::http_connector::{Connector, OnceBody};
 use crate::redact::redact_credentials;
@@ -298,10 +298,12 @@ fn write_page(stream: &mut TcpStream, status: u16, body: &str) {
 /// Runs the whole sign-in over the production peers (Go `AuthorizeHTTPMCP`):
 /// the eligibility checks answer before any socket or TLS work, the private
 /// state directory is prepared and its generation captured, then `authorize`
-/// runs over the real HTTP client, the system browser, and the loopback
-/// listener.
+/// runs over the real HTTP client, the consent gate, the system browser, and
+/// the loopback listener. The gate is asked before the browser opens and never
+/// after.
 pub fn authorize_in_production(
     request: &AuthorizationRequest,
+    consent: &dyn SignInConsentGate,
 ) -> Result<AuthorizationOutcome, OAuthError> {
     validate_authorization(request)?;
     let generation = capture_generation(&request.state_dir)?;
@@ -311,7 +313,7 @@ pub fn authorize_in_production(
     };
     let http = ProdHttp::new()?;
     let callback = LoopbackCallback::bind()?;
-    authorize(&request, &http, &SystemBrowser, &callback)
+    authorize(&request, &http, &SystemBrowser, &callback, consent)
 }
 
 /// Prepares the state directory and reads the generation counter under the
@@ -335,12 +337,23 @@ fn capture_generation(state_dir: &str) -> Result<String, OAuthError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::oauth::flow::{OAuthRequest, ScriptedHttp};
+    use crate::mcp::oauth::flow::{OAuthRequest, ScriptedHttp, percent_encode};
+    use crate::mcp::oauth::helpers::{ConsentAnswer, ConsentRefusal};
     use crate::mcp::oauth::state;
 
     /// A scratch state directory.
     fn state_dir() -> tempfile::TempDir {
         tempfile::tempdir().expect("scratch state dir")
+    }
+
+    /// The server-side legs agree to the host without recording it; the
+    /// recording arm is the flow's own tests.
+    struct Agreed;
+
+    impl SignInConsentGate for Agreed {
+        fn consent(&self, _host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+            Ok(ConsentAnswer::Allow)
+        }
     }
 
     /// Sends one request to the listener and reads its response head.
@@ -381,10 +394,7 @@ mod tests {
         };
         let addr = callback.addr;
         let waiter = std::thread::spawn(move || callback.wait(&expect).expect("callback"));
-        let response = browser_visit(
-            addr,
-            "/oauth/callback?state=the-state&code=the-code",
-        );
+        let response = browser_visit(addr, "/oauth/callback?state=the-state&code=the-code");
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.contains("Authorization completed"), "{response}");
         let query = waiter.join().expect("wait ends");
@@ -404,11 +414,11 @@ mod tests {
         };
         let addr = callback.addr;
         let waiter = std::thread::spawn(move || callback.wait(&expect));
-        let response = browser_visit(
-            addr,
-            "/oauth/callback?state=another-state&code=the-code",
+        let response = browser_visit(addr, "/oauth/callback?state=another-state&code=the-code");
+        assert!(
+            response.starts_with("HTTP/1.1 400 Bad Request"),
+            "{response}"
         );
-        assert!(response.starts_with("HTTP/1.1 400 Bad Request"), "{response}");
         assert!(
             waiter
                 .join()
@@ -433,10 +443,7 @@ mod tests {
         let waiter = std::thread::spawn(move || callback.wait(&expect).expect("callback"));
         let response = browser_visit(addr, "/other/path?state=the-state");
         assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
-        let response = browser_visit(
-            addr,
-            "/oauth/callback?state=the-state&code=the-code",
-        );
+        let response = browser_visit(addr, "/oauth/callback?state=the-state&code=the-code");
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         waiter.join().expect("wait ends");
     }
@@ -451,16 +458,28 @@ mod tests {
         assert!(matches!(err, OAuthError::CallbackTimeout), "{err}");
     }
 
-    /// Serves one canned HTTP answer on a local plain port.
+    /// Serves one canned HTTP answer on a local plain port. The request head
+    /// is drained before answering, and the socket stays open until the
+    /// client closes it: closing over a live client resets its body read.
     fn canned_server(answer: &'static str) -> (SocketAddr, std::thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind canned server");
         let addr = listener.local_addr().expect("local addr");
         let handle = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("one connection");
-            let mut buf = [0u8; 2048];
-            let _ = stream.read(&mut buf);
+            let mut head = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => head.extend_from_slice(&chunk[..n]),
+                }
+                if head.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
             stream.write_all(answer.as_bytes()).expect("serve");
             stream.flush().expect("flush");
+            while matches!(stream.read(&mut chunk), Ok(n) if n > 0) {}
         });
         (addr, handle)
     }
@@ -468,7 +487,7 @@ mod tests {
     #[test]
     fn the_production_client_gets_a_json_document_and_reports_a_non_success() {
         let (addr, server) = canned_server(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"ok\":true}\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"ok\":true}\n",
         );
         let http = ProdHttp::new().expect("client");
         let body = http
@@ -480,7 +499,9 @@ mod tests {
         let (addr, server) = canned_server(
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
-        let err = http.get_json(&format!("http://{addr}/missing")).expect_err("404");
+        let err = http
+            .get_json(&format!("http://{addr}/missing"))
+            .expect_err("404");
         assert!(err.contains("404"), "{err}");
         server.join().expect("server ends");
     }
@@ -491,9 +512,11 @@ mod tests {
         let addr = listener.local_addr().expect("local addr");
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("one connection");
+            // The client is keep-alive: read to the posted form's last byte,
+            // never to EOF, or the reply never leaves and both sides wait.
             let mut buf = Vec::new();
             let mut chunk = [0u8; 1024];
-            loop {
+            while !buf.ends_with(b"grant_type=authorization_code") {
                 match stream.read(&mut chunk) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -505,16 +528,22 @@ mod tests {
                     b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
                 )
                 .expect("serve");
+            stream.flush().expect("flush");
+            while matches!(stream.read(&mut chunk), Ok(n) if n > 0) {}
             head
         });
         let http = ProdHttp::new().expect("client");
         let body = http
-            .post_form(&format!("http://{addr}/token"), "grant_type=authorization_code")
+            .post_form(
+                &format!("http://{addr}/token"),
+                "grant_type=authorization_code",
+            )
             .expect("body");
         assert_eq!(body, "{}");
         let head = server.join().expect("server ends");
+        let lowered = head.to_ascii_lowercase();
         assert!(
-            head.contains("Content-Type: application/x-www-form-urlencoded"),
+            lowered.contains("content-type: application/x-www-form-urlencoded"),
             "{head}"
         );
         assert!(head.contains("grant_type=authorization_code"), "{head}");
@@ -586,10 +615,18 @@ mod tests {
             generation: "gen-prod".to_owned(),
             ..AuthorizationRequest::default()
         };
-        let outcome = authorize(&request, &http, &SimulatedBrowser { addr: browser_addr }, &callback)
-            .expect("the flow completes");
+        let outcome = authorize(
+            &request,
+            &http,
+            &SimulatedBrowser { addr: browser_addr },
+            &callback,
+            &Agreed,
+        )
+        .expect("the flow completes");
         assert!(
-            outcome.authorization_url.contains(&redirect_uri),
+            outcome
+                .authorization_url
+                .contains(&format!("redirect_uri={}", percent_encode(&redirect_uri))),
             "the registered redirect URI reaches the authorization URL: {}",
             outcome.authorization_url
         );
@@ -605,11 +642,82 @@ mod tests {
         assert!(
             seen.iter().any(|request| matches!(request,
                 OAuthRequest::PostForm { url, form }
-                    if url == "https://auth.example.test/token" && form.contains(&redirect_uri)
+                    if url == "https://auth.example.test/token" && form.contains(&percent_encode(&redirect_uri))
             )),
             "the token exchange carries the bound redirect URI: {seen:?}"
         );
         let stored = state::load_oauth_state(&state_path).expect("stored");
         assert_eq!(stored.access_token, "at-1");
+    }
+
+    #[test]
+    fn the_production_composition_refuses_eligibility_before_asking_consent() {
+        let dir = state_dir();
+        let state_path = dir.path().to_str().unwrap().to_owned();
+        struct NeverConsulted;
+        impl SignInConsentGate for NeverConsulted {
+            fn consent(&self, _host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+                panic!("the consent gate must not be consulted before eligibility refuses");
+            }
+        }
+        let request = AuthorizationRequest {
+            endpoint: "https://mcp.example.test/mcp".to_owned(),
+            transport: "http".to_owned(),
+            headers: BTreeMap::from([("Authorization".to_owned(), "Bearer hand-set".to_owned())]),
+            state_dir: state_path.clone(),
+            generation: "gen-prod".to_owned(),
+            ..AuthorizationRequest::default()
+        };
+        let err =
+            authorize_in_production(&request, &NeverConsulted).expect_err("hand-set credentials");
+        assert_eq!(err, OAuthError::ExplicitAuthConfigured);
+        assert!(
+            state::load_oauth_state(&state_path)
+                .expect("no stored state")
+                .access_token
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_production_loopback_refuses_a_browser_nobody_agreed_to() {
+        let dir = state_dir();
+        let state_path = dir.path().to_str().unwrap().to_owned();
+        state::save_oauth_generation(&state_path, "gen-prod").expect("generation");
+        let http = ScriptedHttp::new(flow_script());
+        let callback =
+            LoopbackCallback::bind_with_deadline(Instant::now() + Duration::from_secs(5))
+                .expect("bind");
+        struct SilentBrowser;
+        impl BrowserOpener for SilentBrowser {
+            fn open(&self, _url: &str) -> Result<(), String> {
+                panic!("the browser must not open for a host nobody agreed to");
+            }
+        }
+        struct NobodyAsked;
+        impl SignInConsentGate for NobodyAsked {
+            fn consent(&self, _host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+                Err(ConsentRefusal::NotAsked)
+            }
+        }
+        let request = AuthorizationRequest {
+            endpoint: "https://mcp.example.test/mcp".to_owned(),
+            transport: "http".to_owned(),
+            state_dir: state_path.clone(),
+            generation: "gen-prod".to_owned(),
+            ..AuthorizationRequest::default()
+        };
+        let err = authorize(&request, &http, &SilentBrowser, &callback, &NobodyAsked)
+            .expect_err("nobody agreed");
+        assert!(
+            matches!(err, OAuthError::ConsentRequired(ref host) if host == "auth.example.test"),
+            "{err}"
+        );
+        assert!(
+            state::load_oauth_state(&state_path)
+                .expect("no stored state")
+                .access_token
+                .is_empty()
+        );
     }
 }

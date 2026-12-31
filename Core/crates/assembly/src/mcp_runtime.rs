@@ -19,7 +19,7 @@ use reasonix_ext::mcp::cache::{CachedTool, load_cached_schema_for_spec};
 use reasonix_ext::mcp::catalog::{CatalogFailure, ToolCatalog, read_tool_catalog};
 use reasonix_ext::mcp::catalog_gate::{CatalogCell, CatalogRead, ToolListWatch};
 use reasonix_ext::mcp::lifecycle::Spec;
-use reasonix_ext::mcp::oauth::{self, AuthorizationRequest, OAuthError};
+use reasonix_ext::mcp::oauth::{self, AuthorizationRequest, OAuthError, SignInConsentGate};
 use reasonix_ext::mcp::proxy::HostedClient;
 use reasonix_ext::mcp::toolpin::{
     AcceptError, HeldTool, PinJudgment, accept_held_tools, judge_tool_pins, mcp_tool_digest,
@@ -209,6 +209,8 @@ fn signin_error(error: OAuthError) -> McpRuntimeError {
             McpRuntimeError::SignInIneligible
         }
         OAuthError::CallbackTimeout => McpRuntimeError::SignInTimedOut,
+        OAuthError::ConsentRequired(host) => McpRuntimeError::SignInConsentRequired(host),
+        OAuthError::SignInDeclined => McpRuntimeError::SignInDeclined,
         other => McpRuntimeError::Failed(other.to_string()),
     }
 }
@@ -310,9 +312,7 @@ impl McpRuntime for McpRuntimeStore {
     ) -> Result<McpLive, McpRuntimeError> {
         // The activation record, not the declaration's auto_start, decides what
         // a non-forced activation starts (Go registers through the same record).
-        if !force_enable
-            && !starts_when_dialed(&self.activation, entry, &root.to_string_lossy())
-        {
+        if !force_enable && !starts_when_dialed(&self.activation, entry, &root.to_string_lossy()) {
             self.disconnect(&entry.name);
             return Ok(McpLive::state("disabled"));
         }
@@ -404,7 +404,12 @@ impl McpRuntime for McpRuntimeStore {
         })
     }
 
-    fn signin(&self, entry: &PluginEntry, root: &Path) -> Result<McpLive, McpRuntimeError> {
+    fn signin(
+        &self,
+        entry: &PluginEntry,
+        root: &Path,
+        consent: &dyn SignInConsentGate,
+    ) -> Result<McpLive, McpRuntimeError> {
         let spec = spec_from_entry(entry, root, &self.state_dir);
         let request = AuthorizationRequest {
             endpoint: spec.url.clone(),
@@ -415,8 +420,8 @@ impl McpRuntime for McpRuntimeStore {
             ..AuthorizationRequest::default()
         };
         // Go authorizeAndReconnect: the stored token first, then the server
-        // reconnects with it.
-        oauth::authorize_in_production(&request).map_err(signin_error)?;
+        // reconnects with it. The gate runs before the browser opens.
+        oauth::authorize_in_production(&request, consent).map_err(signin_error)?;
         self.reconnect(entry, root)
     }
 

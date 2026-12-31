@@ -260,6 +260,33 @@ pub fn forget_sign_in_consent(state_dir: &str) -> Result<(), String> {
     }
 }
 
+/// The caller's answer to the sign-in consent question (Go's approval reply,
+/// its allow and persist bits projected onto what the flow needs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsentAnswer {
+    /// The browser opens; the host is not remembered.
+    Allow,
+    /// The browser opens and the host is remembered beside the OAuth state.
+    AllowAndRemember,
+}
+
+/// Why the gate did not send the user to a host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsentRefusal {
+    /// Nobody has agreed to this host yet: the ask names it and the browser
+    /// stays shut until an answer comes back.
+    NotAsked,
+    /// The user refused to be sent to the host (Go `ErrMCPSignInDeclined`).
+    Declined,
+}
+
+/// The sign-in consent ask (Go `consentMCPSignIn`'s card). The store's
+/// remembered-host shortcut runs before the gate, so only a host nobody has
+/// agreed to yet is ever put to it.
+pub trait SignInConsentGate: Send + Sync {
+    fn consent(&self, host: &str) -> Result<ConsentAnswer, ConsentRefusal>;
+}
+
 fn set_dir_mode(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {

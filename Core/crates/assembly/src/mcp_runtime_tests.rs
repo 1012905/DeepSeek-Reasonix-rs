@@ -8,11 +8,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use reasonix_ext::mcp::cache::{
     CachedSchema, CachedTool, load_cached_schema_for_spec, save_cached_schema, schema_cache_key,
 };
-use reasonix_serve::boot::reasonix_config::capability_activation::{ActivationScope, ActivationStore};
+use reasonix_ext::mcp::oauth::{ConsentAnswer, ConsentRefusal, OAuthError, SignInConsentGate};
+use reasonix_serve::boot::reasonix_config::capability_activation::{
+    ActivationScope, ActivationStore,
+};
 use reasonix_serve::boot::reasonix_config::plugin::{PluginEntry, PluginSource};
 use reasonix_serve::mcp_routes::{McpRuntime, McpRuntimeError, spec_from_entry};
 use serde_json::json;
 
+use super::signin_error;
 use crate::mcp_host::McpHostAssembly;
 use crate::mcp_runtime::McpRuntimeStore;
 
@@ -151,7 +155,12 @@ fn the_activation_record_governs_what_a_nonforced_activation_starts() {
     entry.auto_start = Some(false);
     let activation = ActivationStore::new(&home_of(&state));
     activation
-        .set_mcp_enabled(&entry, &root.to_string_lossy(), ActivationScope::Global, true)
+        .set_mcp_enabled(
+            &entry,
+            &root.to_string_lossy(),
+            ActivationScope::Global,
+            true,
+        )
         .expect("record the enable");
 
     let live = store.activate(&entry, false, &root).expect("activation");
@@ -159,7 +168,12 @@ fn the_activation_record_governs_what_a_nonforced_activation_starts() {
     assert!(host.host().proxy("demo").is_some());
 
     activation
-        .set_mcp_enabled(&entry, &root.to_string_lossy(), ActivationScope::Global, false)
+        .set_mcp_enabled(
+            &entry,
+            &root.to_string_lossy(),
+            ActivationScope::Global,
+            false,
+        )
         .expect("record the disable");
     let live = store.activate(&entry, false, &root).expect("activation");
     assert_eq!(live.state, "disabled", "the record says off");
@@ -180,9 +194,10 @@ fn the_missing_machines_are_typed_refusals() {
         McpRuntimeError::NoLauncher
     );
     // The composition's eligibility gate answers before any socket or browser
-    // work: a stdio server can never sign in (Go ErrMCPSignInIneligible).
+    // work: a stdio server can never sign in (Go ErrMCPSignInIneligible). The
+    // panicking gate proves the ask never ran.
     assert_eq!(
-        store.signin(&entry, &root).unwrap_err(),
+        store.signin(&entry, &root, &NeverAsked).unwrap_err(),
         McpRuntimeError::SignInIneligible
     );
     assert_eq!(
@@ -204,8 +219,27 @@ fn a_server_with_explicit_credentials_never_signs_in() {
     // The native flow must not own a credential the user configured; the
     // refusal is the request's own, before any socket or browser work.
     assert_eq!(
-        store.signin(&entry, &root).unwrap_err(),
+        store.signin(&entry, &root, &NeverAsked).unwrap_err(),
         McpRuntimeError::SignInIneligible
+    );
+}
+
+struct NeverAsked;
+impl SignInConsentGate for NeverAsked {
+    fn consent(&self, _host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+        panic!("the consent gate must not be consulted before eligibility refuses");
+    }
+}
+
+#[test]
+fn signin_error_names_the_consent_classes() {
+    assert_eq!(
+        signin_error(OAuthError::ConsentRequired("auth.example.test".to_owned())),
+        McpRuntimeError::SignInConsentRequired("auth.example.test".to_owned())
+    );
+    assert_eq!(
+        signin_error(OAuthError::SignInDeclined),
+        McpRuntimeError::SignInDeclined
     );
 }
 

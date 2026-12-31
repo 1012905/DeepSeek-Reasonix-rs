@@ -647,6 +647,13 @@ pub const MCP_SIGNIN_INELIGIBLE: &str = "mcp.signin_ineligible";
 /// The browser callback never came back inside the sign-in bound (Go answers
 /// `context.DeadlineExceeded` at refuseMCPSignIn).
 pub const MCP_SIGNIN_TIMED_OUT: &str = "mcp.signin_timed_out";
+/// Nobody has agreed to be sent to the authorization host yet; the ask names
+/// the host and the browser stays shut until the answer comes back (the
+/// two-phase shape of Go's blocking consent card).
+pub const MCP_SIGNIN_CONSENT_REQUIRED: &str = "mcp.signin_consent_required";
+/// The user refused to be sent to the authorization host (Go `refuseMCPSignIn`
+/// answers `mcp.signin_declined` with a conflict).
+pub const MCP_SIGNIN_DECLINED: &str = "mcp.signin_declined";
 pub const MCP_NO_HELD_TOOLS: &str = "mcp.no_held_tools";
 pub const MCP_DIGEST_MISMATCH: &str = "mcp.digest_mismatch";
 /// The switch is persisted but the server would not start, and the durable
