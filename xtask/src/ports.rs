@@ -36,6 +36,15 @@
 //! parameter may shadow an outer constant of the same name, and a path handed in
 //! by the caller belongs to that caller, not to this module.
 //!
+//! A call site under one of the two catch-all bases the shell composes is read
+//! through the prefix rather than excused by it. `/rt/{pane}` is trimmed by
+//! `route_runtime` before the runtime mux answers, so the deeper spelling names
+//! the same capability and pairs as it; `/host/settings/...` dispatches into a
+//! mux whose mounts the inventory never names, so its call sites are refused by
+//! name. Dropping either shape silently was the escape: re-spelling a declared
+//! port onto a catch-all base hid the call, which retired its `unmounted` row
+//! with nothing mounted, and trimming the row then read as paid debt.
+//!
 //! A piece of a concatenated argument resolves the same way: an identifier
 //! piece reads its own binding, and a pure call piece reads the body of the
 //! same-named function or method this module defines. A resolution joins the
@@ -907,9 +916,17 @@ pub fn frontend_routes(root: &Path) -> BTreeSet<String> {
 /// stream opener, the shape the shell uses to address the kernel. The reverse direction's minuend,
 /// where a bare literal (`"utf-8"`, a slashed sentence) reads as a phantom port.
 pub fn frontend_ports(root: &Path) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    scan_frontend_calls(&root.join(FRONTEND_DIR), &mut out);
-    out
+    port_scan(root).ports
+}
+
+/// The call-site reading, with the dispatcher spellings it carried. The gate
+/// refuses on those rather than leaving them out of `{ports}`: a port the
+/// pairing cannot see at all is a debt row a re-spelling can retire.
+pub fn port_scan(root: &Path) -> PortScan {
+    let mut ports = BTreeSet::new();
+    let mut dispatcher = Vec::new();
+    scan_frontend_calls(&root.join(FRONTEND_DIR), &mut ports, &mut dispatcher);
+    PortScan { ports, dispatcher }
 }
 
 /// Both readings of the shell, since each sees a spelling the other misses: a
@@ -1020,17 +1037,58 @@ const PORT_VERBS: [&str; 10] = [
     "del0",
 ];
 
-/// Bases the shell composes and the kernel answers with catch-all mounts
-/// `scan_host` skips: a path spelled onto one reaches a dispatcher, not a
-/// named port, so neither direction judges such a spelling by name.
-fn is_base_spelling(route: &str) -> bool {
-    route == "/rt"
-        || route.starts_with("/rt/")
-        || route == "/host/settings"
-        || route.starts_with("/host/settings/")
+/// What a call site spelled under a catch-all base addresses.
+enum Dispatcher {
+    /// The composed base itself: a URL that reaches a dispatcher and names no
+    /// port, so neither direction judges it.
+    Base,
+    /// The capability behind the runtime prefix, which `route_runtime` trims
+    /// before the runtime mux answers: one host route's other spelling.
+    Capability(String),
+    /// A machine-scope tail with no inventory row to resolve to, so pairing it
+    /// by name would file debt no mount can ever pay.
+    Opaque(String),
 }
 
-fn scan_frontend_calls(dir: &Path, out: &mut BTreeSet<String>) {
+/// Reads one call site through the catch-all bases `scan_host` skips. The
+/// runtime prefix is presentation and resolves away; a machine-scope tail is
+/// reported, because excusing it silently is what let a re-spelling retire a
+/// debt row.
+fn under_dispatcher(route: &str) -> Option<Dispatcher> {
+    if route == "/rt" || route == "/host/settings" {
+        return Some(Dispatcher::Base);
+    }
+    if let Some(tail) = route.strip_prefix("/rt/") {
+        return match tail.split_once('/') {
+            Some((_, deeper)) if !deeper.is_empty() => {
+                Some(Dispatcher::Capability(format!("/{deeper}")))
+            }
+            _ => Some(Dispatcher::Base),
+        };
+    }
+    if let Some(tail) = route.strip_prefix("/host/settings/") {
+        let segments: Vec<&str> = tail.split('/').filter(|s| !s.is_empty()).collect();
+        // `machine.rs` pins `runtime/{id}` ahead of a pane's own tail, so that
+        // pair is the base and anything past it is the machine mux's route.
+        let pane_base = segments.len() == 2 && segments[0] == "runtime";
+        return Some(if pane_base {
+            Dispatcher::Base
+        } else {
+            Dispatcher::Opaque(route.to_string())
+        });
+    }
+    None
+}
+
+/// The shell read as call sites, with the dispatcher spellings it carried.
+pub struct PortScan {
+    /// Capability routes the shell addresses, catch-all prefixes resolved away.
+    ports: BTreeSet<String>,
+    /// Call sites onto a catch-all base that resolve to no inventory route.
+    dispatcher: Vec<String>,
+}
+
+fn scan_frontend_calls(dir: &Path, out: &mut BTreeSet<String>, dispatcher: &mut Vec<String>) {
     let openers = openers_in(dir);
     for_each_port_module(dir, &mut |_, body| {
         let scopes = Scopes::new(body);
@@ -1041,8 +1099,22 @@ fn scan_frontend_calls(dir: &Path, out: &mut BTreeSet<String>) {
         {
             for raw in scopes.candidates(&site) {
                 let route = canonical(&raw);
-                if route != "/" && route.starts_with('/') && !is_base_spelling(&route) {
-                    out.insert(route);
+                if route == "/" || !route.starts_with('/') {
+                    continue;
+                }
+                match under_dispatcher(&route) {
+                    None => {
+                        out.insert(route);
+                    }
+                    Some(Dispatcher::Base) => {}
+                    Some(Dispatcher::Capability(inner)) => {
+                        out.insert(inner);
+                    }
+                    Some(Dispatcher::Opaque(spelled)) => {
+                        if !dispatcher.contains(&spelled) {
+                            dispatcher.push(spelled);
+                        }
+                    }
                 }
             }
         }
@@ -2400,6 +2472,27 @@ fn report_prefix_authority(err: ScanError) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Fail the command on a call site the pairing cannot resolve to a route. With
+/// the shape left out of `{frontend_ports}` silently, a re-spelling retires the
+/// row it stood for, so the reading refuses instead of excusing it.
+fn report_dispatcher(spellings: &[String]) -> ExitCode {
+    for spelled in spellings {
+        eprintln!(
+            "xtask ports: {FRONTEND_DIR} addresses {spelled} through a catch-all base that names \
+             no host route"
+        );
+    }
+    eprintln!(
+        "xtask ports: FAILED ({} dispatcher call site{}); carry the capability on the port's own \
+         base (`new SsePort(...)` + the trimmed path) or mount {spelled} in {ROOT_FILE}, so the \
+         pairing still sees the port it stands for",
+        spellings.len(),
+        if spellings.len() == 1 { "" } else { "s" },
+        spelled = spellings[0],
+    );
+    ExitCode::from(2)
+}
+
 fn load_baseline(root: &Path, key: &str) -> BTreeSet<String> {
     let Ok(text) = fs::read_to_string(root.join(BASELINE)) else {
         return BTreeSet::new();
@@ -2567,7 +2660,11 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(prefixes) => prefixes,
         Err(err) => return report_prefix_authority(err),
     };
-    let ports = frontend_ports(&root);
+    let shell = port_scan(&root);
+    if !shell.dispatcher.is_empty() {
+        return report_dispatcher(&shell.dispatcher);
+    }
+    let ports = shell.ports;
     let driven = driven_routes(&root);
     let current = undriven(&host, &driven);
     let baseline = load_baseline(&root, "undriven");
@@ -2886,6 +2983,155 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_runtime_prefixed_call_still_owes_its_unmounted_row() {
+        // The re-spelling escape: a debt port addressed through a pane base must
+        // stay visible, or retiring its row reads as a paid gap.
+        let dir = temp_fixture("respelled-port");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(host_dir.join("router.rs"), ".route(\"/a\", get(a))\n").unwrap();
+        fs::write(
+            fe_dir.join("sse.ts"),
+            "return this.postAcked(\"/rt/studio/plan-decision\", { id });\n",
+        )
+        .unwrap();
+
+        let host = host_routes(&dir);
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/plan-decision"),
+            "the pane prefix hid the port: {ports:?}"
+        );
+        assert_eq!(
+            unmounted(&host, &ports),
+            ["/plan-decision"].into_iter().collect::<BTreeSet<_>>()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_runtime_prefix_resolves_to_the_route_it_rides() {
+        // Both spellings are one capability: `route_runtime` trims `/rt/{pane}`,
+        // so a mounted route stays mounted and owes no row either way.
+        let dir = temp_fixture("pane-prefix");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(
+            host_dir.join("router.rs"),
+            ".route(\"/send\", post(send))\n.route(\"/rt/{id}/{*rest}\", any(runtime))\n",
+        )
+        .unwrap();
+        fs::write(
+            fe_dir.join("sse.ts"),
+            "await fetch(`/rt/${runtimeId}/send`, { method: \"POST\" });\n",
+        )
+        .unwrap();
+
+        let host = host_routes(&dir);
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.contains("/send"),
+            "the prefix was not resolved away: {ports:?}"
+        );
+        assert!(
+            !ports.iter().any(|p| p.starts_with("/rt")),
+            "a catch-all spelling paired by name: {ports:?}"
+        );
+        assert!(undriven(&host, &ports).is_empty(), "{host:?} vs {ports:?}");
+        assert!(
+            unmounted(&host, &ports).is_empty(),
+            "{:?}",
+            unmounted(&host, &ports)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_composed_runtime_base_is_not_read_as_a_port() {
+        // The property the skip was for: a base URL reaches a dispatcher, so
+        // neither direction may file it, resolved or not.
+        let dir = temp_fixture("bare-base");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(host_dir.join("router.rs"), ".route(\"/a\", get(a))\n").unwrap();
+        fs::write(
+            fe_dir.join("sse.ts"),
+            "this.get(\"/rt\")\nthis.get(\"/rt/r1\")\nthis.get(`/rt/${id}`)\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(ports.is_empty(), "a base read as a port: {ports:?}");
+        assert!(
+            port_scan(&dir).dispatcher.is_empty(),
+            "a base was refused rather than excused"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_machine_scope_call_site_is_refused_not_dropped() {
+        // `/host/settings/{*rest}` answers from a mux the inventory never names,
+        // so the pairing has no row to resolve to and must say so out loud.
+        let dir = temp_fixture("machine-scope");
+        let host_dir = dir.join(HOST_DIR);
+        let fe_dir = dir.join(FRONTEND_DIR);
+        fs::create_dir_all(&host_dir).unwrap();
+        fs::create_dir_all(&fe_dir).unwrap();
+        fs::write(host_dir.join("router.rs"), ".route(\"/a\", get(a))\n").unwrap();
+        fs::write(
+            fe_dir.join("sse.ts"),
+            "this.get(\"/host/settings\")\nthis.get(\"/host/settings/runtime/r1\")\n\
+             this.post(\"/host/settings/memory\", {})\n\
+             this.post(`/host/settings/runtime/${id}/memory`, {})\n",
+        )
+        .unwrap();
+
+        let ports = frontend_ports(&dir);
+        assert!(
+            ports.is_empty(),
+            "a machine-scope tail paired as a port: {ports:?}"
+        );
+        assert_eq!(
+            port_scan(&dir).dispatcher,
+            [
+                "/host/settings/memory".to_owned(),
+                "/host/settings/runtime/:param/memory".to_owned()
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shipped_tree_declares_no_dispatcher_call_site() {
+        // No recorded debt row may rest on a spelling the pairing cannot see:
+        // each `unmounted` entry is a call site the shell still addresses.
+        let root = repo_root();
+        let shell = port_scan(&root);
+        assert!(
+            shell.dispatcher.is_empty(),
+            "a shipped call site spells a dispatcher: {:?}",
+            shell.dispatcher
+        );
+        let ports = frontend_ports(&root);
+        let unmounted = load_baseline(&root, "unmounted");
+        assert!(!unmounted.is_empty(), "the debt array reads as empty");
+        for port in &unmounted {
+            assert!(ports.contains(port), "{port} is not a visible call site");
+        }
     }
 
     #[test]
