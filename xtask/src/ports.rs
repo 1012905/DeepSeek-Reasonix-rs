@@ -3862,7 +3862,8 @@ mod tests {
     fn the_relay_ports_are_declared_outside_the_kernel_on_the_real_tree() {
         // Driven live and named outside the router by the serve crate itself, so
         // they owe a declared category rather than a row of kernel debt.
-        // `/remotes/wsl` is the opposite case: Go answers it, this kernel does not.
+        // `/remotes/wsl` is the opposite case: the kernel mounts it, so it is in
+        // neither array.
         let root = repo_root();
         let prefixes = non_kernel_prefixes(&root).expect("the serve crate declares them");
         let outside = load_baseline(&root, NON_KERNEL_KEY);
@@ -3881,10 +3882,13 @@ mod tests {
             );
         }
         assert!(
-            unmounted.contains("/remotes/wsl"),
-            "genuine unimplemented work left the debt array"
+            !unmounted.contains("/remotes/wsl"),
+            "the mounted WSL listing is back in the debt array"
         );
-        assert!(!outside.contains("/remotes/wsl"));
+        assert!(
+            !outside.contains("/remotes/wsl"),
+            "a mounted route is not answered outside the kernel's router"
+        );
     }
 
     #[test]

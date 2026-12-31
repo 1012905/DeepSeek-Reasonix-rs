@@ -1208,7 +1208,7 @@ pub(crate) fn runtime_routes(
         .merge(crate::workspace_prepare::prepare_routes(prepare_target))
         // The workspace git surface (commit.go:15-30): the working tree's
         // difference, one path's diff, the branch list, the one-line identity, the
-        // two commit-detail reads, and the six write and listing routes bundle 1
+        // two commit-detail reads, and the seven write and listing routes bundle 1
         // mounts.
         .merge(crate::workspace_git::git_routes(git_target))
         // The editor and document opens (routes.go:122-123), both gated on the

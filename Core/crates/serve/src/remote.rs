@@ -5,17 +5,21 @@
 //! `hub.go:560-572` plus the four `/remotes/{host}/sessions/*` verbs at
 //! `remote_session_flags.go:9-12` — and every handler opens with
 //! `h.opts.Remote == nil` → `refuseNoRemote`. This kernel wires no remote
-//! manager at all, so that gate is the whole handler: thirteen of the fifteen
+//! manager at all, so that gate is the whole handler: fourteen of the fifteen
 //! paths are ported as that answer, and the machine behind them is not
 //! (HOST-072).
 //!
-//! Two paths Go registers stay unmounted, each for a reason the ledger carries.
-//! `GET /remotes/wsl` never consults the gate there — it answers
-//! `200 {available:false}` without one — and this tree has no WSL enumeration
-//! producer. `GET /remotes/{host}/tree` is in `reach.rs`'s window table but its
-//! only call site is built into a variable before `fetch`, so the ports scanner
-//! cannot see it and mounting the path would create an `undriven` row the
-//! shrinking baseline cannot absorb.
+//! `GET /remotes/wsl` is the one path Go does not gate there: it asks `wsl.exe`
+//! and answers `200 {available:false}` when the machine has none. This build
+//! resolves no `wsl.exe` at all — `platform::wsl::WslLauncher` takes the path
+//! from a caller that does not exist, and no arm constructs it — so the honest
+//! answer is the family's own refusal, not a machine fact never asked. The shell
+//! reads a refusal and `available:false` alike (`Remotes.vue:76`,
+//! `data-remote-hosts.vue:47`), so nothing draws a WSL choice either way.
+//!
+//! `GET /remotes/{host}/tree` stays unmounted: its only call site is built into a
+//! variable before `fetch`, so the ports scanner cannot see it and mounting the
+//! path would create an `undriven` row the shrinking baseline cannot absorb.
 
 use axum::Router;
 use axum::body::to_bytes;
@@ -41,6 +45,10 @@ pub(crate) fn remote_routes() -> Router<RouterState> {
         )
         .route(
             "/remotes/candidates",
+            get(refuse_remotes).fallback(method_not_allowed_response),
+        )
+        .route(
+            "/remotes/wsl",
             get(refuse_remotes).fallback(method_not_allowed_response),
         )
         .route(

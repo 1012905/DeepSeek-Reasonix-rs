@@ -90,12 +90,13 @@ fn envelope(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).unwrap_or(Value::Null)
 }
 
-/// The fourteen verbs the family registers over its thirteen paths, with a body
+/// The fifteen verbs the family registers over its fourteen paths, with a body
 /// only the POST arms carry.
 const REGISTERED: &[(&str, &str)] = &[
     ("GET", "/remotes"),
     ("POST", "/remotes"),
     ("GET", "/remotes/candidates"),
+    ("GET", "/remotes/wsl"),
     ("GET", "/remotes/box/dirs"),
     ("GET", "/remotes/box/probe"),
     ("POST", "/remotes/box/workspaces"),
@@ -161,6 +162,7 @@ async fn a_wrong_method_on_a_family_path_answers_the_typed_405() {
         (Method::DELETE, "/remotes"),
         (Method::PUT, "/remotes"),
         (Method::POST, "/remotes/candidates"),
+        (Method::POST, "/remotes/wsl"),
         (Method::POST, "/remotes/box/dirs"),
         (Method::POST, "/remotes/box/probe"),
         (Method::GET, "/remotes/box/workspaces"),
@@ -251,13 +253,12 @@ async fn every_other_write_arm_refuses_before_it_reads_the_body() {
 }
 
 /// The rows that stay in the ports baseline must stay unanswered: mounting the
-/// family may not swallow `/remotes/wsl`, Go's remote-tree path, or the singular
-/// `/remote/relay*` cluster this kernel never served.
+/// family may not swallow Go's remote-tree path, or the singular `/remote/relay*`
+/// cluster this kernel never served.
 #[tokio::test]
 async fn the_paths_that_stay_unmounted_are_not_answered_by_the_family() {
     let (app, _home) = surface();
     for (method, path) in [
-        (Method::GET, "/remotes/wsl"),
         (Method::GET, "/remotes/box/tree"),
         (Method::POST, "/remote/relay"),
         (Method::GET, "/remotes/box/sessions"),
@@ -319,8 +320,8 @@ async fn a_paired_device_is_turned_away_before_the_family_answers() {
 }
 
 /// The frozen reach table is the classification the mount inherits: every path
-/// mounted here is a declared window route, and the two left unmounted stay
-/// declared, so a later reader cannot mistake their absence for a reclassification.
+/// mounted here is a declared window route, and the one left unmounted stays
+/// declared, so a later reader cannot mistake its absence for a reclassification.
 #[test]
 fn the_mount_matches_the_declared_window_classification() {
     for (method, path) in REGISTERED {

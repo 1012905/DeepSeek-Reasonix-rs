@@ -425,7 +425,7 @@ async fn discard_returns_one_file_and_refuses_what_it_cannot() {
     }
 }
 
-/// Go `commit.go:67/:123` and `git_push.go:57`: an unlisted `repo` name is
+/// Go `commit.go:37/:67/:123` and `git_push.go:57`: an unlisted `repo` name is
 /// refused with `git.repo_unknown` before the write runs, so a name is never a
 /// probe for a folder outside the workspace.
 #[tokio::test]
@@ -461,6 +461,11 @@ async fn an_unlisted_repository_name_refuses_before_any_write_runs() {
     let (status, json) = get(&f.app, "/workspace/git/log?repo=nowhere").await;
     assert_eq!(status, 404, "{json}");
     assert_eq!(code(&json), "git.repo_unknown", "{json}");
+    for face in faces("/commit/propose?repo=nowhere") {
+        let (status, json) = post(&f.app, &face, json!({})).await;
+        assert_eq!(status, 404, "{face}: {json}");
+        assert_eq!(code(&json), "git.repo_unknown", "{face}: {json}");
+    }
     // The workspace's own repository is untouched by the refused writes.
     let (status, json) = get(&f.app, "/changes").await;
     assert_eq!(status, 200, "{json}");
@@ -596,7 +601,7 @@ async fn the_push_preview_names_the_plan_and_the_send_refuses_a_moved_one() {
 
 /// A detached HEAD has no branch to name in a plan (Go `push.detached_head`),
 /// and a folder that is no repository is `commit.no_repository` on every write
-/// arm that needs one (Go `git_push.go:59`, `commit.go:70/:137`).
+/// arm that needs one (Go `git_push.go:59`, `commit.go:73/:92/:136`).
 #[tokio::test]
 async fn a_detached_head_and_a_plain_folder_each_name_themselves() {
     if !reasonix_platform::git::git_available() {
@@ -647,6 +652,11 @@ async fn a_detached_head_and_a_plain_folder_each_name_themselves() {
     assert_eq!(status, 200, "{json}");
     assert_eq!(json["repo"], false, "{json}");
     assert_eq!(json["commits"].as_array().expect("list").len(), 0, "{json}");
+    for face in faces("/commit/propose") {
+        let (status, json) = post(&plain.app, &face, json!({})).await;
+        assert_eq!(status, 409, "{face}: {json}");
+        assert_eq!(code(&json), "commit.no_repository", "{face}: {json}");
+    }
 }
 
 /// Go `changes.go:85-107`: a limit that is not a positive number is refused with
@@ -907,7 +917,7 @@ async fn a_switch_that_would_overwrite_work_is_a_conflict() {
     );
 }
 
-/// The six are new registrations on a family of GETs: a wrong verb answers the
+/// The seven are new registrations on a family of GETs: a wrong verb answers the
 /// frozen 405 envelope, and the two push verbs keep their own.
 #[tokio::test]
 async fn a_wrong_verb_answers_the_typed_envelope_on_the_new_routes() {
@@ -916,6 +926,7 @@ async fn a_wrong_verb_answers_the_typed_envelope_on_the_new_routes() {
         "/changes/stage",
         "/changes/discard",
         "/workspace/branch/switch",
+        "/commit/propose",
     ] {
         for face in faces(path) {
             let (status, json) = get(&f.app, &face).await;
@@ -936,4 +947,41 @@ async fn a_wrong_verb_answers_the_typed_envelope_on_the_new_routes() {
         assert_eq!(status, 405, "{face}: {json}");
         assert_eq!(code(&json), METHOD_NOT_ALLOWED, "{face}: {json}");
     }
+}
+
+/// `POST /commit/propose` (Go `commit.go:35-43` over `refuseCommit:85-115`): the
+/// staged set is the answer, and the absent drafter is reported rather than hidden
+/// — `draftFailure: "no_model"` beside a real file list. A clean index is the 409
+/// instead of an empty proposal, and the body never decides either.
+#[tokio::test]
+async fn a_proposal_reads_the_index_and_names_why_no_message_came() {
+    if !reasonix_platform::git::git_available() {
+        eprintln!("skipping: git is not installed");
+        return;
+    }
+    let f = surface("tmpserve-gitwrite-propose", true);
+    let before = head(&f);
+    for face in faces("/commit/propose") {
+        let (status, json) = post(&f.app, &face, json!({})).await;
+        assert_eq!(status, 409, "{face}: {json}");
+        assert_eq!(code(&json), "commit.nothing_staged", "{face}: {json}");
+    }
+    std::fs::write(Path::new(&f.workspace).join("notes.txt"), "created\n").expect("write note");
+    let (status, json) = post(&f.app, "/changes/stage", json!({ "paths": ["notes.txt"] })).await;
+    assert_eq!(status, 204, "{json}");
+    for face in faces("/commit/propose") {
+        let (status, _, json) = send(&f.app, Method::POST, &face, "not json", false).await;
+        assert_eq!(status, 200, "{face}: {json}");
+        assert_eq!(json["message"], "", "{json}");
+        assert_eq!(json["draftFailure"], "no_model", "{json}");
+        assert_eq!(json["files"][0]["path"], "notes.txt", "{json}");
+        assert_eq!(json["files"][0]["status"], "A", "{json}");
+        assert_eq!(json["truncated"], false, "{json}");
+        assert_eq!(json["contentSecrets"], false, "{json}");
+        assert!(
+            json["fingerprint"].as_str().is_some_and(|v| !v.is_empty()),
+            "{json}"
+        );
+    }
+    assert_eq!(head(&f), before, "a proposal commits nothing");
 }
