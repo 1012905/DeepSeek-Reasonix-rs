@@ -185,7 +185,8 @@ async fn an_uncredentialed_caller_is_refused_the_auth_401() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(bytes, b"Unauthorized\n");
 
-    let (status, _headers, bytes) = send(&app, Method::POST, "/asks/ask-x/answer", "{}", false).await;
+    let (status, _headers, bytes) =
+        send(&app, Method::POST, "/asks/ask-x/answer", "{}", false).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(bytes, b"Unauthorized\n");
 }

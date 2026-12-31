@@ -618,12 +618,7 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
 
     let updater = host_updater_stage(opts.install.as_ref(), &config, on_log.as_ref());
     let (share, market) = build_host_faces(&opts, &config, &page);
-    // Go `main.go:415` (`asks := serve.NewAskBroker(nil)`): the launch-scoped
-    // question registry a remote dial parks on. One per launch, shared by the
-    // mounted routes and the SSH authority.
-    let asks = Arc::new(
-        serve::asks::RemoteAskBroker::new().map_err(|error| BootError::Serve(error.to_string()))?,
-    );
+    let (asks, remote) = launch_ask_channel(&config)?;
     let (router, extensions_reload) = build_launch_router(
         &opts,
         &bind,
@@ -651,15 +646,6 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
     let provider_setup = provider_setup_for_listener(&listener_addr(&bind.listener));
     on_phase("provider-setup");
 
-    // The SSH authority is built from the config this boot loaded, so a saved
-    // host needs the next launch to become dialable (Go's `remotehost.New`
-    // takes the same snapshot lifetime). The ask channel rides with it: a
-    // first-seen host key becomes a question instead of a quiet refusal.
-    let remote = Arc::new(crate::remote_dial::RemoteDial::from_launch_with_asks(
-        &config,
-        Some(asks),
-    ));
-
     Ok(HostBoot {
         listener: bind.listener,
         origin: bind.origin,
@@ -679,6 +665,29 @@ pub async fn prepare(opts: HostBootOptions) -> Result<HostBoot, BootError> {
         extensions_reload,
         legacy_rescue,
     })
+}
+
+/// The ask channel and the SSH authority it feeds (Go `main.go:415`'s
+/// `serve.NewAskBroker(nil)` plus `prompts.build`): the launch-scoped question
+/// registry a remote dial parks on, and a first-seen host key becoming a
+/// question instead of a quiet refusal.
+fn launch_ask_channel(
+    config: &serve::boot::Config,
+) -> Result<
+    (
+        Arc<serve::asks::RemoteAskBroker>,
+        Arc<crate::remote_dial::RemoteDial>,
+    ),
+    BootError,
+> {
+    let asks = Arc::new(
+        serve::asks::RemoteAskBroker::new().map_err(|error| BootError::Serve(error.to_string()))?,
+    );
+    let remote = Arc::new(crate::remote_dial::RemoteDial::from_launch_with_asks(
+        config,
+        Some(asks.clone()),
+    ));
+    Ok((asks, remote))
 }
 
 /// Binds the projection this launch's history search reads (Go
