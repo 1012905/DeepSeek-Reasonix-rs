@@ -179,13 +179,33 @@ fn the_missing_machines_are_typed_refusals() {
         store.reconnect(&entry, &root).unwrap_err(),
         McpRuntimeError::NoLauncher
     );
+    // The composition's eligibility gate answers before any socket or browser
+    // work: a stdio server can never sign in (Go ErrMCPSignInIneligible).
     assert_eq!(
         store.signin(&entry, &root).unwrap_err(),
-        McpRuntimeError::NoOAuthDriver
+        McpRuntimeError::SignInIneligible
     );
     assert_eq!(
         store.trust("demo", "sha").unwrap_err(),
         McpRuntimeError::NoHeldTools
+    );
+}
+
+#[test]
+fn a_server_with_explicit_credentials_never_signs_in() {
+    let (state, root) = temp_tree("auth-configured");
+    let store = McpRuntimeStore::new(Arc::new(McpHostAssembly::new()), state);
+    let mut entry = user_entry();
+    entry.kind = "http".to_owned();
+    entry.url = "https://mcp.example.test/mcp".to_owned();
+    entry
+        .headers
+        .insert("Authorization".to_owned(), "Bearer hand-set".to_owned());
+    // The native flow must not own a credential the user configured; the
+    // refusal is the request's own, before any socket or browser work.
+    assert_eq!(
+        store.signin(&entry, &root).unwrap_err(),
+        McpRuntimeError::SignInIneligible
     );
 }
 

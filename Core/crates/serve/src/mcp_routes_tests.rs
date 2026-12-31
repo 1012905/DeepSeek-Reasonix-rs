@@ -107,6 +107,7 @@ struct FakeRuntime {
     fail_activation: Mutex<bool>,
     held: Mutex<Vec<reasonix_ext::mcp::toolpin::HeldTool>>,
     trusted: Mutex<Vec<String>>,
+    signin_error: Mutex<Option<McpRuntimeError>>,
 }
 
 impl FakeRuntime {
@@ -171,7 +172,14 @@ impl McpRuntime for FakeRuntime {
     }
 
     fn signin(&self, _entry: &PluginEntry, _root: &Path) -> Result<McpLive, McpRuntimeError> {
-        Err(McpRuntimeError::NoOAuthDriver)
+        // A stdio entry is what most fixtures declare, and it is what the real
+        // store answers for one.
+        Err(self
+            .signin_error
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(McpRuntimeError::SignInIneligible))
     }
 
     fn trust(&self, _name: &str, digest: &str) -> Result<Vec<String>, McpRuntimeError> {
@@ -869,8 +877,10 @@ async fn reconnect_and_signin_name_the_missing_machine() {
         Some(json!({ "name": "demo" })),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(body["code"], "mcp.oauth_unwired");
+    // A stdio server can never sign in, so the real store refuses the request
+    // itself instead of naming a missing machine (Go ErrMCPSignInIneligible).
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "mcp.signin_ineligible");
 
     let (status, body) = send(
         h.router.clone(),
@@ -881,6 +891,50 @@ async fn reconnect_and_signin_name_the_missing_machine() {
     .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(body["code"], "mcp.upgrade_unwired");
+}
+
+#[tokio::test]
+async fn signin_projects_the_runtime_error_it_is_given() {
+    let runtime = FakeRuntime::with_live("demo", McpLive::state("ready"));
+    let h = harness_with("signin-projection", Some(runtime.clone()));
+    h.write_user(PluginEntry {
+        name: "demo".to_owned(),
+        kind: "stdio".to_owned(),
+        command: "demo".to_owned(),
+        source: PluginSource::UserConfig,
+        ..PluginEntry::default()
+    });
+
+    runtime
+        .signin_error
+        .lock()
+        .unwrap()
+        .replace(McpRuntimeError::SignInTimedOut);
+    let (status, body) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/signin",
+        Some(json!({ "name": "demo" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(body["code"], "mcp.signin_timed_out");
+
+    runtime
+        .signin_error
+        .lock()
+        .unwrap()
+        .replace(McpRuntimeError::Failed("the authorization server said no".to_owned()));
+    let (status, body) = send(
+        h.router.clone(),
+        Method::POST,
+        "/mcp/signin",
+        Some(json!({ "name": "demo" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(body["code"], "mcp.runtime_failed");
+    assert_eq!(body["error"], "the authorization server said no");
 }
 
 #[tokio::test]

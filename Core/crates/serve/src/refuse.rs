@@ -641,6 +641,12 @@ pub const MCP_WRITE_FAILED: &str = "mcp.write_failed";
 pub const MCP_LAUNCHER_UNAVAILABLE: &str = "mcp.launcher_unavailable";
 pub const MCP_OAUTH_UNWIRED: &str = "mcp.oauth_unwired";
 pub const MCP_UPGRADE_UNWIRED: &str = "mcp.upgrade_unwired";
+/// The server's transport or credentials make native OAuth inapplicable (Go
+/// `ErrMCPSignInIneligible`, projected at refuseMCPSignIn).
+pub const MCP_SIGNIN_INELIGIBLE: &str = "mcp.signin_ineligible";
+/// The browser callback never came back inside the sign-in bound (Go answers
+/// `context.DeadlineExceeded` at refuseMCPSignIn).
+pub const MCP_SIGNIN_TIMED_OUT: &str = "mcp.signin_timed_out";
 pub const MCP_NO_HELD_TOOLS: &str = "mcp.no_held_tools";
 pub const MCP_DIGEST_MISMATCH: &str = "mcp.digest_mismatch";
 /// The switch is persisted but the server would not start, and the durable

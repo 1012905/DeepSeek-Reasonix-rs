@@ -6,6 +6,7 @@
 
 pub mod flow;
 pub mod helpers;
+pub mod prod;
 pub mod refresh;
 pub mod scope_challenge;
 pub mod state;
@@ -14,16 +15,21 @@ pub mod url;
 pub use flow::{
     AUTHORIZE_REDIRECT_URI, AuthorizationOutcome, AuthorizationRequest,
     AuthorizationServerMetadata, BrowserOpener, CallbackSource, DynamicClientRegistration,
-    OAuthError, OAuthHttp, OAuthRequest, ProtectedResourceMetadata, ScriptedHttp, TokenResponse,
+    OAuthError, OAuthHttp, ProtectedResourceMetadata, TokenResponse,
     apply_token_response, authorize, build_authorization_url, check_authorization_server,
     choose_token_endpoint_auth_method, dynamic_registration_body, has_auth_config,
     oauth_resource_and_issuer, parse_query, persist_authorization, pkce_challenge,
     random_base64url, read_callback, validate_authorization,
 };
+#[cfg(test)]
+pub use flow::{OAuthRequest, ScriptedHttp};
 pub use helpers::{
     BearerChallenge, CallbackExpectation, IssuerMismatchError, PkceUnadvertisedError,
     authorization_host, forget_sign_in_consent, issuer_matches, parse_bearer_challenge,
     read_sign_in_consent, remember_sign_in_host, sign_in_host_remembered,
+};
+pub use prod::{
+    CALLBACK_WINDOW, LoopbackCallback, ProdHttp, SystemBrowser, authorize_in_production,
 };
 pub use refresh::{
     CODE_REFRESH_INVALIDATED, CODE_REFRESH_MISSING, OAuthClient, RefreshError,

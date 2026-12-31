@@ -63,6 +63,18 @@ pub enum OpenError {
     Launch { kind: ErrorKind },
 }
 
+/// Why a URL never reached the machine's browser.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UrlOpenError {
+    /// The scheme opener programs hand to the OS protocol handler; anything
+    /// else (a `file://` or a custom scheme) is not a web page this flow opens.
+    #[error("only an http or https URL is opened ({spelled:?})")]
+    NotWeb { spelled: String },
+    /// The opener never started.
+    #[error("the page could not be opened ({kind:?})")]
+    Launch { kind: ErrorKind },
+}
+
 /// The program each OS asks to open a file. Windows goes through `rundll32`'s
 /// protocol handler precisely so no `cmd` sits in front of the path.
 pub fn opener_program(os: &str) -> &'static str {
@@ -150,6 +162,45 @@ pub fn open_with(
     let resolved = resolved.to_string_lossy().into_owned();
     launcher.start(opener_program(os), &opener_argv(os, &resolved))?;
     Ok(resolved)
+}
+
+/// Asks the machine's browser to open one web URL (Go `openAuthorizationPage`):
+/// `open` on macOS, the rundll32 protocol handler on Windows, `xdg-open`
+/// elsewhere. The launcher starts and is not waited on.
+pub fn open_url(url: &str) -> Result<(), UrlOpenError> {
+    open_url_with(&SystemOpener, std::env::consts::OS, url)
+}
+
+/// [`open_url`] over an injected launcher, so the scheme judgement is testable
+/// without launching anything.
+pub fn open_url_with(
+    launcher: &dyn DocumentLauncher,
+    os: &str,
+    url: &str,
+) -> Result<(), UrlOpenError> {
+    let named = url.trim();
+    let lowered = named.to_ascii_lowercase();
+    if !lowered.starts_with("http://") && !lowered.starts_with("https://") {
+        return Err(UrlOpenError::NotWeb {
+            spelled: named.to_owned(),
+        });
+    }
+    launcher
+        .start(opener_program(os), &opener_argv(os, named))
+        .map_err(|err| match err {
+            OpenError::Launch { kind } => UrlOpenError::Launch { kind },
+            // A URL runs no containment or type judgement; only the launch fails.
+            OpenError::NotAbsolute
+            | OpenError::OutsideRoots
+            | OpenError::ResolvesOutside
+            | OpenError::NotFound
+            | OpenError::NotFile
+            | OpenError::DisallowedType { .. } => {
+                UrlOpenError::Launch {
+                    kind: ErrorKind::Unsupported,
+                }
+            }
+        })
 }
 
 /// The roots a document may lie in: the workspace first, then what was granted.
@@ -630,6 +681,35 @@ mod tests {
         .expect_err("no grant, no open");
         assert_eq!(err, OpenError::OutsideRoots);
         assert!(launcher.calls().is_empty());
+    }
+
+    #[test]
+    fn a_url_opens_through_the_os_program_and_a_non_web_scheme_is_refused() {
+        let launcher = Scripted::accepting();
+        open_url_with(&launcher, "windows", "https://id.example.com/authorize?x=1")
+            .expect("an https URL opens");
+        assert_eq!(launcher.calls()[0].0, "rundll32");
+        assert_eq!(
+            launcher.calls()[0].1,
+            vec![
+                WINDOWS_PROTOCOL_HANDLER.to_owned(),
+                "https://id.example.com/authorize?x=1".to_owned()
+            ]
+        );
+
+        let launcher = Scripted::accepting();
+        open_url_with(&launcher, "linux", "http://127.0.0.1:8/oauth/callback")
+            .expect("an http URL opens");
+        assert_eq!(launcher.calls()[0].0, "xdg-open");
+
+        for named in ["", "file:///etc/passwd", "javascript:alert(1)", "ftp://example.com/pub"] {
+            let launcher = Scripted::accepting();
+            match open_url_with(&launcher, "linux", named) {
+                Err(UrlOpenError::NotWeb { spelled }) => assert_eq!(spelled, named.trim()),
+                other => panic!("expected NotWeb for {named:?}, got {other:?}"),
+            }
+            assert!(launcher.calls().is_empty(), "{named:?} started nothing");
+        }
     }
 
     #[test]

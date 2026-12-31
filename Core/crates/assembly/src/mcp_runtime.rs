@@ -19,6 +19,7 @@ use reasonix_ext::mcp::cache::{CachedTool, load_cached_schema_for_spec};
 use reasonix_ext::mcp::catalog::{CatalogFailure, ToolCatalog, read_tool_catalog};
 use reasonix_ext::mcp::catalog_gate::{CatalogCell, CatalogRead, ToolListWatch};
 use reasonix_ext::mcp::lifecycle::Spec;
+use reasonix_ext::mcp::oauth::{self, AuthorizationRequest, OAuthError};
 use reasonix_ext::mcp::proxy::HostedClient;
 use reasonix_ext::mcp::toolpin::{
     AcceptError, HeldTool, PinJudgment, accept_held_tools, judge_tool_pins, mcp_tool_digest,
@@ -391,8 +392,32 @@ impl McpRuntime for McpRuntimeStore {
         })
     }
 
-    fn signin(&self, _entry: &PluginEntry, _root: &Path) -> Result<McpLive, McpRuntimeError> {
-        Err(McpRuntimeError::NoOAuthDriver)
+    fn signin(&self, entry: &PluginEntry, root: &Path) -> Result<McpLive, McpRuntimeError> {
+        let spec = spec_from_entry(entry, root, &self.state_dir);
+        let request = AuthorizationRequest {
+            endpoint: spec.url.clone(),
+            transport: spec.transport.clone(),
+            headers: spec.headers.clone(),
+            env: spec.env.clone(),
+            state_dir: spec.state_dir.clone(),
+            ..AuthorizationRequest::default()
+        };
+        // Go authorizeAndReconnect: the stored token first, then the server
+        // reconnects with it.
+        oauth::authorize_in_production(&request).map_err(Self::signin_error)?;
+        self.reconnect(entry, root)
+    }
+
+    /// Go's two signin classes a caller must tell apart: a request that can
+    /// never sign in, and everything the server's side said no to.
+    fn signin_error(error: OAuthError) -> McpRuntimeError {
+        match error {
+            OAuthError::NotHttpTransport | OAuthError::ExplicitAuthConfigured => {
+                McpRuntimeError::SignInIneligible
+            }
+            OAuthError::CallbackTimeout => McpRuntimeError::SignInTimedOut,
+            other => McpRuntimeError::Failed(other.to_string()),
+        }
     }
 
     fn trust(&self, name: &str, digest: &str) -> Result<Vec<String>, McpRuntimeError> {

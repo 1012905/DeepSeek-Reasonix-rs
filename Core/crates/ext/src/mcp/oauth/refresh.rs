@@ -216,7 +216,7 @@ fn state_lock_path(state_dir: &str) -> PathBuf {
     path
 }
 
-fn acquire_state_lock(state_dir: &str, what: &str) -> Result<FileLockGuard, RefreshError> {
+pub(crate) fn acquire_state_lock(state_dir: &str, what: &str) -> Result<FileLockGuard, RefreshError> {
     if state_dir.trim().is_empty() {
         return Err(RefreshError::Token(format!(
             "lock {what}: private state directory is unavailable"

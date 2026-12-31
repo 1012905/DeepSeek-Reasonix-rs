@@ -78,6 +78,8 @@ pub enum OAuthError {
     CallbackMissingCode,
     #[error("MCP OAuth authorization rejected")]
     AuthorizationRejected,
+    #[error("MCP OAuth sign-in was not completed in time")]
+    CallbackTimeout,
     #[error("MCP OAuth: {0}")]
     Token(String),
     #[error("MCP OAuth token response rejected")]
@@ -170,6 +172,7 @@ pub struct HttpClientConfig {
 
 /// A request of the flow, in the order the flow makes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub enum OAuthRequest {
     Get { url: String },
     PostJson { url: String, body: String },
@@ -178,12 +181,14 @@ pub enum OAuthRequest {
 
 /// A scripted peer: the flow's requests are recorded and answered in order.
 #[derive(Clone, Debug, Default)]
+#[cfg(test)]
 pub struct ScriptedHttp {
     answers: Vec<(String, Result<String, String>)>,
     used: std::sync::Arc<std::sync::Mutex<usize>>,
     seen: std::sync::Arc<std::sync::Mutex<Vec<OAuthRequest>>>,
 }
 
+#[cfg(test)]
 impl ScriptedHttp {
     /// Builds a peer that answers the given URLs in order.
     pub fn new(answers: Vec<(String, Result<String, String>)>) -> Self {
@@ -215,6 +220,7 @@ impl ScriptedHttp {
     }
 }
 
+#[cfg(test)]
 impl OAuthHttp for ScriptedHttp {
     fn get_json(&self, url: &str) -> Result<String, String> {
         self.seen
@@ -719,6 +725,13 @@ pub const AUTHORIZE_REDIRECT_URI: &str = "http://127.0.0.1:0/oauth/callback";
 /// The production implementation answers a local HTTP listener; tests supply a
 /// scripted query that matches the expectation the flow reports.
 pub trait CallbackSource {
+    /// The redirect URI the flow registers and sends the browser to. The
+    /// default is the seam URI a scripted peer replays; a real listener answers
+    /// with the address it actually bound.
+    fn redirect_uri(&self) -> String {
+        AUTHORIZE_REDIRECT_URI.to_owned()
+    }
+
     /// Waits for the browser callback carrying the expected state and issuer.
     fn wait(&self, expect: &CallbackExpectation) -> Result<BTreeMap<String, String>, OAuthError>;
 }
@@ -762,7 +775,8 @@ fn discover_json<T: serde::de::DeserializeOwned>(
 /// issuer, discover and check the authorization server, register a client,
 /// build the PKCE state, open the browser, read and validate the callback,
 /// exchange the code for a token, apply it, and persist under the generation
-/// guard. No real socket, browser, or network peer is touched.
+/// guard. What is real is the peers' choice: scripted peers touch no socket,
+/// browser, or network peer, and `prod.rs`'s arms touch all three.
 pub fn authorize(
     request: &AuthorizationRequest,
     http: &dyn OAuthHttp,
@@ -794,7 +808,7 @@ pub fn authorize(
     }
     let method =
         choose_token_endpoint_auth_method(&auth_meta.token_endpoint_auth_methods_supported);
-    let redirect_uri = AUTHORIZE_REDIRECT_URI;
+    let redirect_uri = callback.redirect_uri();
     let dcr_body = dynamic_registration_body(redirect_uri, &method);
     let dcr_raw = http
         .post_json(&auth_meta.registration_endpoint, &dcr_body)

@@ -90,8 +90,12 @@ pub enum McpRuntimeError {
     UnknownServer(String),
     /// This build has no process/HTTP dialer, so it cannot start a server.
     NoLauncher,
-    /// The OAuth browser/callback machine is not wired in this build.
-    NoOAuthDriver,
+    /// The server's transport or credentials make native OAuth inapplicable
+    /// (Go `ErrMCPSignInIneligible`).
+    SignInIneligible,
+    /// The browser callback never came back inside the sign-in bound (Go
+    /// answers `DeadlineExceeded`).
+    SignInTimedOut,
     /// The host holds no withheld definitions for this server.
     NoHeldTools,
     /// The digest the user saw is not the digest the host holds.
@@ -106,7 +110,8 @@ impl McpRuntimeError {
             Self::NoRuntime => refuse::MCP_RUNTIME_UNAVAILABLE,
             Self::UnknownServer(_) => refuse::NOT_FOUND,
             Self::NoLauncher => refuse::MCP_LAUNCHER_UNAVAILABLE,
-            Self::NoOAuthDriver => refuse::MCP_OAUTH_UNWIRED,
+            Self::SignInIneligible => refuse::MCP_SIGNIN_INELIGIBLE,
+            Self::SignInTimedOut => refuse::MCP_SIGNIN_TIMED_OUT,
             Self::NoHeldTools => refuse::MCP_NO_HELD_TOOLS,
             Self::DigestMismatch => refuse::MCP_DIGEST_MISMATCH,
             Self::Failed(_) => refuse::MCP_RUNTIME_FAILED,
@@ -117,7 +122,9 @@ impl McpRuntimeError {
         match self {
             Self::UnknownServer(_) => StatusCode::NOT_FOUND,
             Self::DigestMismatch => StatusCode::CONFLICT,
-            Self::NoLauncher | Self::NoOAuthDriver | Self::NoRuntime => StatusCode::NOT_IMPLEMENTED,
+            Self::SignInIneligible => StatusCode::BAD_REQUEST,
+            Self::SignInTimedOut => StatusCode::GATEWAY_TIMEOUT,
+            Self::NoLauncher | Self::NoRuntime => StatusCode::NOT_IMPLEMENTED,
             Self::NoHeldTools | Self::Failed(_) => StatusCode::BAD_GATEWAY,
         }
     }
@@ -130,10 +137,8 @@ impl McpRuntimeError {
                 "this build cannot start an MCP server: no process or HTTP launcher is wired"
                     .to_owned()
             }
-            Self::NoOAuthDriver => {
-                "this build cannot open account sign-in: no OAuth browser/callback driver is wired"
-                    .to_owned()
-            }
+            Self::SignInIneligible => "this MCP server does not use OAuth sign-in".to_owned(),
+            Self::SignInTimedOut => "sign-in was not completed in time".to_owned(),
             Self::NoHeldTools => {
                 "this server holds no withheld tool definitions to approve".to_owned()
             }
@@ -1264,7 +1269,7 @@ fn signin_blocking(state: &McpRouteState, name: &str) -> Response {
         return refuse::not_found("MCP server", name);
     };
     let Some(runtime) = state.runtime.as_ref() else {
-        return runtime_refusal(McpRuntimeError::NoOAuthDriver);
+        return runtime_refusal(McpRuntimeError::NoRuntime);
     };
     match runtime.signin(entry, &state.root) {
         Ok(live) => write_json(&json!({

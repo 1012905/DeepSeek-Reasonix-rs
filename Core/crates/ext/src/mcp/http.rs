@@ -776,7 +776,7 @@ fn extract_rpc_error(body: &[u8]) -> Option<RpcError> {
     response.error
 }
 
-async fn drain_body(body: Incoming, limit: usize) -> Result<Vec<u8>, HttpError> {
+pub(crate) async fn drain_body(body: Incoming, limit: usize) -> Result<Vec<u8>, HttpError> {
     let mut out = Vec::new();
     let mut body = body;
     loop {
@@ -813,7 +813,7 @@ fn spawn_forwarder(body: Incoming) -> EventStream {
     }
 }
 
-async fn next_body_chunk(body: &mut Incoming) -> Option<Result<Bytes, HttpError>> {
+pub(crate) async fn next_body_chunk(body: &mut Incoming) -> Option<Result<Bytes, HttpError>> {
     loop {
         let mut pinned = Pin::new(&mut *body);
         let frame = std::future::poll_fn(|cx| pinned.as_mut().poll_frame(cx)).await;
