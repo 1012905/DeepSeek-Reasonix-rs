@@ -303,8 +303,9 @@ pub struct TurnController {
     /// `Controller.repo`).
     git: Arc<crate::git_reads::WorkspaceGit>,
     /// The commit-message drafter `propose_commit` writes with (Go
-    /// `Controller.committer`); the composition root binds it.
-    commit_draft: Arc<Mutex<Option<Arc<dyn CommitDrafter>>>>,
+    /// `Controller.committer`); the turn build binds it from the session's own
+    /// provider, and `None` is Go's nil committer on the unconfigured model.
+    commit_draft: Option<Arc<dyn CommitDrafter>>,
     /// The host's job table (Go `Controller.jobs`), installed by the open
     /// machine from the spec so a replacement adopts the table it was built on.
     jobs: Mutex<crate::seams::JobTablePort>,
@@ -377,6 +378,18 @@ impl TurnController {
         // at the one sink every tool event passes through.
         let todos = Arc::new(crate::todo_state::TodoTracker::new());
         let sink: Arc<dyn Sink> = Arc::new(crate::todo_state::TodoSink::new(sink, todos.clone()));
+        // Go side_models.go commitMessenger: an unconfigured model keeps the
+        // nil committer, so a proposal answers `no_model` instead of calling.
+        let commit_draft = if provider.name() == crate::unconfigured::UNCONFIGURED_PROVIDER {
+            None
+        } else {
+            Some(reasonix_agent::bounded::commit_drafter(
+                provider.clone(),
+                config.pricing.clone(),
+                &config.model_ref,
+                sink.clone(),
+            ))
+        };
         let plan = Arc::new(crate::plan_mode::Runtime::new());
         let window = launch_window(
             &config,
@@ -491,7 +504,7 @@ impl TurnController {
             surface_provider: Arc::new(Mutex::new(None)),
             legacy_migration: Arc::new(Mutex::new(None)),
             legacy_listings: Arc::new(Mutex::new(None)),
-            commit_draft: Arc::new(Mutex::new(None)),
+            commit_draft,
             jobs: Mutex::new(crate::seams::JobTablePort::default()),
             subagent_runs: Mutex::new(crate::seams::SubagentRunPort::default()),
             browser: Mutex::new(crate::seams::BrowserHostPort::default()),
@@ -570,13 +583,6 @@ impl TurnController {
         self.git.repo_for(dir)
     }
 
-    /// Installs the commit-message drafter `propose_commit` writes with (Go
-    /// `Controller.committer`). A controller without one still answers with the
-    /// staged set and the reason no message came.
-    pub fn set_commit_drafter(&self, drafter: Arc<dyn CommitDrafter>) {
-        *self.commit_draft.lock().expect("commit drafter lock") = Some(drafter);
-    }
-
     /// Reads the staged changes and proposes a message for them (Go
     /// `Controller.ProposeCommit`). Nothing is staged, committed, or pushed.
     pub async fn propose_commit(
@@ -584,14 +590,9 @@ impl TurnController {
         repo_dir: &str,
         cancel: Option<&CancelToken>,
     ) -> Result<crate::commitdraft::CommitProposal, crate::commitdraft::ProposeError> {
-        let installed = self
-            .commit_draft
-            .lock()
-            .expect("commit drafter lock")
-            .clone();
         crate::commitdraft::propose(
             &self.git,
-            crate::commitdraft::bound(installed.as_ref()),
+            crate::commitdraft::bound(self.commit_draft.as_ref()),
             repo_dir,
             cancel,
         )
