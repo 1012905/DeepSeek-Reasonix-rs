@@ -239,6 +239,8 @@ impl CallbackSource for LoopbackCallback {
         loop {
             match self.listener.accept() {
                 Ok((stream, _)) => {
+                    // Darwin/BSD accepted sockets inherit the listener's O_NONBLOCK (Linux does not, man 2 accept); restore blocking so the head read waits instead of dropping the callback.
+                    let _ = stream.set_nonblocking(false);
                     if let Some(query) = self.answer(expect, stream)? {
                         return Ok(query);
                     }
