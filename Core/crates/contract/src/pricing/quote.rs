@@ -42,6 +42,7 @@ pub const RATE_BAND_OFF_PEAK: &str = "off_peak";
 pub const RATE_BAND_MIXED: &str = "mixed";
 
 pub const COVERAGE_COMPLETE: &str = "complete";
+pub const COVERAGE_PARTIAL: &str = "partial";
 pub const COVERAGE_INCOMPLETE: &str = "incomplete";
 pub const COVERAGE_NONE: &str = "none";
 
@@ -492,7 +493,7 @@ fn resolve_identity(input: &QuoteInput) -> (String, String) {
     (provider, model)
 }
 
-fn first_non_empty(first: &str, fallback: &str) -> String {
+pub(super) fn first_non_empty(first: &str, fallback: &str) -> String {
     if !first.trim().is_empty() {
         first.trim().to_owned()
     } else {
@@ -500,7 +501,7 @@ fn first_non_empty(first: &str, fallback: &str) -> String {
     }
 }
 
-fn date_stamp(at: SystemTime) -> String {
+pub(super) fn date_stamp(at: SystemTime) -> String {
     let secs = at
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)

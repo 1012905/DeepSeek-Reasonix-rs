@@ -8,6 +8,7 @@
 use std::task::{Context, Poll, Waker};
 
 use bytes::Bytes;
+use reasonix_contract::pricing::{CostQuote, empty_aggregate};
 
 /// One JSON frame on its way to a client, carrying the number it was
 /// assigned. `seq` is zero for frames that are not resumable — the transport
@@ -104,6 +105,54 @@ impl Drop for Subscription {
     }
 }
 
+/// What one usage source (the main agent, a sub-agent, compaction) has spent
+/// since this session was opened in this run (Go `SourceUsage`): the cost is
+/// already aggregated to the session's display currency.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceUsageRow {
+    pub source: String,
+    pub requests: i64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cache_hit_tokens: i64,
+    pub cache_miss_tokens: i64,
+    pub cache_unknown_tokens: i64,
+    pub cost: CostQuote,
+}
+
+/// The session's opening executor request (Go `ColdStartUsage`): it pays for
+/// the prefix every later request reuses, so a warm hit rate leaves it out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ColdStartRow {
+    pub prompt_tokens: i64,
+    pub cache_hit_tokens: i64,
+    pub cache_miss_tokens: i64,
+    pub cache_unknown_tokens: i64,
+}
+
+/// The usage a status read projects (Go `Broadcaster.SessionUsage` plus
+/// `SessionCostQuote`): grouped by source, with the session's aggregate quote.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionUsageState {
+    pub work_ms: i64,
+    pub sources: Vec<SourceUsageRow>,
+    pub cold_start: Option<ColdStartRow>,
+    pub cost_quote: CostQuote,
+}
+
+impl SessionUsageState {
+    /// The zero answer: Go's empty broadcaster returns `AggregateQuotes(nil,
+    /// "")` over a fresh ledger, not an absence.
+    pub fn empty() -> Self {
+        Self {
+            work_ms: 0,
+            sources: Vec::new(),
+            cold_start: None,
+            cost_quote: empty_aggregate(""),
+        }
+    }
+}
+
 /// Event fan-out handle for one runtime (docs/contract.md §4.1): the
 /// subscriber surface a runtime's own routes drive (sse.md §4). The handle
 /// the hub publishes is the broadcaster the open machine minted — one per
@@ -122,4 +171,11 @@ pub trait BroadcasterHandle: Send + Sync {
     /// could still account for all of it. Serves the transport that has no
     /// connection to re-establish at the same log SSE resumes from.
     fn replay(&self, after: i64) -> (Vec<Bytes>, bool);
+
+    /// The usage the status read projects (Go `Broadcaster.SessionUsage` /
+    /// `SessionCostQuote`). The default is the zero answer: a handle that
+    /// carries no usage state reports an empty ledger, not an absence.
+    fn session_usage(&self) -> SessionUsageState {
+        SessionUsageState::empty()
+    }
 }

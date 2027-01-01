@@ -8,6 +8,7 @@
 
 use reasonix_contract::provider as vendor;
 
+use crate::model_mode::ModelModeDecl;
 use crate::provider::ProviderEntry;
 
 // ---------------------------------------------------------------------------
@@ -160,9 +161,9 @@ fn contains_level(haystack: &[String], needle: &str) -> bool {
 /// exact or suffix matching: a full-URL substring would let an unrelated URL
 /// enable a vendor's extensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct VendorEndpoint {
-    hosts: &'static [&'static str],
-    suffixes: &'static [&'static str],
+pub(crate) struct VendorEndpoint {
+    pub(crate) hosts: &'static [&'static str],
+    pub(crate) suffixes: &'static [&'static str],
 }
 
 fn vendor_serves(host: &str, vendor: &VendorEndpoint) -> bool {
@@ -176,7 +177,7 @@ const DEEPSEEK_VENDOR: VendorEndpoint = VendorEndpoint {
     hosts: &["api.deepseek.com"],
     suffixes: &[],
 };
-const OPENAI_VENDOR: VendorEndpoint = VendorEndpoint {
+pub(crate) const OPENAI_VENDOR: VendorEndpoint = VendorEndpoint {
     hosts: &["api.openai.com"],
     suffixes: &[],
 };
@@ -197,6 +198,10 @@ struct ModelRow {
     vendor: VendorEndpoint,
     kinds: &'static [&'static str],
     context_window: i64,
+    /// The optional run modes the model declares beside its ladder (Go
+    /// `modelReasoningCapability.Modes`), matched against the entry by
+    /// [`crate::model_mode::request_modes`].
+    modes: &'static [ModelModeDecl],
 }
 
 /// The resolved, owned form of a model row after vendor/standard filtering.
@@ -235,6 +240,7 @@ static FLASH_CAP: ModelRow = ModelRow {
     vendor: DEEPSEEK_VENDOR,
     kinds: &["openai"],
     context_window: 1_000_000,
+    modes: &[],
 };
 
 static DEEPSEEK_PRO_CAP: ModelRow = ModelRow {
@@ -245,6 +251,7 @@ static DEEPSEEK_PRO_CAP: ModelRow = ModelRow {
     vendor: DEEPSEEK_VENDOR,
     kinds: &["openai"],
     context_window: 1_000_000,
+    modes: &[],
 };
 
 static GPT56_CAP: ModelRow = ModelRow {
@@ -255,6 +262,7 @@ static GPT56_CAP: ModelRow = ModelRow {
     vendor: OPENAI_VENDOR,
     kinds: &["openai", "responses"],
     context_window: 0,
+    modes: &[crate::model_mode::OPENAI_PRO_MODE],
 };
 
 static GPT6_CAP: ModelRow = ModelRow {
@@ -265,6 +273,7 @@ static GPT6_CAP: ModelRow = ModelRow {
     vendor: OPENAI_VENDOR,
     kinds: &["responses"],
     context_window: 0,
+    modes: &[crate::model_mode::OPENAI_PRO_MODE],
 };
 
 static GPT6_ASTRA_CAP: ModelRow = ModelRow {
@@ -275,6 +284,7 @@ static GPT6_ASTRA_CAP: ModelRow = ModelRow {
     vendor: OPENAI_VENDOR,
     kinds: &["responses"],
     context_window: 0,
+    modes: &[crate::model_mode::OPENAI_PRO_MODE],
 };
 
 static QWEN38_CAP: ModelRow = ModelRow {
@@ -285,6 +295,7 @@ static QWEN38_CAP: ModelRow = ModelRow {
     vendor: DASHSCOPE_VENDOR,
     kinds: &["openai"],
     context_window: 0,
+    modes: &[],
 };
 
 /// Keyed by exact model id, so a gateway serving a model under the same id
@@ -301,6 +312,13 @@ fn model_row(model: &str) -> Option<&'static ModelRow> {
         | "qwen3.8-27b" => Some(&QWEN38_CAP),
         _ => None,
     }
+}
+
+/// The mode declarations the named model carries (Go
+/// `modelReasoningCapabilities[model].Modes`): an undeclared model carries
+/// none, so no mode can be asked of it.
+pub(crate) fn declared_modes(model: &str) -> &'static [ModelModeDecl] {
+    model_row(model).map(|row| row.modes).unwrap_or(&[])
 }
 
 /// The model table's declaration for this entry, when the wire matches
@@ -320,7 +338,7 @@ fn resolved_model_row(entry: &ProviderEntry) -> Option<&'static ModelRow> {
 
 /// Whether the entry's endpoint serves the vendor's own ladder (Go:
 /// `servedByVendor`).
-fn served_by_vendor(entry: &ProviderEntry, vendor_endpoint: &VendorEndpoint) -> bool {
+pub(crate) fn served_by_vendor(entry: &ProviderEntry, vendor_endpoint: &VendorEndpoint) -> bool {
     vendor_serves(
         &crate::provider::official_provider_host(&entry.base_url),
         vendor_endpoint,

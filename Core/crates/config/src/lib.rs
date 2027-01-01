@@ -59,6 +59,7 @@ pub mod memory;
 pub mod merge;
 pub mod migration;
 pub mod model;
+pub mod model_mode;
 pub mod mods;
 pub mod mutator;
 pub mod network;

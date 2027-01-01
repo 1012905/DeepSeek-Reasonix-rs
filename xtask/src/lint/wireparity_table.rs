@@ -2877,6 +2877,74 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/status"),
     },
+    // The goal view rides the same status read (GET /status); its producer is
+    // `goal_runtime_of` in status.rs over the goal sidecar the session crate
+    // persists, with the budget limits still off the wire.
+    ReadyPair {
+        go_file: "internal/session/control/goal_runtime_view.go",
+        go_type: "GoalRuntimeView",
+        ts_file: SESSION,
+        ts_type: "GoalRuntime",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "GoalRuntimeView",
+        reason: "the goal's counters and stop cause under the status read (GET /status)",
+        fields: None,
+        emitter: route("/status"),
+    },
+    // The usage rows ride the same status read; their producer is
+    // `usage_view` in status.rs over the broadcaster handle's grouped
+    // ledger, with the per-currency buckets off the wire.
+    ReadyPair {
+        go_file: "internal/frontend/serve/session_usage.go",
+        go_type: "SourceUsage",
+        ts_file: SESSION,
+        ts_type: "SourceUsage",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "SourceUsage",
+        reason: "one usage source's spend under the status read (GET /status), cost already aggregated",
+        fields: None,
+        emitter: route("/status"),
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/session_usage.go",
+        go_type: "ColdStartUsage",
+        ts_file: SESSION,
+        ts_type: "ColdStartUsage",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "ColdStartUsage",
+        reason: "the session's opening executor request under the status read (GET /status)",
+        fields: None,
+        emitter: route("/status"),
+    },
+    // The modes row rides the same status read (GET /status); its producer is
+    // `modes_of` in status.rs over the entry the model reference resolves to,
+    // with the active arm answering Go's empty-selection arm while the mode
+    // selection rides HOST-087.
+    ReadyPair {
+        go_file: "internal/session/control/model_modes.go",
+        go_type: "ModelModeView",
+        ts_file: MODEL,
+        ts_type: "ModelMode",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "ModelModeView",
+        reason: "one declared run mode under the status read (GET /status), written only where the model declares any",
+        fields: None,
+        emitter: route("/status"),
+    },
+    // The decisions envelope rides the same status read (GET /status); its
+    // producer is `decisions_of` in status.rs over the controller's pending
+    // prompts, reusing the `AskQuestion` shape for the questions arm.
+    ReadyPair {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "Decision",
+        ts_file: SESSION,
+        ts_type: "Decision",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "Decision",
+        reason: "the waiting decisions envelope under the status read (GET /status), written whether or not any decision waits",
+        fields: None,
+        emitter: route("/status"),
+    },
     // The market browse pair (GET /market/packages, GET /market/packages/{handle}/{name}).
     ReadyPair {
         go_file: "internal/frontend/serve/market.go:44-47",
@@ -3101,32 +3169,16 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: WIRE,
         ts_type: "AskAnswer",
     },
-    // The only goal-runtime shape the kernel serialises is the ACP extension's
-    // (acp/status.rs:44), a different boundary; no serve route answers this
-    // view, so the shell's mirror has no Rust producer to pair with.
-    PendingRow {
-        go_file: "internal/session/control/goal_runtime_view.go",
-        go_type: "GoalRuntimeView",
-        ts_file: SESSION,
-        ts_type: "GoalRuntime",
-    },
+    // The usage row (GET /status) is `usage_view` in status.rs over the
+    // broadcaster handle's grouped ledger; `originalTotals` stays pending: the
+    // TS mirror names the kernel's per-currency buckets, the Rust status body
+    // never writes the key, and a declared subset that drops it would read
+    // "no buckets" as "no divergence".
     PendingRow {
         go_file: "internal/frontend/serve/session_usage.go",
         go_type: "SessionUsage",
         ts_file: SESSION,
         ts_type: "SessionUsage",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/session_usage.go",
-        go_type: "SourceUsage",
-        ts_file: SESSION,
-        ts_type: "SourceUsage",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/session_usage.go",
-        go_type: "ColdStartUsage",
-        ts_file: SESSION,
-        ts_type: "ColdStartUsage",
     },
     PendingRow {
         go_file: "internal/platform/browser/session.go",
@@ -3216,12 +3268,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "McpEntry",
     },
     PendingRow {
-        go_file: "internal/session/control/model_modes.go",
-        go_type: "ModelModeView",
-        ts_file: MODEL,
-        ts_type: "ModelMode",
-    },
-    PendingRow {
         go_file: "internal/frontend/serve/hub_remote.go",
         go_type: "RemoteHostView",
         ts_file: REMOTE,
@@ -3280,15 +3326,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "treeWorkspace",
         ts_file: HUB,
         ts_type: "TreeWorkspace",
-    },
-    // No Rust wire type bears these three names; status answers
-    // `decisions: null` (status.rs:93). Pointing the row at the separate `Ask*`
-    // pair fails on `callId`/`default`/`surface`, which this mirror never reads.
-    PendingRow {
-        go_file: "internal/session/control/decisions.go",
-        go_type: "Decision",
-        ts_file: SESSION,
-        ts_type: "Decision",
     },
     // `providers/listing.rs:19 ProviderView` carries 29 of these 47 names; `mark`,
     // `modelShorts`, `lastCheck`, `inheritedEfforts` and 14 more reach no wire

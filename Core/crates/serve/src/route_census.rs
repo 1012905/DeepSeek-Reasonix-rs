@@ -1774,7 +1774,7 @@ mod tests {
             ),
             (
                 "status",
-                crate::status::status_routes(None),
+                crate::status::status_routes(None, None, std::path::PathBuf::from(".")),
                 Method::POST,
                 "/status",
             ),

@@ -3,12 +3,17 @@
 
 pub mod amount;
 pub mod catalog;
+pub mod ledger;
 pub mod quote;
 pub mod rates;
 pub mod window;
 
 pub use catalog::{
     CATALOG_VERSION, CatalogEntry, lookup_catalog, matches_catalog, official_catalog,
+};
+pub use ledger::{
+    LEDGER_SOURCE_EXECUTOR, Ledger, aggregate_quotes, empty_aggregate, fold_coverage,
+    ledger_source, normalize_quote, valid_coverage,
 };
 pub use quote::{
     DisplayRequest, QuoteInput, UsageTokens, build_quote, original_cost_amount, pricing_fingerprint,

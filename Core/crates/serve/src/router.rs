@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use reasonix_session::controller::Controller as _;
+use reasonix_session::controller::{BroadcasterHandle, Controller as _};
 use reasonix_session::hub::Hub;
 use reasonix_session::model::{HubRefusal, OpenRuntimeRequest};
 use reasonix_session::turns::TurnController;
@@ -1161,7 +1161,11 @@ pub(crate) fn runtime_routes(
             appearance,
             credentials,
         ))
-        .merge(controller_routes(ctrl.clone()))
+        .merge(controller_routes(
+            ctrl.clone(),
+            bc.clone(),
+            config_path.clone(),
+        ))
         // The workspace file surface: each route reads this runtime's own folder,
         // so a pane's prefix never decides another runtime's files.
         .merge(explorer_routes(files_target))
@@ -1224,7 +1228,11 @@ pub(crate) fn runtime_routes(
 /// The pane families whose only input is this runtime's controller, one `.merge`
 /// each: `runtime_routes` stays a table of the seams that need more state than the
 /// controller, and a mount that needs only it lands here.
-fn controller_routes(ctrl: Option<Arc<TurnController>>) -> Router {
+fn controller_routes(
+    ctrl: Option<Arc<TurnController>>,
+    bc: Option<Arc<dyn BroadcasterHandle>>,
+    config_path: PathBuf,
+) -> Router {
     // The panel's two spool verbs (Go peers.go:29-30), reading the directory
     // this runtime's open bound and started.
     crate::peers::peers_routes(ctrl.clone())
@@ -1234,7 +1242,7 @@ fn controller_routes(ctrl: Option<Arc<TurnController>>) -> Router {
         .merge(crate::history::history_routes(ctrl.clone()))
         .merge(crate::balance::balance_routes(ctrl.clone()))
         .merge(crate::inbox::inbox_routes(ctrl.clone()))
-        .merge(crate::status::status_routes(ctrl.clone()))
+        .merge(crate::status::status_routes(ctrl.clone(), bc, config_path))
         // The browser family rides the same pane mux (Go `browser_close.go:34-37`);
         // its tabs are the runtime's, not a second browser per face.
         .merge(crate::browser::browser_routes(ctrl))
