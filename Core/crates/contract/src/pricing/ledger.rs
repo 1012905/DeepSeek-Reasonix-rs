@@ -753,6 +753,7 @@ mod tests {
             .entries_by_source()
             .get("executor")
             .and_then(|rows| rows.first())
+            .copied()
             .expect("one row")
             .clone();
         assert_eq!(row.quote.original_totals.len(), 2);
