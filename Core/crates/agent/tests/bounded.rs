@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use reasonix_agent::bounded::{
     self, BoundedFailure, BoundedModel, Config, DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_MAX_SYSTEM_BYTES,
-    DEFAULT_MAX_TOKENS, DEFAULT_MAX_TOTAL_BYTES, call, commit_drafter,
+    DEFAULT_MAX_TOKENS, DEFAULT_MAX_TOTAL_BYTES, commit_drafter,
 };
-use reasonix_agent::commitmsg::{DraftModel, DraftRequest, DraftStop, CommitDrafter};
+use reasonix_agent::commitmsg::{DraftModel, DraftRequest, DraftStop};
 use reasonix_agent::sink::Sink;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
@@ -89,9 +89,7 @@ impl Provider for Scripted {
         });
         let items = self.items.clone();
         let hold = self.hold;
-        Box::pin(async move {
-            Ok(Box::new(Items { items, hold }) as Box<dyn ProviderStream>)
-        })
+        Box::pin(async move { Ok(Box::new(Items { items, hold }) as Box<dyn ProviderStream>) })
     }
 }
 
@@ -103,7 +101,7 @@ struct Items {
 impl ProviderStream for Items {
     fn next(&mut self) -> Pin<Box<dyn Future<Output = Option<Item>> + Send + '_>> {
         if let Some(item) = (!self.items.is_empty()).then(|| self.items.remove(0)) {
-            return Box::pin(async move { item });
+            return Box::pin(async move { Some(item) });
         }
         Box::pin(async move {
             tokio::time::sleep(self.hold).await;
@@ -191,14 +189,11 @@ async fn a_zero_knob_means_the_default() {
     cfg.max_output_bytes = 0;
     cfg.max_system_bytes = 0;
     cfg.max_total_bytes = 0;
-    assert_eq!(
-        bounded::call(&cfg, "sys", "ev").await.unwrap(),
-        "feat: one"
-    );
+    assert_eq!(bounded::call(&cfg, "sys", "ev").await.unwrap(), "feat: one");
     let seen = provider.seen().remove(0);
     assert_eq!(seen.max_tokens, DEFAULT_MAX_TOKENS);
 
-    let long = vec![text_chunk("a".repeat(DEFAULT_MAX_OUTPUT_BYTES + 1))];
+    let long = vec![text_chunk(&"a".repeat(DEFAULT_MAX_OUTPUT_BYTES + 1))];
     let mut cfg = config(Scripted::text(long), None);
     cfg.max_output_bytes = 0;
     assert!(matches!(
@@ -243,7 +238,10 @@ async fn a_zero_bound_waits_and_an_explicit_one_cuts_off() {
     let mut cfg = config(Scripted::holding(Duration::from_secs(5)), None);
     cfg.timeout = Duration::from_millis(30);
     assert!(
-        matches!(bounded::call(&cfg, "sys", "ev").await, Err(BoundedFailure::Deadline)),
+        matches!(
+            bounded::call(&cfg, "sys", "ev").await,
+            Err(BoundedFailure::Deadline)
+        ),
         "the explicit bound stops the held stream"
     );
 }
@@ -267,12 +265,17 @@ async fn the_caps_refuse_before_anything_is_sent() {
         bounded::call(&cfg, "ab", "ninebytes").await,
         Err(BoundedFailure::RequestOverCap { limit: 10 })
     ));
+    assert!(provider.seen().is_empty(), "the two refusals send nothing");
     assert_eq!(
         bounded::call(&cfg, "ab", "eightbyt").await.unwrap(),
         "",
         "the boundary byte is accepted"
     );
-    assert!(provider.seen().is_empty(), "refusals send nothing");
+    assert_eq!(
+        provider.seen().len(),
+        1,
+        "and the boundary call itself went out"
+    );
 }
 
 // --- the output abort --------------------------------------------------------
@@ -313,10 +316,14 @@ async fn the_reasoning_becomes_the_answer_only_on_a_clean_stop() {
             None,
         );
         cfg.reasoning_answer = true;
-        assert_eq!(bounded::call(&cfg, "sys", "ev").await.unwrap(), "", "{finish}");
+        assert_eq!(
+            bounded::call(&cfg, "sys", "ev").await.unwrap(),
+            "",
+            "{finish}"
+        );
     }
 
-    let mut cfg = config(
+    let cfg = config(
         Scripted::text(vec![reasoning_chunk("a thought"), usage_chunk("stop")]),
         None,
     );
@@ -372,7 +379,9 @@ async fn reasoning_is_charged_only_when_it_becomes_the_answer() {
 async fn the_request_is_two_messages_at_temperature_zero_with_no_tools() {
     let provider = Scripted::text(vec![text_chunk("feat: one"), usage_chunk("stop")]);
     let cfg = config(provider.clone(), None);
-    bounded::call(&cfg, "the policy", "the evidence").await.unwrap();
+    bounded::call(&cfg, "the policy", "the evidence")
+        .await
+        .unwrap();
     let seen = provider.seen().remove(0);
     assert_eq!(seen.tools, 0, "no tools are declared");
     assert_eq!(seen.temperature, Some(0.0));
@@ -398,14 +407,20 @@ async fn a_stream_failure_and_an_empty_answer_are_kept_apart() {
         Err(BoundedFailure::Stream(_))
     ));
 
-    let mut cfg = config(Scripted::text(vec![Ok(Chunk {
-        r#type: ChunkType::Error,
-        error: None,
-        ..Default::default()
-    })]), None);
+    let mut cfg = config(
+        Scripted::text(vec![Ok(Chunk {
+            r#type: ChunkType::Error,
+            error: None,
+            ..Default::default()
+        })]),
+        None,
+    );
     cfg.timeout = Duration::from_millis(200);
     assert!(
-        matches!(bounded::call(&cfg, "sys", "ev").await, Err(BoundedFailure::StreamFailed)),
+        matches!(
+            bounded::call(&cfg, "sys", "ev").await,
+            Err(BoundedFailure::StreamFailed)
+        ),
         "an error chunk that names no cause is still a stream failure"
     );
 
@@ -442,7 +457,7 @@ async fn the_call_bills_one_usage_event_to_the_callers_source() {
     // The bill survives a failed answer (Go's deferred emit).
     let recorder = Arc::new(Recorder::default());
     let cfg = config(
-        Scripted::text(vec![usage_chunk("stop"), text_chunk("a".repeat(9))]),
+        Scripted::text(vec![usage_chunk("stop"), text_chunk(&"a".repeat(9))]),
         Some(recorder.clone()),
     );
     let mut cfg = cfg;
@@ -451,14 +466,24 @@ async fn the_call_bills_one_usage_event_to_the_callers_source() {
         bounded::call(&cfg, "sys", "ev").await,
         Err(BoundedFailure::OutputOverCap { limit: 8 })
     ));
-    assert_eq!(recorder.events().len(), 1, "the aborted call is still billed");
+    assert_eq!(
+        recorder.events().len(),
+        1,
+        "the aborted call is still billed"
+    );
 
     // No source, no sink, no usage chunk: no event.
-    let mut cfg = config(Scripted::text(vec![text_chunk("x"), usage_chunk("stop")]), None);
+    let mut cfg = config(
+        Scripted::text(vec![text_chunk("x"), usage_chunk("stop")]),
+        None,
+    );
     cfg.usage_source = String::new();
     bounded::call(&cfg, "sys", "ev").await.unwrap();
     let recorder = Arc::new(Recorder::default());
-    let cfg = config(Scripted::text(vec![text_chunk("x")]), Some(recorder.clone()));
+    let cfg = config(
+        Scripted::text(vec![text_chunk("x")]),
+        Some(recorder.clone()),
+    );
     bounded::call(&cfg, "sys", "ev").await.unwrap();
     assert!(recorder.events().is_empty(), "no usage chunk, no event");
 }
@@ -471,12 +496,7 @@ async fn the_call_bills_one_usage_event_to_the_callers_source() {
 #[tokio::test]
 async fn the_adapter_answers_the_draft_seam_with_the_bounded_call() {
     let provider = Scripted::text(vec![text_chunk("feat: one"), usage_chunk("stop")]);
-    let model = BoundedModel {
-        provider: provider.clone(),
-        pricing: None,
-        model_ref: "relay/m".to_owned(),
-        sink: None,
-    };
+    let model = BoundedModel::new(provider.clone(), None, "relay/m", None);
     let request = DraftRequest {
         system: "the policy".to_owned(),
         user: "the evidence".to_owned(),
@@ -496,12 +516,7 @@ async fn the_adapter_answers_the_draft_seam_with_the_bounded_call() {
 #[tokio::test]
 async fn the_adapter_maps_the_bound_to_the_drafter_identities() {
     let provider = Scripted::holding(Duration::from_millis(100));
-    let model = BoundedModel {
-        provider: provider.clone(),
-        pricing: None,
-        model_ref: "relay/m".to_owned(),
-        sink: None,
-    };
+    let model = BoundedModel::new(provider.clone(), None, "relay/m", None);
     let spent = DraftRequest {
         system: "sys".to_owned(),
         user: "ev".to_owned(),
@@ -509,7 +524,10 @@ async fn the_adapter_maps_the_bound_to_the_drafter_identities() {
         max_output_bytes: 4096,
         deadline: Instant::now() - Duration::from_secs(1),
     };
-    assert_eq!(model.complete(&spent).await.unwrap_err(), DraftStop::Deadline);
+    assert_eq!(
+        model.complete(&spent).await.unwrap_err(),
+        DraftStop::Deadline
+    );
     assert!(provider.seen().is_empty(), "a spent bound sends nothing");
 }
 

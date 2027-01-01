@@ -462,7 +462,10 @@ impl Provider for Scripted {
         req: &'a ChatCompletionRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Box<dyn ProviderStream>, ProviderError>> + Send + 'a>>
     {
-        self.seen.lock().expect("scripted lock").push(req.tools.len());
+        self.seen
+            .lock()
+            .expect("scripted lock")
+            .push(req.tools.len());
         let items = self.items.clone();
         Box::pin(async move { Ok(Box::new(Items { items }) as Box<dyn ProviderStream>) })
     }

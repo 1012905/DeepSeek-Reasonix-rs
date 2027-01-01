@@ -385,7 +385,7 @@ impl TurnController {
         } else {
             Some(reasonix_agent::bounded::commit_drafter(
                 provider.clone(),
-                config.pricing.clone(),
+                config.pricing,
                 &config.model_ref,
                 sink.clone(),
             ))

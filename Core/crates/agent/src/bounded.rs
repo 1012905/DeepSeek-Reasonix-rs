@@ -15,7 +15,9 @@ use reasonix_provider::request::ChatCompletionRequest;
 use reasonix_provider::usage::Usage;
 use reasonix_provider::{Provider, ProviderError};
 
-use crate::commitmsg::{DraftModel, DraftRequest, DraftStop, Generator, MAX_SYSTEM_BYTES, MAX_TOTAL_BYTES};
+use crate::commitmsg::{
+    DraftModel, DraftRequest, DraftStop, Generator, MAX_SYSTEM_BYTES, MAX_TOTAL_BYTES,
+};
 use crate::sink::Sink;
 use crate::usage::emit_turn_usage;
 
@@ -150,26 +152,19 @@ pub async fn call(cfg: &Config, system: &str, evidence: &str) -> Result<String, 
     };
     let deadline = tokio::time::Instant::now() + timeout;
     let mut usage: Option<Usage> = None;
-    let outcome = drain(
-        cfg,
-        &request,
-        deadline,
-        max_output_bytes,
-        &mut usage,
-    )
-    .await;
+    let outcome = drain(cfg, &request, deadline, max_output_bytes, &mut usage).await;
     // The bill runs whatever the answer says: a call that cost tokens and
     // returned nothing is still on it (Go's deferred emit).
-    if let (Some(sink), false) = (&cfg.sink, cfg.usage_source.is_empty()) {
-        if let Some(usage) = usage.as_ref() {
-            emit_turn_usage(
-                sink.as_ref(),
-                usage,
-                &cfg.model_ref,
-                &cfg.usage_source,
-                cfg.pricing.clone(),
-            );
-        }
+    if let (Some(sink), false) = (&cfg.sink, cfg.usage_source.is_empty())
+        && let Some(usage) = usage.as_ref()
+    {
+        emit_turn_usage(
+            sink.as_ref(),
+            usage,
+            &cfg.model_ref,
+            &cfg.usage_source,
+            cfg.pricing,
+        );
     }
     outcome
 }
@@ -197,7 +192,7 @@ async fn drain(
         let Some(chunk) = item else { break };
         let chunk = chunk.map_err(Box::new).map_err(BoundedFailure::Stream)?;
         match chunk.r#type {
-            reasonix_provider::ChunkType::Text => {
+            reasonix_provider::port::ChunkType::Text => {
                 text.push_str(&chunk.text);
                 if text.len() > max_output_bytes {
                     // Dropping the stream aborts the request the port owns,
@@ -207,9 +202,9 @@ async fn drain(
                     });
                 }
             }
-            reasonix_provider::ChunkType::Reasoning => reasoning.add(&chunk.text),
-            reasonix_provider::ChunkType::Usage => *usage = chunk.usage,
-            reasonix_provider::ChunkType::Error => {
+            reasonix_provider::port::ChunkType::Reasoning => reasoning.add(&chunk.text),
+            reasonix_provider::port::ChunkType::Usage => *usage = chunk.usage,
+            reasonix_provider::port::ChunkType::Error => {
                 return Err(match chunk.error {
                     Some(err) => BoundedFailure::Stream(Box::new(err)),
                     None => BoundedFailure::StreamFailed,
@@ -289,13 +284,28 @@ pub struct BoundedModel {
     sink: Option<Arc<dyn Sink>>,
 }
 
+impl BoundedModel {
+    pub fn new(
+        provider: Arc<dyn Provider>,
+        pricing: Option<RateCard>,
+        model_ref: &str,
+        sink: Option<Arc<dyn Sink>>,
+    ) -> Self {
+        Self {
+            provider,
+            pricing,
+            model_ref: model_ref.to_owned(),
+            sink,
+        }
+    }
+}
+
 impl DraftModel for BoundedModel {
     fn complete<'a>(
         &'a self,
         request: &'a DraftRequest,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<String, DraftStop>> + Send + 'a>,
-    > {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, DraftStop>> + Send + 'a>>
+    {
         Box::pin(async move {
             // The drafter owns the window: an already-spent bound is a timeout
             // without a call, and what is left is the bound the call gets.
@@ -310,7 +320,7 @@ impl DraftModel for BoundedModel {
                 model_ref: self.model_ref.clone(),
                 sink: self.sink.clone(),
                 usage_source: usage_source::COMMIT_MESSAGE.to_owned(),
-                pricing: self.pricing.clone(),
+                pricing: self.pricing,
                 timeout: remaining,
                 max_tokens: i64::from(request.max_tokens),
                 max_output_bytes: request.max_output_bytes,
@@ -336,11 +346,7 @@ pub fn commit_drafter(
     model_ref: &str,
     sink: Arc<dyn Sink>,
 ) -> Arc<dyn crate::commitmsg::CommitDrafter> {
-    let model: Arc<dyn DraftModel> = Arc::new(BoundedModel {
-        provider,
-        pricing,
-        model_ref: model_ref.to_owned(),
-        sink: Some(sink),
-    });
+    let model: Arc<dyn DraftModel> =
+        Arc::new(BoundedModel::new(provider, pricing, model_ref, Some(sink)));
     Arc::new(Generator::new(Some(model)))
 }
