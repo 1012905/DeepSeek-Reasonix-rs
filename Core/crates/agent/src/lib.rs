@@ -17,6 +17,7 @@
 
 pub mod approval;
 pub mod boundary;
+pub mod bounded;
 pub mod cancel;
 pub mod commitmsg;
 pub mod compose;
