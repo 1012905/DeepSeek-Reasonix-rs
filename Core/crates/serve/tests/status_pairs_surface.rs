@@ -17,9 +17,9 @@ use axum::http::Method;
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_TYPE, COOKIE};
 use reasonix_agent::sink::Sink;
+use reasonix_config::RootEnv;
 use reasonix_contract::eventwire::event::Event;
 use reasonix_contract::memory_recall::MemoryRecallAudit;
-use reasonix_config::RootEnv;
 use reasonix_serve::broadcaster::Broadcaster;
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
@@ -99,6 +99,13 @@ struct Surface {
 /// `20261117-120000-branch.jsonl` and whose user config is a stated file, so
 /// every producer reads a fixture rather than the process roots.
 fn surface(name: &str) -> Surface {
+    surface_with(name, "", "")
+}
+
+/// `config_fixture` is the user config the router and the status producer
+/// read; `model` is the reference the open request names, which becomes the
+/// runtime's label and so its `model_ref`.
+fn surface_with(name: &str, config_fixture: &str, model: &str) -> Surface {
     let scratch = scratch(name);
     let state = scratch.path().join("state");
     let workspace = scratch.path().join("ws");
@@ -106,7 +113,7 @@ fn surface(name: &str) -> Surface {
     std::fs::create_dir_all(&state).expect("create session state dir");
     let root = workspace.to_string_lossy().into_owned();
     let config_path = scratch.path().join("config.toml");
-    std::fs::write(&config_path, "").expect("write the empty config fixture");
+    std::fs::write(&config_path, config_fixture).expect("write the config fixture");
     let session_path = state.join(TRANSCRIPT);
     let kit = Arc::new(TestKit::new());
     let hub = Arc::new(Hub::with_options(
@@ -130,6 +137,7 @@ fn surface(name: &str) -> Surface {
         .open_runtime(OpenRuntimeRequest {
             root,
             session_path: session_path.to_string_lossy().into_owned(),
+            model: model.to_owned(),
             ..OpenRuntimeRequest::default()
         })
         .expect("the runtime opens");
@@ -144,9 +152,7 @@ fn surface(name: &str) -> Surface {
                 token: TOKEN.to_owned(),
                 grants: HostGrants::default(),
                 config_path: Some(config_path.clone()),
-                config_binding: Some(RootEnv::for_home(
-                    &scratch.path().to_string_lossy(),
-                )),
+                config_binding: Some(RootEnv::for_home(&scratch.path().to_string_lossy())),
                 ..RouterConfig::default()
             },
             true,
@@ -275,14 +281,7 @@ async fn an_empty_goal_text_writes_no_goalruntime_key() {
 /// Emits one usage event through the real sink chain — boot wraps the
 /// broadcaster in the quote sink before emitters ever see it — and answers
 /// the status body. `source` files the quote under a named usage source.
-fn emit_usage(
-    host: &Surface,
-    source: &str,
-    prompt: i64,
-    completion: i64,
-    hit: i64,
-    miss: i64,
-) {
+fn emit_usage(host: &Surface, source: &str, prompt: i64, completion: i64, hit: i64, miss: i64) {
     use reasonix_contract::eventwire::usage::Usage;
     let chained = reasonix_serve::sink::cost_quote_sink(host.broadcaster.clone(), None);
     chained.emit(Event {
@@ -335,7 +334,10 @@ async fn a_priced_usage_event_reaches_the_status_body() {
     assert_eq!(usage["cacheHit"], 1100);
     assert_eq!(usage["cacheMiss"], 400);
     let source = &usage["sources"][0];
-    assert_eq!(source["source"], "executor", "an unnamed source files under executor");
+    assert_eq!(
+        source["source"], "executor",
+        "an unnamed source files under executor"
+    );
     assert_eq!(source["requests"], 1);
     assert_eq!(source["promptTokens"], 1500);
     let cost = source["cost"].as_object().expect("the cost fact");
@@ -399,7 +401,65 @@ async fn turn_done_work_time_accrues_into_sessionusage() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["sessionUsage"]["workMs"], 2400);
     assert!(
-        body["sessionUsage"]["sources"].as_array().expect("sources").is_empty(),
+        body["sessionUsage"]["sources"]
+            .as_array()
+            .expect("sources")
+            .is_empty(),
         "a turn with no priced call files no source row: {body}"
+    );
+}
+
+/// The config the modes producer reads: an entry whose model declares the
+/// vendor's pro mode, on the Responses wire at the vendor's own endpoint
+/// (`contract/config/model_modes.go` openAIProMode).
+const MODES_CONFIG: &str = "default_model = \"openai/gpt-6-sol\"\n\n[[providers]]\nname = \"openai\"\nkind = \"responses\"\nbase_url = \"https://api.openai.com/v1\"\nmodel = \"gpt-6-sol\"\n";
+
+/// Go `settings.go:255-257` writes `modes` only where the session's model
+/// declares any, and `model_modes.go:12` names the five fields the switch
+/// reads — with `active` answering Go's empty-selection arm while the mode
+/// selection rides HOST-087.
+#[tokio::test]
+async fn a_declaring_model_lists_its_modes_under_the_status_body() {
+    let host = surface_with("status-modes-declared", MODES_CONFIG, "openai/gpt-6-sol");
+
+    let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let modes = body["modes"].as_array().expect("modes array");
+    assert_eq!(modes.len(), 1, "{modes:?}");
+    let mode = &modes[0];
+    let mut names: Vec<&str> = mode
+        .as_object()
+        .expect("mode object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        vec!["active", "costlier", "hintKey", "id", "labelKey"],
+        "the five names are Go's tags, none omitempty: {mode}"
+    );
+    assert_eq!(mode["id"], "pro");
+    assert_eq!(mode["labelKey"], "model_mode.pro");
+    assert_eq!(mode["hintKey"], "model_mode.pro.hint");
+    assert_eq!(mode["costlier"], true);
+    assert_eq!(
+        mode["active"], false,
+        "no request mode is selected in this build: HOST-087"
+    );
+}
+
+/// A model that declares no modes writes no `modes` key at all — which is
+/// what keeps the switch off every other model's effort menu.
+#[tokio::test]
+async fn a_model_that_declares_no_modes_writes_no_modes_key() {
+    let host = surface("status-modes-absent");
+
+    let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.get("modes").is_none(),
+        "no declaration, no key: {body}"
     );
 }

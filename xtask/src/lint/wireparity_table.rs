@@ -2916,6 +2916,21 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/status"),
     },
+    // The modes row rides the same status read (GET /status); its producer is
+    // `modes_of` in status.rs over the entry the model reference resolves to,
+    // with the active arm answering Go's empty-selection arm while the mode
+    // selection rides HOST-087.
+    ReadyPair {
+        go_file: "internal/session/control/model_modes.go",
+        go_type: "ModelModeView",
+        ts_file: MODEL,
+        ts_type: "ModelMode",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "ModelModeView",
+        reason: "one declared run mode under the status read (GET /status), written only where the model declares any",
+        fields: None,
+        emitter: route("/status"),
+    },
     // The market browse pair (GET /market/packages, GET /market/packages/{handle}/{name}).
     ReadyPair {
         go_file: "internal/frontend/serve/market.go:44-47",
@@ -3145,11 +3160,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
     // TS mirror names the kernel's per-currency buckets, the Rust status body
     // never writes the key, and a declared subset that drops it would read
     // "no buckets" as "no divergence".
-    // The usage row (GET /status) is `usage_view` in status.rs over the
-    // broadcaster handle's grouped ledger; `originalTotals` stays pending: the
-    // TS mirror names the kernel's per-currency buckets, the Rust status body
-    // never writes the key, and a declared subset that drops it would read
-    // "no buckets" as "no divergence".
     PendingRow {
         go_file: "internal/frontend/serve/session_usage.go",
         go_type: "SessionUsage",
@@ -3242,12 +3252,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "mcpEntry",
         ts_file: MCP,
         ts_type: "McpEntry",
-    },
-    PendingRow {
-        go_file: "internal/session/control/model_modes.go",
-        go_type: "ModelModeView",
-        ts_file: MODEL,
-        ts_type: "ModelMode",
     },
     PendingRow {
         go_file: "internal/frontend/serve/hub_remote.go",

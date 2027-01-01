@@ -8,7 +8,7 @@
 //! client can tell "no plan workflow" from "plan workflow, phase X".
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Router;
@@ -105,7 +105,7 @@ pub struct StatusSnapshot {
     pub provider_display_name: Option<String>,
     pub vision: Option<bool>,
     pub vision_declared: Option<bool>,
-    pub modes: Option<Value>,
+    pub modes: Option<Vec<ModelModeView>>,
     pub session_cost_quote: Option<CostQuote>,
     pub session_usage: Option<SessionUsage>,
     pub jobs: Option<Value>,
@@ -164,9 +164,15 @@ impl StatusSnapshot {
             ),
             ("vision", self.vision.map(|v| json!(v))),
             ("visionDeclared", self.vision_declared.map(|v| json!(v))),
-            ("modes", self.modes.clone()),
-            ("sessionCostQuote", self.session_cost_quote.as_ref().map(|v| json!(v))),
-            ("sessionUsage", self.session_usage.as_ref().map(|v| json!(v))),
+            ("modes", self.modes.as_ref().map(|v| json!(v))),
+            (
+                "sessionCostQuote",
+                self.session_cost_quote.as_ref().map(|v| json!(v)),
+            ),
+            (
+                "sessionUsage",
+                self.session_usage.as_ref().map(|v| json!(v)),
+            ),
             ("jobs", self.jobs.clone()),
             ("endedJobs", self.ended_jobs.clone()),
             ("tariff", self.tariff.clone()),
@@ -180,13 +186,14 @@ impl StatusSnapshot {
 pub(crate) fn status_routes(
     ctrl: Option<Arc<TurnController>>,
     bc: Option<Arc<dyn BroadcasterHandle>>,
+    config_path: PathBuf,
 ) -> Router {
     Router::new()
         .route("/status", get(runtime_status).fallback(wrong_method))
         // Go wraps both `/status` and `/rt/{id}/status` in `routine()`: the
         // four-times-a-second poll stays out of the INFO log on success.
         .route_layer(axum::middleware::from_fn(crate::router::routine_middleware))
-        .with_state((ctrl, bc))
+        .with_state((ctrl, bc, config_path))
 }
 
 async fn wrong_method() -> Response {
@@ -198,9 +205,10 @@ async fn wrong_method() -> Response {
 /// report, and answering zeros would read as an idle session rather than as
 /// this build not being the one that knows.
 async fn runtime_status(
-    State((ctrl, bc)): State<(
+    State((ctrl, bc, config_path)): State<(
         Option<Arc<TurnController>>,
         Option<Arc<dyn BroadcasterHandle>>,
+        PathBuf,
     )>,
 ) -> Response {
     let Some(ctrl) = ctrl else {
@@ -209,10 +217,10 @@ async fn runtime_status(
             "session status is not part of this build",
         );
     };
-    // The goal sidecar and the usage grouping are blocking reads on the poll
-    // path (§10.3); the four-times-a-second read must not hold the runtime's
-    // executor on them.
-    match tokio::task::spawn_blocking(move || snapshot_of(&ctrl, bc.as_ref())).await {
+    // The goal sidecar, the usage grouping and the config read are blocking
+    // reads on the poll path (§10.3); the four-times-a-second read must not
+    // hold the runtime's executor on them.
+    match tokio::task::spawn_blocking(move || snapshot_of(&ctrl, bc.as_ref(), &config_path)).await {
         Ok(snapshot) => write_json(&snapshot.body()),
         Err(_) => crate::refuse::http_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -229,6 +237,7 @@ async fn runtime_status(
 fn snapshot_of(
     ctrl: &Arc<TurnController>,
     bc: Option<&Arc<dyn BroadcasterHandle>>,
+    config_path: &Path,
 ) -> StatusSnapshot {
     let (jobs, ended_jobs) = job_arrays(ctrl);
     let usage = bc
@@ -242,12 +251,39 @@ fn snapshot_of(
         workspace_root: ctrl.workspace_root(),
         session_path: ctrl.session_path(),
         goal_runtime: goal_runtime_of(ctrl),
+        modes: modes_of(&ctrl.model_ref(), config_path),
         session_cost_quote: Some(usage.cost_quote.clone()),
         session_usage: Some(usage_view(&usage)),
         jobs,
         ended_jobs,
         ..StatusSnapshot::default()
     }
+}
+
+/// Go `settings.go:255-257`: only a model that declares modes lists any, over
+/// the entry the model reference resolves to — Go's own handler reads that
+/// config per request too (`providerLabel`, settings.go:383-390).
+fn modes_of(model_ref: &str, config_path: &Path) -> Option<Vec<ModelModeView>> {
+    let entry = reasonix_config::Config::load_for_edit(config_path).resolve_model(model_ref)?;
+    let modes = reasonix_config::model_mode::request_modes(&entry);
+    if modes.is_empty() {
+        return None;
+    }
+    // `active` mirrors Go's `m.ID == c.ModelMode()` (model_modes.go:29) with
+    // the request mode unset: the mode selection rides HOST-087, so this
+    // build answers Go's empty-selection arm for every declaration.
+    Some(
+        modes
+            .iter()
+            .map(|mode| ModelModeView {
+                id: mode.id.to_owned(),
+                label_key: mode.label_key.to_owned(),
+                hint_key: mode.hint_key.to_owned(),
+                costlier: mode.costlier,
+                active: false,
+            })
+            .collect(),
+    )
 }
 
 /// Projects the handle's usage state into the wire views (Go
@@ -394,6 +430,19 @@ fn is_zero(v: &i64) -> bool {
     *v == 0
 }
 
+/// Go `ModelModeView` (model_modes.go:12): one optional mode the session's
+/// model declares, as a frontend draws its switch. Go's tags are explicit, so
+/// the names are the camelCase ones and none is omitempty.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelModeView {
+    id: String,
+    label_key: String,
+    hint_key: String,
+    costlier: bool,
+    active: bool,
+}
+
 /// Go `jobs.View` in the names `port/session.ts`'s `JobEntry` reads: the four
 /// `omitempty` names are absent rather than empty, and the five that always
 /// travel are always written.
@@ -507,10 +556,14 @@ mod tests {
             .uri(path)
             .body(Body::empty())
             .unwrap();
-        status_routes(ctrl, bc)
-            .oneshot(request)
-            .await
-            .expect("router call")
+        status_routes(
+            ctrl,
+            bc,
+            std::path::PathBuf::from("status-pairs-absent.toml"),
+        )
+        .oneshot(request)
+        .await
+        .expect("router call")
     }
 
     async fn json_of(response: Response) -> (axum::http::StatusCode, Value, String) {
@@ -696,7 +749,10 @@ mod tests {
         );
         assert_eq!(json["sessionUsage"]["sources"], json!([]));
         assert_eq!(json["sessionUsage"]["workMs"], json!(0));
-        assert_eq!(json.as_object().map(|m| m.len()), Some(FIXED_KEYS.len() + 2));
+        assert_eq!(
+            json.as_object().map(|m| m.len()),
+            Some(FIXED_KEYS.len() + 2)
+        );
     }
 
     #[tokio::test]
@@ -705,8 +761,7 @@ mod tests {
         let (_, idle, _) =
             json_of(drive(Some(ctrl.clone()), None, Method::GET, "/status").await).await;
         assert!(ctrl.try_admit());
-        let (_, active, _) =
-            json_of(drive(Some(ctrl), None, Method::GET, "/status").await).await;
+        let (_, active, _) = json_of(drive(Some(ctrl), None, Method::GET, "/status").await).await;
         assert_eq!(idle["running"], false);
         assert_eq!(active["running"], true);
         assert_eq!(active["busy"], true);

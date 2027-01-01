@@ -17,10 +17,10 @@ use bytes::Bytes;
 
 use reasonix_contract::event::Kind;
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::pricing::amount::normalize_currency;
 use reasonix_contract::pricing::{
     LEDGER_SOURCE_EXECUTOR, Ledger, UsageTokens, aggregate_quotes, ledger_source,
 };
-use reasonix_contract::pricing::amount::normalize_currency;
 use reasonix_session::controller::BroadcasterHandle;
 use reasonix_session::fanout::{ColdStartRow, FrameQueue, SessionUsageState, SourceUsageRow};
 
@@ -281,8 +281,8 @@ impl Broadcaster {
                 cache_write_billed_tokens: 0,
                 estimated: u.estimated,
             };
-            let opening = inner.usage.cold_start.is_none()
-                && ledger_source(&quote) == LEDGER_SOURCE_EXECUTOR;
+            let opening =
+                inner.usage.cold_start.is_none() && ledger_source(&quote) == LEDGER_SOURCE_EXECUTOR;
             inner.usage.ledger.add(quote, &tokens);
             if opening {
                 let (hit, miss, unknown) = tokens.cache_split();
