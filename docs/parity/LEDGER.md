@@ -754,6 +754,7 @@ release in Evidence as "target <version>".
 | AGENT-026 | Agent | Projection sidecar load/rebind/revalidate (exact-key read, cross-lineage rebind, fold-not-reused notices, write-authority fence, invalidate) + round-trip | reasonix-agent | done | core/crates/agent/src/window/sidecar_tests.rs (8 tests) + core/crates/agent/tests/window_fold.rs::an_installed_fold_restores_from_the_sidecar_on_rebind (2026-11-21) |
 | AGENT-027 | Agent | The seam drives the loop: tiny-window folds every round bounded, overflow replay through the real executor, manual prepare answers as a verdict | reasonix-agent | done | core/crates/agent/tests/window_fold.rs: a_tiny_window_folds_every_round_and_stays_bounded, an_overflow_rejection_folds_through_the_real_executor, prepare_on_a_short_transcript_answers_without_error (2026-11-21) |
 | AGENT-028 | Agent | Session grants are readable back as the rules they stand for, sorted and deduplicated | reasonix-agent | done | core/crates/agent/src/approval/tests.rs::session_grants_read_back_as_sorted_unique_rules (2026-12-25, #645 producer half; name grep-able at `2277688d8`) |
+| AGENT-029 | Agent | The bounded no-tool model call (Go `boundedllm.Call`) and the runtime bound to it: zero-means-default knobs, fail-closed caps, a temperature-0 two-message request without tools, the deadline raced at the stream, reasoning answering only on a clean stop, and the draft billing the caller's own source | reasonix-agent | done | Core/crates/agent/src/bounded.rs:111,174 (call and drain), Core/crates/agent/src/bounded.rs:343 (the drafter factory), Core/crates/session/src/turns.rs:383 (the runtime install), Core/crates/agent/tests/bounded.rs:441 (the bill), Core/crates/session/tests/commit_propose.rs:534 (the runtime boundary) (2027-01-01) |
 | CTRL-001 | Control | Submit runs a turn end-to-end, lands output + single turn_done, transcript on disk | reasonix-session | done | core/crates/session/tests/turns.rs::submit_runs_a_turn_and_lands_the_answer_on_the_sink (2026-11-21) |
 | CTRL-002 | Control | Admission save: prompt durable before the answer; failure reaches the wire | reasonix-session | done | core/crates/session/tests/turns.rs::the_admitted_prompt_is_durable_before_the_answer (2026-11-21) |
 | CTRL-003 | Control | Running guard + cancel: typed Busy refusal, cancelled turn_done, no forked transcript | reasonix-session | done | core/crates/session/tests/turns.rs::a_running_turn_refuses_a_second_submit_and_cancel_ends_the_first (2026-11-21) |
@@ -763,8 +764,8 @@ release in Evidence as "target <version>".
 
 ## Status summary
 
-Counts, as reported by cargo xtask parity --check at this head: 751 rows --
-done 734, deferred 13, wip 4, todo 0. The deferred count is the release-line
+Counts, as reported by cargo xtask parity --check at this head: 752 rows --
+done 735, deferred 13, wip 4, todo 0. The deferred count is the release-line
 debt: each such row names its target release in Evidence.
 
 - The CLI contract is frozen in docs/contracts/cli.md (rows CLI-001..CLI-050).
