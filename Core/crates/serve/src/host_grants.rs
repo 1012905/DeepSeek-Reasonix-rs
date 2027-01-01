@@ -247,6 +247,14 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         PROVIDER_EDITING_DISABLED,
         PROVIDER_DISABLED,
     ),
+    // provider_check.go:239: the model check is a billable dial, gated like
+    // the listing check beside it.
+    gated(
+        "/providers/check/model",
+        GrantField::ProviderEdit,
+        PROVIDER_EDITING_DISABLED,
+        PROVIDER_DISABLED,
+    ),
     gated(
         "/providers/health",
         GrantField::ProviderEdit,

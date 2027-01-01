@@ -3036,6 +3036,30 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/backups/file"),
     },
+    // the model check's verdict, on POST /providers/check/model
+    ReadyPair {
+        go_file: "internal/frontend/serve/provider_check.go",
+        go_type: "providerModelCheck",
+        ts_file: PROVIDER,
+        ts_type: "ProviderModelCheck",
+        rust_file: "Core/crates/serve/src/providers/check.rs",
+        rust_type: "ModelCheckView",
+        reason: "the model check's verdict, on POST /providers/check/model",
+        fields: None,
+        emitter: route("/providers/check/model"),
+    },
+    // the model check's ask, on POST /providers/check/model
+    ReadyPair {
+        go_file: "internal/frontend/serve/provider_check.go",
+        go_type: "providerModelCheckRequest",
+        ts_file: PROVIDER,
+        ts_type: "ProviderModelCheckRequest",
+        rust_file: "Core/crates/serve/src/providers/check.rs",
+        rust_type: "ModelCheckRequest",
+        reason: "the model check's ask, on POST /providers/check/model",
+        fields: None,
+        emitter: route("/providers/check/model"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -3336,12 +3360,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: PROVIDER,
         ts_type: "ProviderEntry",
     },
-    PendingRow {
-        go_file: "internal/frontend/serve/provider_check.go",
-        go_type: "providerModelCheck",
-        ts_file: PROVIDER,
-        ts_type: "ProviderModelCheck",
-    },
     // `/models` carries these bytes; `machine_settings.rs:107 ModelEntryView` sends
     // none of `mark`, `serviceMark`, `modelShort`: this kernel's preset table
     // (`provider_presets.rs:13`) has no relay flag, and no model-prefix rule exists.
@@ -3526,15 +3544,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
     },
     // tail: port
     // tail: provider
-    // The mirror posts to `/providers/check/model`, which no route registers, and
-    // the body `providers/check.rs:66 CheckRequest` decodes has no `model`,
-    // `authHeader` or `noProxy`, so neither half of this pair is a claim to make.
-    PendingRow {
-        go_file: "internal/frontend/serve/provider_check.go",
-        go_type: "providerModelCheckRequest",
-        ts_file: PROVIDER,
-        ts_type: "ProviderModelCheckRequest",
-    },
     // `providers/listing.rs:92 ModelPriceView` sends every name here but
     // `official`, which no kernel struct declares as a wire name, so no declared
     // subset can cover this pair.

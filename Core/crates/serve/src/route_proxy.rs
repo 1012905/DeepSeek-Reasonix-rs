@@ -171,6 +171,8 @@ mod tests {
         "/providers/remove",
         "/providers/display-name",
         "/providers/check",
+        // The one-model billable check the add flow's turn probe drives.
+        "/providers/check/model",
         "/providers/health",
         "/providers/health/settings",
         // The shell's log folder and its crash files (studio_logs.go).

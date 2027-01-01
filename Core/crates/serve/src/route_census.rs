@@ -528,6 +528,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
     CensusEntry {
         family: "providers",
         methods: &["POST"],
+        path: "/providers/check/model",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
         path: "/providers/health",
     },
     CensusEntry {
@@ -1671,7 +1676,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: forty-five families, two hundred
-        // eighty-one mounted templates, each number the sum of the vec below.
+        // eighty-two mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1698,7 +1703,7 @@ mod tests {
                 ("permissions", 3),
                 ("plugins", 7),
                 ("presets", 4),
-                ("providers", 11),
+                ("providers", 12),
                 ("readmodels", 9),
                 ("remote", 14),
                 ("roles", 3),
