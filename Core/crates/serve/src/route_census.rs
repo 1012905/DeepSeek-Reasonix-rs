@@ -1016,6 +1016,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/answer",
     },
+    // routes.go:78: the goal pane's set/clear write (serve.go:633).
+    CensusEntry {
+        family: "commands",
+        methods: &["POST"],
+        path: "/goal",
+    },
     CensusEntry {
         family: "commands",
         methods: &["POST"],
@@ -1682,7 +1688,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: forty-five families, two hundred
-        // eighty-three mounted templates, each number the sum of the vec below.
+        // eighty-four mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1691,7 +1697,7 @@ mod tests {
                 ("backups", 1),
                 ("boundary", 12),
                 ("browser", 3),
-                ("commands", 13),
+                ("commands", 14),
                 ("events", 2),
                 ("feedback", 7),
                 ("git", 13),

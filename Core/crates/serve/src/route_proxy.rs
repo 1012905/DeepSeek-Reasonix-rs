@@ -250,6 +250,8 @@ mod tests {
         "/new",
         "/approve",
         "/answer",
+        // routes.go:78: the goal pane's set/clear write.
+        "/goal",
         "/rewind/commit",
         "/rewind/undo",
         "/rewind/prepare",
