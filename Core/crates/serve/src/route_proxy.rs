@@ -137,6 +137,9 @@ mod tests {
         "/host/capabilities",
         "/host/pick-folder",
         "/web-access-settings",
+        // web_access_settings.go:15: the pane's live probe of the saved
+        // SearXNG address.
+        "/web-access-settings/probe",
         // The machine-config settings panes (persona_settings.go and the four
         // sibling handlers, changed_settings.go, tool_settings.go,
         // config_file.go, settings.go:121): persona rides the runtime mux

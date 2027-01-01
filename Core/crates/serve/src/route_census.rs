@@ -1519,6 +1519,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/web-access-settings",
     },
+    // web_access_settings.go:15: the live probe the same pane drives.
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/web-access-settings/probe",
+    },
     // per-runtime schedules board (schedules.go:14-23, mounted per-runtime at
     // routes.go:62): ten registrations over nine templates, the board and the
     // creation sharing "/schedules".
@@ -1676,7 +1682,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: forty-five families, two hundred
-        // eighty-two mounted templates, each number the sum of the vec below.
+        // eighty-three mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1694,7 +1700,7 @@ mod tests {
                 ("hub", 20),
                 ("inbox", 8),
                 ("jobs", 2),
-                ("machine", 9),
+                ("machine", 10),
                 ("market", 2),
                 ("mcp", 12),
                 ("memory", 10),

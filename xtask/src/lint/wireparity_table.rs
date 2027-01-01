@@ -3060,6 +3060,18 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/providers/check/model"),
     },
+    // what one test query to the saved SearXNG instance showed, on POST /web-access-settings/probe
+    ReadyPair {
+        go_file: "internal/tools/websearch/searxng_probe.go",
+        go_type: "SearxngProbe",
+        ts_file: BOUNDARY,
+        ts_type: "SearxngProbe",
+        rust_file: "Core/crates/agent/src/web/search.rs",
+        rust_type: "SearxngProbe",
+        reason: "what one test query to the saved SearXNG instance showed, on POST /web-access-settings/probe",
+        fields: None,
+        emitter: route("/web-access-settings/probe"),
+    },
 ];
 
 pub(crate) fn ready_count() -> usize {
@@ -3446,12 +3458,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_type: "BackupPluginRef",
     },
     // tail: boundary
-    PendingRow {
-        go_file: "internal/tools/websearch/searxng_probe.go",
-        go_type: "SearxngProbe",
-        ts_file: BOUNDARY,
-        ts_type: "SearxngProbe",
-    },
     // tail: composition
     // tail: hook
     // tail: hub

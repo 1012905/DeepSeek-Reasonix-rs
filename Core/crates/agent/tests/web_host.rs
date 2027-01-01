@@ -7,7 +7,7 @@
 
 use std::sync::atomic::Ordering;
 
-use reasonix_agent::web::{WebInputs, build};
+use reasonix_agent::web::{InvalidSearxngAddress, WebInputs, build, probe_searxng};
 use reasonix_safety::redirectguard::RedirectRefusal;
 use reasonix_testkit::relay;
 use reasonix_tools::abi::CallContext;
@@ -187,4 +187,65 @@ fn an_unconfigured_search_backend_still_answers_the_seam_refusal() {
         refusal.message,
         "web tools need a network fetch backend; none is installed in this runtime"
     );
+}
+
+// --- the searxng probe (Go `websearch.ProbeSearxng`) ---------------------------
+
+#[test]
+fn an_instance_that_answers_a_json_search_probes_ok_even_without_hits() {
+    // Go's `FailEmpty` arm: a well-formed SearXNG answer with no results still
+    // proves the instance — the pane must not tell the user to re-save.
+    let relay = relay::threaded(vec![http_response(
+        "200 OK",
+        "application/json",
+        r#"{"results":[]}"#,
+    )]);
+    let probe = probe_searxng(&relay.base).expect("the saved address validates");
+    assert!(probe.ok, "{probe:?}");
+    assert_eq!(probe.code, "", "an answering instance carries no code");
+    assert_eq!(probe.status, 0);
+}
+
+#[test]
+fn a_probe_reports_the_instance_status_by_its_code() {
+    let relay = relay::threaded(vec![http_response("403 Forbidden", "text/html", "")]);
+    let probe = probe_searxng(&relay.base).expect("the saved address validates");
+    assert!(!probe.ok);
+    assert_eq!(probe.code, "search.searxng_json_disabled");
+    assert_eq!(probe.status, 403);
+}
+
+#[test]
+fn a_200_that_is_not_a_searxng_answer_is_named_as_one() {
+    let relay = relay::threaded(vec![http_response(
+        "200 OK",
+        "application/json",
+        r#"{"answer":"not searxng"}"#,
+    )]);
+    let probe = probe_searxng(&relay.base).expect("the saved address validates");
+    assert!(!probe.ok);
+    assert_eq!(probe.code, "search.searxng_not_searxng");
+    assert_eq!(probe.status, 0);
+}
+
+#[test]
+fn a_probe_that_cannot_dial_names_the_reach_failure() {
+    // Bind, read the address, drop: the port exists but nothing listens on it,
+    // which is the reach failure a saved-but-stopped instance produces.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let dead = listener
+        .local_addr()
+        .expect("the bound address")
+        .to_string();
+    drop(listener);
+    let probe = probe_searxng(&format!("http://{dead}")).expect("the address validates");
+    assert!(!probe.ok);
+    assert_eq!(probe.code, "search.searxng_unreachable");
+    assert_eq!(probe.status, 0);
+}
+
+#[test]
+fn a_saved_address_that_does_not_validate_is_a_refusal_not_a_probe() {
+    let probe = probe_searxng("not-a-url");
+    assert!(matches!(probe, Err(InvalidSearxngAddress)), "{probe:?}");
 }

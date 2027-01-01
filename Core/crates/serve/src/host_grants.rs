@@ -399,6 +399,14 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         WEB_ACCESS_EDITING_DISABLED,
         WEB_ACCESS_DISABLED,
     ),
+    // web_access_settings.go:53: the probe dials the saved instance, so it
+    // rides the same gate as the save that sets the address.
+    gated(
+        "/web-access-settings/probe",
+        GrantField::ProviderEdit,
+        WEB_ACCESS_EDITING_DISABLED,
+        WEB_ACCESS_DISABLED,
+    ),
     // workspace_roots.go:70 gates the widening POST on providerEdit: a folder
     // added beside the workspace is a standing write grant on this machine.
     // The remove (POST /workspace/roots/remove) narrows and stays ungated.

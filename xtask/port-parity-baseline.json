@@ -34,8 +34,7 @@
     "/side/:param",
     "/side/:param/ask",
     "/surfaces/:param/action",
-    "/surfaces/action",
-    "/web-access-settings/probe"
+    "/surfaces/action"
   ],
   "non_kernel": [
     "/remote/relay",

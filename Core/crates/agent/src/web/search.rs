@@ -7,9 +7,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::Value;
 
-use reasonix_provider::web::WebClient;
+use reasonix_provider::web::{WebClient, WebReply};
 use reasonix_tools::builtin::conditional::{
     ERR_WEB_QUERY, SearchResult, WEB_SEARCH_QUERY_MAX, WEB_SEARCH_SOURCES_CAP,
     WEB_SEARCH_SUMMARY_CAP, WEB_SEARCH_TIMEOUT_SECS, WebSearchProvider,
@@ -279,6 +280,25 @@ impl Searxng {
             client,
         })
     }
+
+    /// One JSON query round trip, as far as the wire: the dial and the reply,
+    /// which the backend decodes into hits and the probe renders as a verdict
+    /// (Go `Searxng.Search`, whose URL spelling both callers share).
+    fn query(&self, query: &str, budget: Duration) -> Result<WebReply, BackendFailure> {
+        // Go's `url.Values.Encode` sorts by key: format first, then q.
+        let endpoint = format!("{}{}", self.origin, self.path.trim_end_matches('/'));
+        let url = format!("{endpoint}/search?format=json&q={}", query_escape(query));
+        self.client
+            .get(
+                &url,
+                &[("accept", "application/json")],
+                SEARXNG_MAX_BODY,
+                budget,
+            )
+            .map_err(|_| BackendFailure {
+                identity: "search.searxng_unreachable".to_owned(),
+            })
+    }
 }
 
 impl SearchBackend for Searxng {
@@ -291,20 +311,7 @@ impl SearchBackend for Searxng {
     }
 
     fn search(&self, query: &str) -> Result<Vec<Hit>, BackendFailure> {
-        // Go's `url.Values.Encode` sorts by key: format first, then q.
-        let endpoint = format!("{}{}", self.origin, self.path.trim_end_matches('/'));
-        let url = format!("{endpoint}/search?format=json&q={}", query_escape(query));
-        let reply = self
-            .client
-            .get(
-                &url,
-                &[("accept", "application/json")],
-                SEARXNG_MAX_BODY,
-                Duration::from_secs(WEB_SEARCH_TIMEOUT_SECS),
-            )
-            .map_err(|_| BackendFailure {
-                identity: "search.searxng_unreachable".to_owned(),
-            })?;
+        let reply = self.query(query, Duration::from_secs(WEB_SEARCH_TIMEOUT_SECS))?;
         if reply.status != 200 {
             return Err(BackendFailure {
                 identity: searxng_status_code(reply.status).to_owned(),
@@ -362,6 +369,77 @@ fn searxng_status_code(status: u16) -> &'static str {
     } else {
         "search.searxng_status"
     }
+}
+
+// --- searxng probe -------------------------------------------------------------
+
+/// The one dial budget a probe carries (Go `searxngProbeTimeout`): a window
+/// waits eight seconds for the verdict, not the ninety a real search gets.
+const SEARXNG_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Why a probe never dialed: the saved address does not validate (Go
+/// `config.ErrBadSearxngURL`), which the route refuses instead of probing.
+#[derive(Debug)]
+pub struct InvalidSearxngAddress;
+
+/// What one test query to an instance showed (Go `websearch.SearxngProbe`).
+/// `code` is empty when the instance answered; `status` is the HTTP status
+/// when that is what refused.
+#[derive(Debug, Default, Serialize)]
+pub struct SearxngProbe {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub status: u16,
+}
+
+fn is_zero(value: &u16) -> bool {
+    *value == 0
+}
+
+/// One test search to the address the user saved (Go
+/// `websearch.ProbeSearxng`). The request names no address — what it reaches
+/// is what the user saved, and a window saves the field first — the dial
+/// follows no redirect and takes no proxy, and an answer with no hits still
+/// proves the instance (Go's `FailEmpty` arm).
+pub fn probe_searxng(saved: &str) -> Result<SearxngProbe, InvalidSearxngAddress> {
+    let backend =
+        Searxng::new(saved, Arc::new(WebClient::new(None))).ok_or(InvalidSearxngAddress)?;
+    let reply = match backend.query("searxng", SEARXNG_PROBE_TIMEOUT) {
+        Ok(reply) => reply,
+        Err(failure) => {
+            return Ok(SearxngProbe {
+                code: failure.identity,
+                ..SearxngProbe::default()
+            });
+        }
+    };
+    Ok(match reply.status {
+        200 => {
+            let answered = String::from_utf8_lossy(&reply.body)
+                .parse::<Value>()
+                .ok()
+                .and_then(|parsed| parsed.get("results").and_then(Value::as_array).cloned())
+                .is_some();
+            if answered {
+                SearxngProbe {
+                    ok: true,
+                    ..SearxngProbe::default()
+                }
+            } else {
+                SearxngProbe {
+                    code: "search.searxng_not_searxng".to_owned(),
+                    ..SearxngProbe::default()
+                }
+            }
+        }
+        status => SearxngProbe {
+            code: searxng_status_code(status).to_owned(),
+            status,
+            ..SearxngProbe::default()
+        },
+    })
 }
 
 // --- deepseek search api -------------------------------------------------------
