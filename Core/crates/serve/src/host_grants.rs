@@ -26,10 +26,10 @@ use crate::refuse::{
     DOCUMENT_NO_WINDOW, EDITOR_NO_WINDOW, MCP_EDITING_DISABLED, MODS_EDITING_DISABLED,
     OBSERVABILITY_EDITING_DISABLED, PEER_EDITING_DISABLED, PERMISSIONS_EDITING_DISABLED,
     PLAN_APPROVAL_EDITING_DISABLED, PRESENT_FILES_EDITING_DISABLED, PROVIDER_EDITING_DISABLED,
-    ROLES_EDITING_DISABLED, Reason, SCHEDULE_EDITING_DISABLED, SHELL_EDITING_DISABLED,
-    STORAGE_MOVING_DISABLED, SUBAGENT_CLAIMS_EDITING_DISABLED, TOOLS_EDITING_DISABLED,
-    WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED, WRITE_LEASE_EDITING_DISABLED,
-    refuse_response,
+    ROLES_EDITING_DISABLED, Reason, SANDBOX_EDITING_DISABLED, SCHEDULE_EDITING_DISABLED,
+    SHELL_EDITING_DISABLED, STORAGE_MOVING_DISABLED, SUBAGENT_CLAIMS_EDITING_DISABLED,
+    TOOLS_EDITING_DISABLED, WEB_ACCESS_EDITING_DISABLED, WORKSPACE_ROOTS_EDITING_DISABLED,
+    WRITE_LEASE_EDITING_DISABLED, refuse_response,
 };
 
 /// One surface the host may open. Named for the Go field it mirrors.
@@ -150,6 +150,7 @@ const MODS_DISABLED_MSG: &str = "mod settings are not enabled for this client";
 const WEB_ACCESS_DISABLED: &str =
     "web search and fetch settings editing is not enabled on this server";
 const WORKSPACE_ROOTS_DISABLED_MSG: &str = "workspace folder editing is not enabled on this server";
+const SANDBOX_DISABLED_MSG: &str = "sandbox editing is not enabled on this server";
 const SCHEDULES_DISABLED_MSG: &str = "scheduled runs are not editable by this client";
 const STORAGE_MOVE_DISABLED: &str = "moving data is not enabled on this server";
 const SHELL_EDITING_MSG: &str = "shell editing is not enabled on this server";
@@ -398,6 +399,15 @@ pub static GRANT_ROUTES: &[GrantRoute] = &[
         GrantField::ProviderEdit,
         WORKSPACE_ROOTS_EDITING_DISABLED,
         WORKSPACE_ROOTS_DISABLED_MSG,
+    ),
+    // boundary.go:141 gates the jail write on providerEdit: widening where a
+    // confined command may write is the same standing grant, and a networked
+    // client must not move it for the machine's owner.
+    gated(
+        "/sandbox",
+        GrantField::ProviderEdit,
+        SANDBOX_EDITING_DISABLED,
+        SANDBOX_DISABLED_MSG,
     ),
     // schedules.go:75 (create) and :100 (resume-all) start unattended spending;
     // the per-schedule resume/renew ride the same check in the handler, a

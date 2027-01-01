@@ -110,6 +110,8 @@ mod tests {
         "/browser-tools",
         "/present-files",
         "/shell",
+        // boundary.go:23-24: the jail pane, gated on the write only.
+        "/sandbox",
         // peers.go:29-33: the messaging pane and the two spool verbs of the runtime
         // that bound a directory, all reached by the `/peers` prefix the shell drives.
         "/peers/settings",

@@ -31,7 +31,6 @@
     "/prompt/refine",
     "/providers/check/model",
     "/remotes/:param/tree",
-    "/sandbox",
     "/side",
     "/side/:param",
     "/side/:param/ask",

@@ -21,7 +21,8 @@ use reasonix_serve::reach::mark_device_reach;
 use reasonix_serve::refuse::{
     BAD_BODY, CHANGED_FILES_SAVE_FAILED, DEFAULT_MODE_EDITING_DISABLED, DEFAULT_MODE_NO_CHOICE,
     FOLD_WORK_SAVE_FAILED, METHOD_NOT_ALLOWED, PLAN_APPROVAL_EDITING_DISABLED,
-    PLAN_APPROVAL_NO_CHOICE, SHELL_EDITING_DISABLED, SHELL_REBUILD_UNAVAILABLE, SHELL_REJECTED,
+    PLAN_APPROVAL_NO_CHOICE, SANDBOX_EDITING_DISABLED, SANDBOX_REJECTED, SANDBOX_UNAVAILABLE,
+    SHELL_EDITING_DISABLED, SHELL_REBUILD_UNAVAILABLE, SHELL_REJECTED,
     SUBAGENT_CLAIMS_EDITING_DISABLED, SUBAGENT_CLAIMS_NO_CHOICE, TURN_NARRATION_SAVE_FAILED,
     WRITE_LEASE_BAD_WAIT, WRITE_LEASE_EDITING_DISABLED, WRITE_LEASE_NO_CHOICE,
 };
@@ -1418,5 +1419,307 @@ async fn the_shell_pane_refuses_a_verb_go_never_registered() {
             "{method} /shell: {json}"
         );
         assert_eq!(json["code"], METHOD_NOT_ALLOWED, "{method} /shell: {json}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /sandbox (Go boundary.go:23-24)
+// ---------------------------------------------------------------------------
+
+/// The GOOS spelling the read names the machine with.
+fn goos() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    }
+}
+
+/// Go `sandboxSettings` (boundary.go:23) answers the file's jail beside what
+/// this host can run: the declaration, the effective expansion, the platform
+/// word, and the file itself. `shadowedBy` has no Rust counterpart, so the
+/// answer never carries it.
+#[tokio::test]
+async fn the_sandbox_read_answers_the_config_and_the_host_it_runs_on() {
+    let host = surface(
+        "sandbox-read",
+        "[sandbox]\nnetwork = true\nallow_write = [\"D:\\\\sandboxed\"]\n\n[tools]\nprotect_changed_files = false\n",
+        HostGrants::NONE,
+    );
+    let (status, json) = call(&host.app, Method::GET, "/sandbox", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["network"], true, "{json}");
+    assert_eq!(
+        json["allowWrite"],
+        serde_json::json!(["D:\\sandboxed"]),
+        "{json}"
+    );
+    assert_eq!(json["protectChangedFiles"], false, "{json}");
+    assert_eq!(json["platform"], goos(), "{json}");
+    assert_eq!(
+        json["path"],
+        host.config.to_string_lossy().as_ref(),
+        "{json}"
+    );
+    // An empty word is the platform default in force, not "off": Windows reads
+    // the integrity flag (off until it is set), elsewhere unset enforces.
+    let (bash, effective) = if cfg!(windows) {
+        ("off", "off")
+    } else {
+        ("", "enforce")
+    };
+    assert_eq!(json["bash"], bash, "{json}");
+    assert_eq!(json["effectiveBash"], effective, "{json}");
+    assert!(
+        json["effectiveWriteRoots"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .any(|root| root == "D:\\sandboxed"),
+        "the confiner's roots carry the configured allow_write: {json}"
+    );
+    // Unavailable hosts say why, in code the reader can phrase.
+    let available = json["available"].as_bool().expect("a boolean");
+    assert_eq!(!available, json.get("whyCode").is_some(), "{json}");
+    assert_eq!(!available, json.get("why").is_some(), "{json}");
+    assert!(
+        json.get("shadowedBy").is_none(),
+        "no project-layer comparison exists in this build: {json}"
+    );
+}
+
+/// Go `saveSandboxSettings` (boundary.go:126-161) persists the jail and answers
+/// the fresh read; this build has no in-place rebuild, so the running session
+/// keeps the boundary it was built with and the next launch binds this one.
+#[tokio::test]
+async fn a_sandbox_write_lands_in_the_user_file_and_answers_the_fresh_read() {
+    let host = surface("sandbox-write", "", HostGrants::NONE.allow_provider_edit());
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/sandbox",
+        r#"{"bash":"off","network":true,"workspaceRoot":"","allowWrite":[],"protectChangedFiles":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["bash"], "off", "{json}");
+    assert_eq!(json["network"], true, "{json}");
+    assert_eq!(json["protectChangedFiles"], true, "{json}");
+    // bash and [tools] are the sandbox keys the user render carries today
+    // (render_scope.rs); network=true is the built-in default, so the file
+    // omits it and the fresh read answers the asked value either way.
+    let file = written(&host.config);
+    assert!(
+        file.contains("bash = \"off\"") && file.contains("protect_changed_files = true"),
+        "the write did not reach the file: {file}"
+    );
+    let (status, reread) = call(&host.app, Method::GET, "/sandbox", "", false).await;
+    assert_eq!(status, StatusCode::OK, "{reread}");
+    assert_eq!(reread["network"], true, "{reread}");
+    assert_eq!(reread["protectChangedFiles"], true, "{reread}");
+}
+
+/// Go's word table (control/boundary.go:240-247) is the whole bash validation,
+/// and a word outside it is the caller's mistake: 400 with the family's own
+/// code, the file untouched.
+#[tokio::test]
+async fn a_sandbox_body_naming_an_unknown_bash_word_is_refused_and_writes_nothing() {
+    let host = surface(
+        "sandbox-bad-word",
+        "[sandbox]\nnetwork = true\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let before = written(&host.config);
+    // Go trims and lowercases before the table (control/boundary.go:240), so
+    // " ENFORCE " is the known word enforce, never a rejection.
+    for word in ["jail", "Enforced", "unconfined"] {
+        let (status, json) = call(
+            &host.app,
+            Method::POST,
+            "/sandbox",
+            &format!(r#"{{"bash":"{word}"}}"#),
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{word:?}: {json}");
+        assert_eq!(json["code"], SANDBOX_REJECTED, "{word:?}: {json}");
+        assert_eq!(written(&host.config), before, "{word:?} wrote the file");
+    }
+}
+
+/// Go's availability refusal (control/boundary.go:248-252) fires only where
+/// nothing is on file: a host with no backend that is asked for enforce gets the
+/// conflict, with the remediation behind the host's own code. This build offers
+/// no Windows backend, so the arm is deterministic there; elsewhere it needs a
+/// host that genuinely cannot confine.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_host_without_a_backend_refuses_a_new_enforce_word() {
+    let host = surface(
+        "sandbox-unavailable",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/sandbox",
+        r#"{"bash":"enforce"}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], SANDBOX_UNAVAILABLE, "{json}");
+    assert!(
+        json["error"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("bash sandbox requested but unavailable on this host"),
+        "{json}"
+    );
+    assert_eq!(written(&host.config), "", "a refused save wrote the file");
+}
+
+/// A file already holding enforce keeps saving its other fields, and bash
+/// itself stays refused at run time either way (control/boundary.go:248-252).
+#[tokio::test]
+async fn an_enforce_word_already_on_file_saves_without_the_availability_refusal() {
+    let host = surface(
+        "sandbox-enforce-saved",
+        "[sandbox]\nbash = \"enforce\"\n",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/sandbox",
+        r#"{"bash":"enforce","network":false,"protectChangedFiles":true}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    // The gate reads the word on file (control/boundary.go:248), so a saved
+    // enforce saves without the availability refusal.
+    let file = written(&host.config);
+    assert!(
+        file.contains("bash = \"enforce\"") && file.contains("protect_changed_files = true"),
+        "{file}"
+    );
+    // windows_integrity cannot reach the user file yet: the user render's
+    // [sandbox] section is bash-only, so on Windows the fresh mode reads off
+    // until that render ports; elsewhere bash itself is the mode.
+    let bash = if cfg!(windows) { "off" } else { "enforce" };
+    assert_eq!(json["bash"], bash, "{json}");
+}
+
+/// A new absolute allow entry is a standing write grant, judged where Go judges
+/// it (control/boundary.go:257-267): the home folder is too broad, and the
+/// refusal carries Go's own code with the folder sentence.
+#[tokio::test]
+async fn a_sandbox_write_refuses_a_write_grant_on_the_home_folder() {
+    let host = surface(
+        "sandbox-too-broad",
+        "",
+        HostGrants::NONE.allow_provider_edit(),
+    );
+    let home = host
+        ._scratch
+        .path()
+        .join("home")
+        .to_string_lossy()
+        .into_owned();
+    let body = format!(r#"{{"allowWrite":["{}"]}}"#, home.replace('\\', "\\\\"));
+    let (status, json) = call(&host.app, Method::POST, "/sandbox", &body, false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], "workspace_roots.too_broad", "{json}");
+    assert_eq!(json["error"], "this folder cannot be granted write access");
+    assert_eq!(written(&host.config), "", "a refused save wrote the file");
+}
+
+/// The same grant gate the other `[tools]` writes ride (boundary.go:141): a
+/// paired device holds none of it, and the runtime-prefixed twin dispatches
+/// into the same gate.
+#[tokio::test]
+async fn a_paired_device_cannot_widen_the_jail() {
+    let host = surface("sandbox-grant", "", HostGrants::NONE.allow_provider_edit());
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/sandbox",
+        r#"{"bash":"off"}"#,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], SANDBOX_EDITING_DISABLED, "{json}");
+    assert!(
+        json.get("params").is_none(),
+        "Go sends no params at a grant site: {json}"
+    );
+    let (prefixed, _) = call(
+        &host.app,
+        Method::POST,
+        "/rt/r1/sandbox",
+        r#"{"bash":"off"}"#,
+        true,
+    )
+    .await;
+    assert_eq!(prefixed, StatusCode::FORBIDDEN);
+}
+
+/// Fail-closed is not device-only: the same body from the window on a host that
+/// granted nothing is refused too.
+#[tokio::test]
+async fn an_ungranted_host_refuses_its_own_sandbox_write() {
+    let host = surface("sandbox-ungranted-host", "", HostGrants::default());
+    let (status, json) = call(
+        &host.app,
+        Method::POST,
+        "/sandbox",
+        r#"{"bash":"off"}"#,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    assert_eq!(json["code"], SANDBOX_EDITING_DISABLED, "{json}");
+}
+
+/// Go caps this body at 32KiB (boundary.go:137): the whole jail in one write,
+/// so a wider body is a mistake, not a setting.
+#[tokio::test]
+async fn the_sandbox_body_is_bounded_where_go_bounds_it() {
+    let host = surface("sandbox-body", "", HostGrants::NONE.allow_provider_edit());
+    let oversized = format!(r#"{{"bash":"off","pad":"{}"}}"#, "x".repeat(32 << 10));
+    let (status, json) = call(&host.app, Method::POST, "/sandbox", &oversized, false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], BAD_BODY);
+
+    let just_under = format!(r#"{{"bash":"off","pad":"{}"}}"#, "x".repeat(1000));
+    let (status, json) = call(&host.app, Method::POST, "/sandbox", &just_under, false).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "1KB of pad is under the cap: {json}"
+    );
+}
+
+/// Go registers two verbs for this pane; a third answers the family's typed 405.
+#[tokio::test]
+async fn the_sandbox_pane_refuses_a_verb_go_never_registered() {
+    let host = surface("sandbox-method", "", HostGrants::NONE);
+    for method in [Method::DELETE, Method::PUT] {
+        let (status, json) = call(&host.app, method.clone(), "/sandbox", "", false).await;
+        assert_eq!(
+            status,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{method} /sandbox: {json}"
+        );
+        assert_eq!(
+            json["code"], METHOD_NOT_ALLOWED,
+            "{method} /sandbox: {json}"
+        );
     }
 }

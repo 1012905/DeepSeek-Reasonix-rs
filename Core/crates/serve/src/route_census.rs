@@ -304,6 +304,13 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/shell",
     },
+    // boundary.go:23-24: the jail pane. The write rides the provider-edit
+    // grant; the read answers what this host can confine, ungated.
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/sandbox",
+    },
     // peers.go:32-33: the messaging pane, mounted with the other user-file panes
     // because the write shape is theirs — one machine file, not this runtime's
     // spool. The two spool verbs below are the runtime's, which is why they are a
@@ -1664,14 +1671,14 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: forty-five families, two hundred
-        // eighty mounted templates, each number the sum of the vec below.
+        // eighty-one mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("auto_archive", 1),
                 ("backups", 1),
-                ("boundary", 11),
+                ("boundary", 12),
                 ("browser", 3),
                 ("commands", 13),
                 ("events", 2),
