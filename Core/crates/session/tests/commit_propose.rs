@@ -10,12 +10,23 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+use reasonix_agent::approval::Policy;
 use reasonix_agent::cancel::CancelToken;
 use reasonix_agent::commitmsg::{CommitDrafter, DraftFailure, DraftInput};
+use reasonix_agent::config::AgentConfig;
+use reasonix_agent::sink::Sink;
+use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::memory_recall::MemoryRecallAudit;
 use reasonix_core::filepath;
 use reasonix_platform::git::git_available;
+use reasonix_provider::error::ProviderError;
+use reasonix_provider::port::{Chunk, ChunkType, Provider, ProviderStream};
+use reasonix_provider::request::ChatCompletionRequest;
+use reasonix_provider::usage::Usage;
 use reasonix_session::commitdraft::{CommitProposal, ProposeError, draft_input, propose};
 use reasonix_session::git_reads::WorkspaceGit;
+use reasonix_session::turns::{TurnController, TurnControllerParts};
+use reasonix_tools::Registry;
 
 /// Records what the controller handed the drafter and answers on script.
 struct Stub {
@@ -420,4 +431,144 @@ fn an_absent_draft_failure_is_omitted_never_empty() {
             "an undrafted message is present and empty, unlike a failure reason"
         );
     }
+}
+
+/// The bounded call's scripted endpoint: it records the tool count of the one
+/// request the draft makes and answers with the scripted stream.
+struct Scripted {
+    items: Vec<Result<Chunk, ProviderError>>,
+    seen: Mutex<Vec<usize>>,
+}
+
+impl Scripted {
+    fn text(items: Vec<Result<Chunk, ProviderError>>) -> Arc<Self> {
+        Arc::new(Self {
+            items,
+            seen: Mutex::new(Vec::new()),
+        })
+    }
+    fn tools(&self) -> Vec<usize> {
+        std::mem::take(&mut *self.seen.lock().expect("scripted lock"))
+    }
+}
+
+impl Provider for Scripted {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+
+    fn stream<'a>(
+        &'a self,
+        req: &'a ChatCompletionRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<Box<dyn ProviderStream>, ProviderError>> + Send + 'a>>
+    {
+        self.seen
+            .lock()
+            .expect("scripted lock")
+            .push(req.tools.len());
+        let items = self.items.clone();
+        Box::pin(async move { Ok(Box::new(Items { items }) as Box<dyn ProviderStream>) })
+    }
+}
+
+struct Items {
+    items: Vec<Result<Chunk, ProviderError>>,
+}
+
+impl ProviderStream for Items {
+    fn next(
+        &mut self,
+    ) -> Pin<Box<dyn Future<Output = Option<Result<Chunk, ProviderError>>> + Send + '_>> {
+        let next = (!self.items.is_empty()).then(|| self.items.remove(0));
+        Box::pin(async move { next })
+    }
+}
+
+fn text_chunk(text: &str) -> Result<Chunk, ProviderError> {
+    Ok(Chunk {
+        r#type: ChunkType::Text,
+        text: text.to_owned(),
+        ..Default::default()
+    })
+}
+
+fn usage_chunk(finish_reason: &str) -> Result<Chunk, ProviderError> {
+    Ok(Chunk {
+        r#type: ChunkType::Usage,
+        usage: Some(Usage {
+            prompt_tokens: 120,
+            completion_tokens: 8,
+            total_tokens: 128,
+            finish_reason: finish_reason.to_owned(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+}
+
+/// Records what the runtime's sink received.
+#[derive(Default)]
+struct Recorder {
+    events: Mutex<Vec<Event>>,
+}
+
+impl Recorder {
+    fn events(&self) -> Vec<Event> {
+        self.events.lock().expect("recorder lock").clone()
+    }
+}
+
+impl Sink for Recorder {
+    fn emit(&self, event: Event) {
+        self.events.lock().expect("recorder lock").push(event);
+    }
+
+    fn record_memory_recall(&self, _audit: MemoryRecallAudit) {}
+}
+
+/// The runtime a frontend opens drafts proposals through the same bounded call
+/// the mount serves: `TurnController::new` binds the session's own provider and
+/// sink (Go `side_models.go` `commitMessenger`), so a proposal carries the
+/// model's message and the call bills the caller's `commit-message` source.
+#[tokio::test]
+async fn a_runtime_built_with_a_model_answers_a_drafted_proposal_and_bills_the_call() {
+    if !git_available() {
+        eprintln!("skipping: git is not installed");
+        return;
+    }
+    let dir = staged_workspace("note.txt", "one line\n");
+    let provider = Scripted::text(vec![
+        text_chunk("feat(session): add a note"),
+        usage_chunk("stop"),
+    ]);
+    let recorder = Arc::new(Recorder::default());
+    let ctrl = TurnController::new(TurnControllerParts {
+        config: AgentConfig {
+            model_ref: "relay/m".to_owned(),
+            system_prompt: "test kernel".to_owned(),
+            ..AgentConfig::default()
+        },
+        provider: provider.clone(),
+        registry: Arc::new(Registry::new()),
+        sink: recorder.clone(),
+        workspace_root: dir.path().to_string_lossy().into_owned(),
+        session_dir: String::new(),
+        label: "m".to_owned(),
+        approval: None,
+        policy: Policy::default(),
+        memory: None,
+    });
+    let proposal = ctrl.propose_commit("", None).await.expect("a proposal");
+    assert_eq!(proposal.message, "feat(session): add a note");
+    assert_eq!(proposal.draft_failure, None);
+    assert_eq!(
+        provider.tools(),
+        vec![0],
+        "the bounded call carries no tools"
+    );
+    let events = recorder.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    let usage = events[0].usage.as_ref().expect("the usage frame");
+    assert_eq!(usage.source, "commit-message");
+    assert_eq!(events[0].model_ref, "relay/m");
 }
