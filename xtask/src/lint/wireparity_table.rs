@@ -3584,8 +3584,8 @@ pub(crate) const PENDING: &[PendingRow] = &[
     // tail: port
     // tail: provider
     // `/provider-setup` carries these bytes; `provider_setup.rs:31` is a stateless
-    // read (:139) with no held snapshot and no post-save activation, so neither the
-    // lock-failure `error` nor `activationPending` has any state to project from.
+    // read (:139) with no held snapshot and no post-save activation, so the
+    // lock-failure `error` has no state to project from.
     PendingRow {
         go_file: "internal/frontend/serve/provider_setup.go",
         go_type: "providerSetupState",

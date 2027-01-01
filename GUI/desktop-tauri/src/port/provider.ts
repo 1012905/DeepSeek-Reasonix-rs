@@ -372,5 +372,4 @@ export interface ProviderSetup {
   modelRef?: string;
   keyEnv?: string;
   error?: string;
-  activationPending?: boolean;
 }
