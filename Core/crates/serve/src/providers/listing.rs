@@ -286,9 +286,10 @@ mod tests {
         let card = reasonix_config::pricing::deep_seek_official_prices_for_currency("USD")
             .remove(reasonix_config::pricing::DEEPSEEK_PRO_MODEL)
             .expect("the vendor table prices the pro model");
-        official
-            .prices
-            .insert(reasonix_config::pricing::DEEPSEEK_PRO_MODEL.to_owned(), card);
+        official.prices.insert(
+            reasonix_config::pricing::DEEPSEEK_PRO_MODEL.to_owned(),
+            card,
+        );
         let json = serde_json::to_value(view(&official, "deepseek", true)).expect("serializes");
         assert_eq!(json["officialPricing"], true, "{json}");
         assert_eq!(
