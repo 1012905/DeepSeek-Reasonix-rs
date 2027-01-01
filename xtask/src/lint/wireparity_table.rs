@@ -1437,6 +1437,34 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/providers/protocols"),
     },
+    // One model's own price rides the provider list (GET /providers,
+    // `ProviderView.modelPrices`); `official` is judged per model against the
+    // vendor's table by `is_known_official_pricing`, never from the entry alone.
+    ReadyPair {
+        go_file: "internal/frontend/serve/provider_model_prices.go",
+        go_type: "modelPriceView",
+        ts_file: PROVIDER,
+        ts_type: "ModelRate",
+        rust_file: "Core/crates/serve/src/providers/listing.rs",
+        rust_type: "ModelPriceView",
+        reason: "one model's price per million tokens under the provider list (GET /providers), official judged against the vendor's table",
+        fields: None,
+        emitter: route("/providers"),
+    },
+    // One model's declared effort vocabulary rides the same list; `official`
+    // names an inherited ladder's vendor contract, which this kernel does not
+    // produce, so the declared map never sends it.
+    ReadyPair {
+        go_file: "internal/frontend/serve/provider_model_effort.go",
+        go_type: "modelEffortView",
+        ts_file: PROVIDER,
+        ts_type: "ModelEffort",
+        rust_file: "Core/crates/serve/src/providers/listing.rs",
+        rust_type: "ModelEffortView",
+        reason: "one model's declared effort vocabulary under the provider list (GET /providers)",
+        fields: None,
+        emitter: route("/providers"),
+    },
     ReadyPair {
         go_file: "internal/ext/theme/theme.go",
         go_type: "Background",
@@ -3555,24 +3583,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
     },
     // tail: port
     // tail: provider
-    // `providers/listing.rs:92 ModelPriceView` sends every name here but
-    // `official`, which no kernel struct declares as a wire name, so no declared
-    // subset can cover this pair.
-    PendingRow {
-        go_file: "internal/frontend/serve/provider_model_prices.go",
-        go_type: "modelPriceView",
-        ts_file: PROVIDER,
-        ts_type: "ModelRate",
-    },
-    // `providers/listing.rs:76 ModelEffortView` sends `supportedEfforts` and
-    // `defaultEffort` only; `official` is a wire name no kernel struct declares,
-    // so no declared subset can cover this pair.
-    PendingRow {
-        go_file: "internal/frontend/serve/provider_model_effort.go",
-        go_type: "modelEffortView",
-        ts_file: PROVIDER,
-        ts_type: "ModelEffort",
-    },
     // `/provider-setup` carries these bytes; `provider_setup.rs:31` is a stateless
     // read (:139) with no held snapshot and no post-save activation, so neither the
     // lock-failure `error` nor `activationPending` has any state to project from.
