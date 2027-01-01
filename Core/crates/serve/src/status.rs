@@ -19,7 +19,7 @@ use axum::routing::get;
 use reasonix_agent::approval::PendingPrompts;
 use reasonix_contract::eventwire::approval::Approval;
 use reasonix_contract::eventwire::ask::AskQuestion;
-use reasonix_contract::pricing::CostQuote;
+use reasonix_contract::pricing::{CostQuote, Money};
 use reasonix_session::controller::{BroadcasterHandle, Controller};
 use reasonix_session::fanout::SessionUsageState;
 use reasonix_session::goal::GoalState;
@@ -349,6 +349,7 @@ fn usage_view(state: &SessionUsageState) -> SessionUsage {
             cache_miss: c.cache_miss_tokens,
             cache_unknown: c.cache_unknown_tokens,
         }),
+        original_totals: state.cost_quote.original_totals.clone(),
     };
     for row in &state.sources {
         view.requests += row.requests;
@@ -438,6 +439,9 @@ pub struct SessionUsage {
     sources: Vec<SourceUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cold_start: Option<ColdStartUsage>,
+    // ACP-016 buckets: present only where the session's originals span currencies.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    original_totals: Vec<Money>,
 }
 
 /// Go `SourceUsage` (session_usage.go:12): one usage source's spend since the
