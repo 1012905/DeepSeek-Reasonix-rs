@@ -126,6 +126,11 @@ pub const DOCUMENT_LAUNCH_FAILED: &str = "document.launch_failed";
 pub const WORKSPACE_ROOTS_PATH_REQUIRED: &str = "workspace_roots.path_required";
 pub const WORKSPACE_ROOTS_BUSY: &str = "workspace_roots.busy";
 pub const WORKSPACE_ROOTS_REBUILD_UNAVAILABLE: &str = "workspace_roots.rebuild_unavailable";
+/// The sandbox pane (boundary.go:141 grant gate over control/boundary.go):
+/// the write's grant code, the validation word, and the host-cannot-run conflict.
+pub const SANDBOX_EDITING_DISABLED: &str = "sandbox.editing_disabled";
+pub const SANDBOX_REJECTED: &str = "sandbox.rejected";
+pub const SANDBOX_UNAVAILABLE: &str = "sandbox.unavailable";
 /// The schedules family (serve/schedules.go `refuseSchedule` :138-165 plus the
 /// creation gate :87): the board machine's causes, each with its own identity.
 pub const SCHEDULE_NOT_FOUND: &str = "schedule.not_found";

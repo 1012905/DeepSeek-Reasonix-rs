@@ -110,6 +110,8 @@ mod tests {
         "/browser-tools",
         "/present-files",
         "/shell",
+        // boundary.go:23-24: the jail pane, gated on the write only.
+        "/sandbox",
         // peers.go:29-33: the messaging pane and the two spool verbs of the runtime
         // that bound a directory, all reached by the `/peers` prefix the shell drives.
         "/peers/settings",
@@ -135,6 +137,9 @@ mod tests {
         "/host/capabilities",
         "/host/pick-folder",
         "/web-access-settings",
+        // web_access_settings.go:15: the pane's live probe of the saved
+        // SearXNG address.
+        "/web-access-settings/probe",
         // The machine-config settings panes (persona_settings.go and the four
         // sibling handlers, changed_settings.go, tool_settings.go,
         // config_file.go, settings.go:121): persona rides the runtime mux
@@ -169,6 +174,8 @@ mod tests {
         "/providers/remove",
         "/providers/display-name",
         "/providers/check",
+        // The one-model billable check the add flow's turn probe drives.
+        "/providers/check/model",
         "/providers/health",
         "/providers/health/settings",
         // The shell's log folder and its crash files (studio_logs.go).

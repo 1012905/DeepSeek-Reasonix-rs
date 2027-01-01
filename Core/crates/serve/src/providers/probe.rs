@@ -39,8 +39,9 @@ use reasonix_config::{ProviderEntry, is_likely_chat_model};
 use crate::refuse::{Reason, decode_body, refuse_response};
 use crate::router::{RouterState, write_json};
 
-/// Overall probe budget (Go `providerProbeTimeout`, providers.go:55).
-const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Overall probe budget (Go `providerProbeTimeout`, providers.go:55). Shared
+/// with the model check's remote arm, which is the same dial class.
+pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Per-listing-request budget inside that overall window.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Response body bound for a model listing (Go `fetchModelsMaxBody`, fetch_models.go:33).

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use reasonix_config::Config;
 use reasonix_config::MutatorError;
 use reasonix_config::RootEnv;
+use reasonix_config::SaveError;
 use reasonix_config::delta::PartialPeers;
 use reasonix_config::root_load::{LoadForRootOptions, load_for_root};
 use reasonix_platform::folder_picker::{self, FolderPickerError, Picked};
@@ -97,6 +98,10 @@ pub(crate) fn boundary_routes() -> Router<RouterState> {
         .route(
             "/shell",
             get(read_shell).post(save_shell).fallback(wrong_method),
+        )
+        .route(
+            "/sandbox",
+            get(read_sandbox).post(save_sandbox).fallback(wrong_method),
         )
         .route(
             "/browser-tools",
@@ -859,6 +864,267 @@ async fn save_shell(State(state): State<RouterState>, request: Request) -> Respo
             "the interpreter was saved; it binds the next time this machine's runtime is assembled",
         ),
     )
+}
+
+// ---------------------------------------------------------------------------
+// /sandbox (Go boundary.go:23-24, control/boundary.go:200-275)
+// ---------------------------------------------------------------------------
+
+/// Go `control.SandboxSettings` on the wire (control/boundary.go:63-91). The
+/// `shadowedBy` half needs the project-layer comparison Go reads through
+/// `shadowingConfig`, which has no Rust counterpart (the permissions pane's
+/// ruling), so the view answers the file it writes and nothing about a layer
+/// that outranks it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SandboxView {
+    bash: String,
+    network: bool,
+    workspace_root: String,
+    allow_write: Vec<String>,
+    protect_changed_files: bool,
+    effective_write_roots: Vec<String>,
+    effective_bash: String,
+    available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    why_code: Option<String>,
+    platform: String,
+    path: String,
+}
+
+/// One availability read (Go `sandbox.AvailableFor`, sandbox.go:192, read
+/// through the per-OS dispatch `safety::sandbox::default_engine` mirrors): the
+/// GET's `why`, the code the reader says it in, and the bare remediation the
+/// save's conflict names.
+struct SandboxAvailability {
+    available: bool,
+    why: Option<String>,
+    why_code: Option<String>,
+    remediation: String,
+}
+
+fn unavailable(remediation: &str, code: &'static str) -> SandboxAvailability {
+    SandboxAvailability {
+        available: false,
+        why: Some(format!(
+            "{}{}",
+            reasonix_safety::sandbox::UNAVAILABLE_PREFIX,
+            remediation
+        )),
+        why_code: Some(code.to_owned()),
+        remediation: remediation.to_owned(),
+    }
+}
+
+/// Linux proves bubblewrap for this spec, macOS sandbox-exec, and a host with
+/// neither backend answers the generic message with its platform's own code
+/// (sandbox.go:202-216).
+fn sandbox_availability(network: bool) -> SandboxAvailability {
+    let spec = reasonix_safety::sandbox::Spec {
+        mode: reasonix_safety::sandbox::MODE_ENFORCE.to_owned(),
+        network,
+        ..Default::default()
+    };
+    if cfg!(target_os = "linux") {
+        match reasonix_safety::sandbox::bwrap::BwrapSandbox::new().availability(&spec) {
+            Ok(_) => SandboxAvailability {
+                available: true,
+                why: None,
+                why_code: None,
+                remediation: String::new(),
+            },
+            Err(fault) => unavailable(fault.remediation(), fault.code()),
+        }
+    } else if cfg!(target_os = "macos") {
+        match reasonix_safety::sandbox::seatbelt::SeatbeltSandbox::new().availability() {
+            Ok(_) => SandboxAvailability {
+                available: true,
+                why: None,
+                why_code: None,
+                remediation: String::new(),
+            },
+            Err(fault) => unavailable(fault.remediation(), fault.code()),
+        }
+    } else {
+        unavailable(
+            "Set [sandbox] bash = \"off\" in config.toml / Settings -> Sandbox to run shell \
+             commands unconfined on this platform.",
+            reasonix_tools::builtin::bash_tool::default_unavailable_code(std::env::consts::OS),
+        )
+    }
+}
+
+/// Go `Controller.SandboxSettings` (control/boundary.go:200-227). The hub face
+/// has no workspace root to merge a project layer over, so the effective half
+/// answers Go's own degraded branch (control/boundary.go:218-221): the user
+/// config alone, with Go's cwd fallback behind an unset root.
+fn sandbox_view(config: &Config, binding: &RootEnv, path: &Path) -> SandboxView {
+    let bash = if cfg!(windows) {
+        // Windows takes windows_integrity, which the mode already reflects.
+        config.sandbox.bash_mode().to_owned()
+    } else {
+        config.sandbox.bash.trim().to_owned()
+    };
+    let availability = sandbox_availability(config.sandbox.network);
+    SandboxView {
+        bash,
+        network: config.sandbox.network,
+        workspace_root: config.sandbox.workspace_root.trim().to_owned(),
+        allow_write: config.sandbox.allow_write.clone(),
+        protect_changed_files: config.tools.changed_files_protected(),
+        effective_write_roots: reasonix_config::workspace_roots::session_write_roots(
+            config, binding, "",
+        ),
+        effective_bash: config.sandbox.bash_mode().to_owned(),
+        available: availability.available,
+        why: availability.why,
+        why_code: availability.why_code,
+        platform: reasonix_platform::probe::os_name(std::env::consts::OS, std::env::consts::ARCH)
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        path: path.to_string_lossy().into_owned(),
+    }
+}
+
+/// Go `sandboxSettings` (boundary.go:23): the read carries no grant — the pane
+/// draws a jail it cannot change.
+async fn read_sandbox(State(state): State<RouterState>) -> Response {
+    let (path, binding) = state.appearance.config_target();
+    write_json(&sandbox_view(&Config::load_for_edit(path), binding, path))
+}
+
+/// Go's cap on this body (`boundary.go:137`): the whole jail in one write.
+const SANDBOX_BODY_LIMIT: usize = 32 << 10;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SandboxBody {
+    #[serde(default)]
+    bash: String,
+    #[serde(default)]
+    network: bool,
+    #[serde(default)]
+    workspace_root: String,
+    #[serde(default)]
+    allow_write: Vec<String>,
+    #[serde(default)]
+    protect_changed_files: bool,
+}
+
+/// Go `saveSandboxSettings` (boundary.go:126-161) over
+/// `control.SaveSandboxSettings` (control/boundary.go:231-274): the grant rides
+/// the table, the file is the state, and the answer is the fresh read — this
+/// build has no in-place rebuild, so a live session keeps the boundary it was
+/// built with until it is replaced (the persist-only ruling).
+async fn save_sandbox(State(state): State<RouterState>, request: Request) -> Response {
+    let body: SandboxBody = match read_lenient_bounded(request, SANDBOX_BODY_LIMIT).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let (path, binding) = state.appearance.config_target();
+    let _guard = state.appearance.write_lock();
+    let mut config = Config::load_for_edit(path);
+    let bash = body.bash.trim().to_lowercase();
+    if !matches!(bash.as_str(), "" | "enforce" | "off") {
+        return refuse_response(
+            StatusCode::BAD_REQUEST,
+            &Reason::new(
+                refuse::SANDBOX_REJECTED,
+                format!("sandbox bash {:?}: must be enforce|off", body.bash),
+            ),
+        );
+    }
+    // Only asking for the jail is refused where there is none: a file already
+    // holding enforce keeps saving its other fields, and bash itself stays
+    // refused at run time either way (control/boundary.go:248-252).
+    if bash == "enforce" && config.sandbox.bash.trim() != "enforce" {
+        let availability = sandbox_availability(true);
+        if !availability.available {
+            return refuse_response(
+                StatusCode::CONFLICT,
+                &Reason::new(
+                    refuse::SANDBOX_UNAVAILABLE,
+                    format!(
+                        "{}: {}",
+                        "bash sandbox requested but unavailable on this host",
+                        availability.remediation
+                    ),
+                ),
+            );
+        }
+    }
+    // A new absolute entry is a standing write grant on this machine, so it is
+    // judged before anything lands (control/boundary.go:257-267).
+    for entry in &body.allow_write {
+        let trimmed = entry.trim();
+        if config
+            .sandbox
+            .allow_write
+            .iter()
+            .any(|saved| saved == trimmed)
+        {
+            continue;
+        }
+        let expanded = reasonix_config::expand_vars(trimmed);
+        if !std::path::Path::new(&expanded).is_absolute() {
+            continue;
+        }
+        if let Some(refusal) =
+            reasonix_config::workspace_roots::folder_grant_refusal(binding, &expanded)
+        {
+            return refuse_response(
+                StatusCode::BAD_REQUEST,
+                &Reason::new(
+                    refusal.as_str(),
+                    "this folder cannot be granted write access",
+                ),
+            );
+        }
+    }
+    let windows_integrity = cfg!(windows).then(|| bash == "enforce");
+    let delta = reasonix_config::delta::LayerDelta {
+        sandbox: Some(reasonix_config::delta::PartialSandbox {
+            bash: Some(bash),
+            network: Some(body.network),
+            workspace_root: Some(body.workspace_root.trim().to_owned()),
+            allow_write: Some(
+                body.allow_write
+                    .iter()
+                    .map(|entry| entry.trim().to_owned())
+                    .collect(),
+            ),
+            windows_integrity,
+            ..Default::default()
+        }),
+        tools: Some(reasonix_config::delta::PartialTools {
+            protect_changed_files: Some(body.protect_changed_files),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    delta.apply(&mut config, false);
+    if let Err(error) = config.save_to_in(binding, path) {
+        return match error {
+            // fail.go:139-141: a source that does not parse is its own conflict.
+            SaveError::LoadedFromUnparsed { path, message } => refuse_response(
+                StatusCode::CONFLICT,
+                &Reason::unparsed_config(&path, &message),
+            ),
+            // Go's saveFailed call here names 400 (boundary.go:155): a config
+            // write this handler reached is the caller's pane to retry, and the
+            // detail carries the cause.
+            other => refuse_response(
+                StatusCode::BAD_REQUEST,
+                &Reason::new(refuse::SANDBOX_REJECTED, other.to_string())
+                    .with_param("detail", other.to_string()),
+            ),
+        };
+    }
+    write_json(&sandbox_view(&Config::load_for_edit(path), binding, path))
 }
 
 // ---------------------------------------------------------------------------

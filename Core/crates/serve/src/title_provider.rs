@@ -104,11 +104,11 @@ fn rate_card(price: &Option<reasonix_config::provider::Pricing>) -> Option<RateC
     })
 }
 
-/// The address the title call is dialed through (Go
+/// The address a call is dialed through (Go
 /// `boot.NewProviderWithProxy`). The config-side decision and the
 /// provider-side endpoint type meet here because no crate below the frontends
 /// is allowed to reach both `reasonix-config` and `reasonix-provider`.
-fn proxy_endpoint(
+pub(crate) fn proxy_endpoint(
     config: &Config,
     base_url: &str,
 ) -> Result<Option<reasonix_provider::ProxyEndpoint>, String> {

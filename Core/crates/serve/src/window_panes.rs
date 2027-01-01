@@ -16,9 +16,10 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 
+use reasonix_agent::web::SearxngProbe;
 use reasonix_config::mutator::bounds;
 use reasonix_config::notifications::{NotificationsSection, PhoneNotificationsSection};
 use reasonix_config::web_access::{
@@ -91,12 +92,17 @@ pub(crate) fn runtime_window_routes() -> Router<RouterState> {
 /// The web-access pane (Go `registerWebAccessRoutes`
 /// `web_access_settings.go:14-16`), which rides the machine-settings mux.
 pub(crate) fn web_access_routes() -> Router<RouterState> {
-    Router::new().route(
-        "/web-access-settings",
-        get(read_web_access)
-            .post(save_web_access)
-            .fallback(wrong_method),
-    )
+    Router::new()
+        .route(
+            "/web-access-settings",
+            get(read_web_access)
+                .post(save_web_access)
+                .fallback(wrong_method),
+        )
+        .route(
+            "/web-access-settings/probe",
+            post(probe_searxng).fallback(wrong_method),
+        )
 }
 
 async fn wrong_method() -> Response {
@@ -757,6 +763,28 @@ async fn save_web_access(State(state): State<RouterState>, request: Request) -> 
         Ok(()) => write_json(&web_access_view(&config, &state.credentials_path, path)),
         Err(error) => save_failed_refusal(WEB_ACCESS_SAVE_FAILED, error),
     }
+}
+
+/// Go `probeSearxng` (`web_access_settings.go:51-66`): one test search to the
+/// SearXNG address already saved. The request names no address, so the probe
+/// can only reach what the user saved, and a window saves the field first.
+async fn probe_searxng(State(state): State<RouterState>) -> Response {
+    let (path, _) = state.appearance.config_target();
+    let path = path.to_path_buf();
+    let outcome = tokio::task::spawn_blocking(move || {
+        let config = Config::load_for_edit(&path);
+        reasonix_agent::web::probe_searxng(&config.tools.searxng_url)
+    })
+    .await
+    .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
+    let probe: SearxngProbe = match outcome {
+        Ok(probe) => probe,
+        // The dial itself names why an instance did not answer; only an
+        // address that never validated is a refused request (Go maps
+        // `config.ErrBadSearxngURL` the same way the save arm does).
+        Err(_) => return web_access_refusal(mutator::MutatorError::BadSearxngUrl),
+    };
+    write_json(&probe)
 }
 
 fn web_access_refusal(error: mutator::MutatorError) -> Response {

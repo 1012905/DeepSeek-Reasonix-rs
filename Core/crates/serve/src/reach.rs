@@ -639,6 +639,18 @@ mod tests {
     }
 
     #[test]
+    fn the_sandbox_pane_stays_on_the_kernel_mux() {
+        // Go registers both arms through registerBoundaryRoutes (boundary.go:23,
+        // routes.go:94) and names the path in neither table: the jail the
+        // window writes is the jail a paired device's own commands answer to,
+        // so the pane's grant gate is the only split.
+        assert!(!host_only_route(&Method::GET, "/sandbox"));
+        assert!(!host_only_route(&Method::POST, "/sandbox"));
+        assert!(!window_route(&Method::GET, "/sandbox"));
+        assert!(!window_route(&Method::POST, "/sandbox"));
+    }
+
+    #[test]
     fn the_adjudication_read_stays_on_the_kernel_mux() {
         // Go registers GET /adjudications on the server's own mux
         // (routes.go:25), never on `hostMux`, and leaves it out of

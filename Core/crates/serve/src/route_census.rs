@@ -304,6 +304,13 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/shell",
     },
+    // boundary.go:23-24: the jail pane. The write rides the provider-edit
+    // grant; the read answers what this host can confine, ungated.
+    CensusEntry {
+        family: "boundary",
+        methods: &["GET", "POST"],
+        path: "/sandbox",
+    },
     // peers.go:32-33: the messaging pane, mounted with the other user-file panes
     // because the write shape is theirs — one machine file, not this runtime's
     // spool. The two spool verbs below are the runtime's, which is why they are a
@@ -517,6 +524,11 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         family: "providers",
         methods: &["POST"],
         path: "/providers/check",
+    },
+    CensusEntry {
+        family: "providers",
+        methods: &["POST"],
+        path: "/providers/check/model",
     },
     CensusEntry {
         family: "providers",
@@ -1507,6 +1519,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["GET", "POST"],
         path: "/web-access-settings",
     },
+    // web_access_settings.go:15: the live probe the same pane drives.
+    CensusEntry {
+        family: "machine",
+        methods: &["POST"],
+        path: "/web-access-settings/probe",
+    },
     // per-runtime schedules board (schedules.go:14-23, mounted per-runtime at
     // routes.go:62): ten registrations over nine templates, the board and the
     // creation sharing "/schedules".
@@ -1664,14 +1682,14 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: forty-five families, two hundred
-        // eighty mounted templates, each number the sum of the vec below.
+        // eighty-three mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
             vec![
                 ("auto_archive", 1),
                 ("backups", 1),
-                ("boundary", 11),
+                ("boundary", 12),
                 ("browser", 3),
                 ("commands", 13),
                 ("events", 2),
@@ -1682,7 +1700,7 @@ mod tests {
                 ("hub", 20),
                 ("inbox", 8),
                 ("jobs", 2),
-                ("machine", 9),
+                ("machine", 10),
                 ("market", 2),
                 ("mcp", 12),
                 ("memory", 10),
@@ -1691,7 +1709,7 @@ mod tests {
                 ("permissions", 3),
                 ("plugins", 7),
                 ("presets", 4),
-                ("providers", 11),
+                ("providers", 12),
                 ("readmodels", 9),
                 ("remote", 14),
                 ("roles", 3),

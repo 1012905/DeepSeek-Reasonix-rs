@@ -18,6 +18,7 @@ use reasonix_tools::builtin::conditional::WebSearchProvider;
 use reasonix_tools::builtin::web::WebHost;
 
 pub use fetch::NetHost;
+pub use search::{InvalidSearxngAddress, SearxngProbe, probe_searxng};
 
 /// The live DeepSeek API the launch may bill web calls against (Go
 /// `config.ResolveDeepSeekAPI`): an https origin at the official host with a
