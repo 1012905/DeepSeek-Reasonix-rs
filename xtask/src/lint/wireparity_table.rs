@@ -2931,6 +2931,20 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/status"),
     },
+    // The decisions envelope rides the same status read (GET /status); its
+    // producer is `decisions_of` in status.rs over the controller's pending
+    // prompts, reusing the `AskQuestion` shape for the questions arm.
+    ReadyPair {
+        go_file: "internal/session/control/decisions.go",
+        go_type: "Decision",
+        ts_file: SESSION,
+        ts_type: "Decision",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "Decision",
+        reason: "the waiting decisions envelope under the status read (GET /status), written whether or not any decision waits",
+        fields: None,
+        emitter: route("/status"),
+    },
     // The market browse pair (GET /market/packages, GET /market/packages/{handle}/{name}).
     ReadyPair {
         go_file: "internal/frontend/serve/market.go:44-47",
@@ -3312,15 +3326,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "treeWorkspace",
         ts_file: HUB,
         ts_type: "TreeWorkspace",
-    },
-    // No Rust wire type bears these three names; status answers
-    // `decisions: null` (status.rs:93). Pointing the row at the separate `Ask*`
-    // pair fails on `callId`/`default`/`surface`, which this mirror never reads.
-    PendingRow {
-        go_file: "internal/session/control/decisions.go",
-        go_type: "Decision",
-        ts_file: SESSION,
-        ts_type: "Decision",
     },
     // `providers/listing.rs:19 ProviderView` carries 29 of these 47 names; `mark`,
     // `modelShorts`, `lastCheck`, `inheritedEfforts` and 14 more reach no wire

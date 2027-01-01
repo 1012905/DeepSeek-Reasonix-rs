@@ -16,6 +16,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get;
+use reasonix_agent::approval::PendingPrompts;
+use reasonix_contract::eventwire::approval::Approval;
+use reasonix_contract::eventwire::ask::AskQuestion;
 use reasonix_contract::pricing::CostQuote;
 use reasonix_session::controller::{BroadcasterHandle, Controller};
 use reasonix_session::fanout::SessionUsageState;
@@ -97,7 +100,7 @@ pub struct StatusSnapshot {
     pub cache_miss: i64,
     pub agent_composition: Option<Value>,
     pub goal_runtime: Option<GoalRuntimeView>,
-    pub decisions: Option<Value>,
+    pub decisions: Option<Vec<Decision>>,
     pub plan_phase: Option<String>,
     pub last_usage: Option<Value>,
     pub effort: Option<String>,
@@ -153,7 +156,7 @@ impl StatusSnapshot {
         [
             ("agentComposition", self.agent_composition.clone()),
             ("goalRuntime", self.goal_runtime.as_ref().map(|v| json!(v))),
-            ("decisions", self.decisions.clone()),
+            ("decisions", self.decisions.as_ref().map(|v| json!(v))),
             ("planPhase", self.plan_phase.as_ref().map(|v| json!(v))),
             ("lastUsage", self.last_usage.clone()),
             ("effort", self.effort.as_ref().map(|v| json!(v))),
@@ -251,6 +254,7 @@ fn snapshot_of(
         workspace_root: ctrl.workspace_root(),
         session_path: ctrl.session_path(),
         goal_runtime: goal_runtime_of(ctrl),
+        decisions: Some(decisions_of(&ctrl.pending_prompts())),
         modes: modes_of(&ctrl.model_ref(), config_path),
         session_cost_quote: Some(usage.cost_quote.clone()),
         session_usage: Some(usage_view(&usage)),
@@ -284,6 +288,44 @@ fn modes_of(model_ref: &str, config_path: &Path) -> Option<Vec<ModelModeView>> {
             })
             .collect(),
     )
+}
+
+/// Go `settings.go:229-231` writes the whole waiting set unconditionally: a
+/// frontend seals any prompt this list omits as answered elsewhere, so a kind
+/// left out wedges the run it blocks.
+fn decisions_of(prompts: &PendingPrompts) -> Vec<Decision> {
+    let mut out: Vec<Decision> = prompts
+        .approvals
+        .iter()
+        .map(|approval| Decision {
+            id: approval.id.clone(),
+            kind: decision_kind(approval),
+            questions: Vec::new(),
+        })
+        .collect();
+    out.extend(prompts.asks.iter().map(|ask| Decision {
+        id: ask.id.clone(),
+        kind: "ask",
+        questions: ask.questions.clone(),
+    }));
+    // Go sorts the projection by id (decisions.go:104-108): a list that
+    // reshuffles per poll makes a frontend rebuild cards that never changed.
+    out.sort_by(|left, right| left.id.cmp(&right.id));
+    out
+}
+
+/// Go `approvalDecisionKind` (decisions.go:93-101): the entry's shape names
+/// the call that settles it — the recovery payload is what only
+/// ResolveRecovery answers, the plan gate is the one tool name the kernel
+/// issues for itself.
+fn decision_kind(approval: &Approval) -> &'static str {
+    if approval.recovery.is_some() {
+        return "recovery_approval";
+    }
+    if approval.tool == "exit_plan_mode" {
+        return "plan_approval";
+    }
+    "tool_approval"
 }
 
 /// Projects the handle's usage state into the wire views (Go
@@ -441,6 +483,17 @@ pub struct ModelModeView {
     hint_key: String,
     costlier: bool,
     active: bool,
+}
+
+/// Go `Decision` (decisions.go:35): one thing waiting on the user, named by
+/// the id its owner issued. The questions are the ask frame's own type — one
+/// renderer, not two — under the envelope's omitempty.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Decision {
+    id: String,
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    questions: Vec<AskQuestion>,
 }
 
 /// Go `jobs.View` in the names `port/session.ts`'s `JobEntry` reads: the four
@@ -602,7 +655,7 @@ mod tests {
         let snap = StatusSnapshot {
             plan_phase: Some("executing".to_owned()),
             vision: Some(false),
-            decisions: Some(Value::Null),
+            last_usage: Some(Value::Null),
             ..StatusSnapshot::default()
         };
         let body = snap.body();
@@ -613,7 +666,7 @@ mod tests {
             "a declared false is an answer, not an absence"
         );
         assert!(
-            body["decisions"].is_null() && body.contains_key("decisions"),
+            body["lastUsage"].is_null() && body.contains_key("lastUsage"),
             "a present null is not an absent key"
         );
         assert_eq!(body.len(), FIXED_KEYS.len() + 3, "nothing else arrives");
@@ -749,9 +802,12 @@ mod tests {
         );
         assert_eq!(json["sessionUsage"]["sources"], json!([]));
         assert_eq!(json["sessionUsage"]["workMs"], json!(0));
+        // Go writes the decisions key unconditionally (settings.go:231): an
+        // idle run answers the empty set, not an absence.
+        assert_eq!(json["decisions"], json!([]));
         assert_eq!(
             json.as_object().map(|m| m.len()),
-            Some(FIXED_KEYS.len() + 2)
+            Some(FIXED_KEYS.len() + 3)
         );
     }
 
@@ -800,5 +856,69 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(body.as_ref(), b"session status is not part of this build\n");
+    }
+
+    // `decision_kind` mirrors Go's `approvalDecisionKind`. The recovery and
+    // plan payloads have no producer in this build yet: these arms are the
+    // shape's, not a live run's — ask and tool ride the /status effect tests.
+    #[test]
+    fn a_recovery_payload_names_the_call_that_settles_it() {
+        let approval = Approval {
+            tool: "restore_checkpoint".to_owned(),
+            recovery: Some(reasonix_contract::eventwire::approval::RecoveryApproval::default()),
+            ..Approval::default()
+        };
+        assert_eq!(decision_kind(&approval), "recovery_approval");
+    }
+
+    #[test]
+    fn the_plan_gate_names_the_call_that_settles_it() {
+        let approval = Approval {
+            tool: "exit_plan_mode".to_owned(),
+            ..Approval::default()
+        };
+        assert_eq!(decision_kind(&approval), "plan_approval");
+    }
+
+    #[test]
+    fn an_ordinary_call_settles_as_a_tool_approval() {
+        let approval = Approval {
+            tool: "bash".to_owned(),
+            ..Approval::default()
+        };
+        assert_eq!(decision_kind(&approval), "tool_approval");
+    }
+
+    #[test]
+    fn the_decisions_projection_sorts_by_id_and_names_the_ask_kind() {
+        use reasonix_contract::eventwire::ask::Ask;
+        let prompts = PendingPrompts {
+            approvals: vec![
+                Approval {
+                    id: "a2".to_owned(),
+                    tool: "bash".to_owned(),
+                    ..Approval::default()
+                },
+                Approval {
+                    id: "a1".to_owned(),
+                    tool: "remember".to_owned(),
+                    ..Approval::default()
+                },
+            ],
+            asks: vec![Ask {
+                id: "a3".to_owned(),
+                questions: vec![AskQuestion {
+                    id: "q1".to_owned(),
+                    ..AskQuestion::default()
+                }],
+                ..Ask::default()
+            }],
+        };
+        let decisions = decisions_of(&prompts);
+        let order: Vec<&str> = decisions.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(order, vec!["a1", "a2", "a3"], "the projection holds still");
+        assert_eq!(decisions[2].kind, "ask");
+        assert_eq!(decisions[2].questions.len(), 1);
+        assert_eq!(decisions[0].kind, "tool_approval");
     }
 }

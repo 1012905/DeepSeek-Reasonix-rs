@@ -50,12 +50,28 @@ struct TestKit {
     /// The broadcaster the runtime took, so a test drives the same fan-out
     /// the status route reads through the real quote-sink chain.
     minted: Arc<std::sync::OnceLock<Arc<Broadcaster>>>,
+    /// The approval surface the open installs, so a prompt can be live the
+    /// way a turn raises one.
+    approval: Option<reasonix_agent::approval::ApprovalConfig>,
 }
 
 impl TestKit {
     fn new() -> Self {
         Self {
             minted: Arc::new(std::sync::OnceLock::new()),
+            approval: None,
+        }
+    }
+
+    /// An interactive surface: the runtime's controller carries the broker a
+    /// prompt waits on, at a timeout a test can outwait and settle.
+    fn asking() -> Self {
+        Self {
+            minted: Arc::new(std::sync::OnceLock::new()),
+            approval: Some(reasonix_agent::approval::ApprovalConfig {
+                mode: reasonix_agent::approval::mode::ASK,
+                timeout: std::time::Duration::from_secs(5),
+            }),
         }
     }
 }
@@ -67,7 +83,7 @@ impl RuntimeKitFactory for TestKit {
         RuntimeKit {
             broadcaster,
             sink: Arc::new(NullSink),
-            approval: None,
+            approval: self.approval,
         }
     }
 }
@@ -84,7 +100,7 @@ fn scratch(name: &str) -> TempDir {
 struct Surface {
     app: Router,
     hub: Arc<Hub>,
-    _ctrl: Arc<TurnController>,
+    ctrl: Arc<TurnController>,
     /// The broadcaster this runtime's kit minted — the concrete end of the
     /// real sink chain a usage event rides.
     broadcaster: Arc<Broadcaster>,
@@ -106,6 +122,16 @@ fn surface(name: &str) -> Surface {
 /// read; `model` is the reference the open request names, which becomes the
 /// runtime's label and so its `model_ref`.
 fn surface_with(name: &str, config_fixture: &str, model: &str) -> Surface {
+    launch(name, config_fixture, model, TestKit::new())
+}
+
+/// A launch whose runtime carries the interactive approval surface, so a
+/// pending prompt can be raised the way a turn raises one.
+fn surface_asking(name: &str) -> Surface {
+    launch(name, "", "", TestKit::asking())
+}
+
+fn launch(name: &str, config_fixture: &str, model: &str, kit_impl: TestKit) -> Surface {
     let scratch = scratch(name);
     let state = scratch.path().join("state");
     let workspace = scratch.path().join("ws");
@@ -115,7 +141,7 @@ fn surface_with(name: &str, config_fixture: &str, model: &str) -> Surface {
     let config_path = scratch.path().join("config.toml");
     std::fs::write(&config_path, config_fixture).expect("write the config fixture");
     let session_path = state.join(TRANSCRIPT);
-    let kit = Arc::new(TestKit::new());
+    let kit = Arc::new(kit_impl);
     let hub = Arc::new(Hub::with_options(
         HubPaths {
             state_root: state.clone(),
@@ -158,7 +184,7 @@ fn surface_with(name: &str, config_fixture: &str, model: &str) -> Surface {
             true,
         ),
         hub,
-        _ctrl: ctrl,
+        ctrl,
         broadcaster: kit
             .minted
             .get()
@@ -462,4 +488,136 @@ async fn a_model_that_declares_no_modes_writes_no_modes_key() {
         body.get("modes").is_none(),
         "no declaration, no key: {body}"
     );
+}
+
+/// One structured question, in the shape the ask frame carries — the same
+/// type the Decision envelope projects (decisions.go:53-71, one renderer).
+fn one_question() -> Vec<reasonix_contract::eventwire::ask::AskQuestion> {
+    use reasonix_contract::eventwire::ask::{AskOption, AskQuestion};
+    vec![AskQuestion {
+        id: "q1".to_owned(),
+        header: "Library".to_owned(),
+        prompt: "which".to_owned(),
+        options: vec![
+            AskOption {
+                label: "A".to_owned(),
+                description: String::new(),
+            },
+            AskOption {
+                label: "B".to_owned(),
+                description: String::new(),
+            },
+        ],
+        ..AskQuestion::default()
+    }]
+}
+
+/// Go `settings.go:229-231` writes the decisions key unconditionally, and an
+/// ask pending on the controller's own broker reaches it as a `Decision`
+/// card: the id its owner issued, the `ask` kind, and the questions in the
+/// names the shell's decision pane already reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pending_ask_reaches_the_status_decisions_array() {
+    let host = surface_asking("status-decisions-ask");
+    let ctrl = host.ctrl.clone();
+    // The ask blocks its caller, so it waits on its own thread.
+    let ask_ctrl = ctrl.clone();
+    let asked = std::thread::spawn(move || ask_ctrl.ask(&one_question()));
+    let id = loop {
+        let pending = ctrl.pending_prompts();
+        if let Some(pending_ask) = pending.asks.first() {
+            break pending_ask.id.clone();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+
+    let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let decisions = body["decisions"]
+        .as_array()
+        .expect("the key is present even when nothing waits");
+    assert_eq!(decisions.len(), 1, "{decisions:?}");
+    let card = &decisions[0];
+    assert_eq!(card["id"], id, "{card}");
+    assert_eq!(card["kind"], "ask");
+    let questions = card["questions"].as_array().expect("questions array");
+    assert_eq!(questions.len(), 1, "{card}");
+    assert_eq!(questions[0]["id"], "q1");
+    assert_eq!(questions[0]["header"], "Library");
+    assert_eq!(questions[0]["prompt"], "which");
+    assert_eq!(questions[0]["options"][0]["label"], "A");
+    assert_eq!(questions[0]["options"][1]["label"], "B");
+    assert!(
+        questions[0].get("multi").is_none() && questions[0].get("reason").is_none(),
+        "the omitempty names stay off an answer that declares none: {card}"
+    );
+
+    assert!(ctrl.answer(
+        &id,
+        vec![reasonix_agent::approval::AskAnswer {
+            id: "q1".to_owned(),
+            selected: vec!["B".to_owned()],
+        }],
+    ));
+    asked.join().expect("ask thread").expect("ask ran");
+}
+
+/// Go raises a tool approval through the same interactive gate the
+/// dispatcher calls; the card settles through `decisions` with the kind that
+/// names the answering verb and no questions of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pending_tool_approval_answers_as_a_decision_without_questions() {
+    let host = surface_asking("status-decisions-tool");
+    let ctrl = host.ctrl.clone();
+    let gate = ctrl
+        .agent()
+        .gate()
+        .expect("the interactive surface is installed");
+    let verdict = std::thread::spawn(move || {
+        gate.check_verdict("config_write", &serde_json::json!({}), false)
+    });
+    let id = loop {
+        let pending = ctrl.pending_prompts();
+        if let Some(approval) = pending.approvals.first() {
+            break approval.id.clone();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+
+    let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let decisions = body["decisions"].as_array().expect("decisions array");
+    assert_eq!(decisions.len(), 1, "{decisions:?}");
+    let card = &decisions[0];
+    assert_eq!(card["id"], id, "{card}");
+    assert_eq!(card["kind"], "tool_approval");
+    assert!(
+        card.get("questions").is_none(),
+        "an approval names no questions: {card}"
+    );
+
+    assert!(ctrl.approve(
+        &id,
+        reasonix_agent::approval::DecisionInput {
+            allow: true,
+            ..reasonix_agent::approval::DecisionInput::default()
+        },
+    ));
+    let verdict = verdict.join().expect("gate thread");
+    assert!(verdict.allow, "{verdict:?}");
+}
+
+/// An idle run still carries the key: a frontend seals a prompt the list
+/// omits as answered elsewhere, so an absent key is not an empty set.
+#[tokio::test]
+async fn an_idle_run_answers_an_empty_decisions_array() {
+    let host = surface("status-decisions-empty");
+
+    let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let decisions = body["decisions"]
+        .as_array()
+        .expect("the key is present even when nothing waits");
+    assert!(decisions.is_empty(), "{decisions:?}");
 }
