@@ -195,11 +195,9 @@ pub fn open_url_with(
             | OpenError::ResolvesOutside
             | OpenError::NotFound
             | OpenError::NotFile
-            | OpenError::DisallowedType { .. } => {
-                UrlOpenError::Launch {
-                    kind: ErrorKind::Unsupported,
-                }
-            }
+            | OpenError::DisallowedType { .. } => UrlOpenError::Launch {
+                kind: ErrorKind::Unsupported,
+            },
         })
 }
 
@@ -702,7 +700,12 @@ mod tests {
             .expect("an http URL opens");
         assert_eq!(launcher.calls()[0].0, "xdg-open");
 
-        for named in ["", "file:///etc/passwd", "javascript:alert(1)", "ftp://example.com/pub"] {
+        for named in [
+            "",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://example.com/pub",
+        ] {
             let launcher = Scripted::accepting();
             match open_url_with(&launcher, "linux", named) {
                 Err(UrlOpenError::NotWeb { spelled }) => assert_eq!(spelled, named.trim()),
