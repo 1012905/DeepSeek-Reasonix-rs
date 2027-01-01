@@ -641,8 +641,28 @@ pub const MCP_WRITE_FAILED: &str = "mcp.write_failed";
 pub const MCP_LAUNCHER_UNAVAILABLE: &str = "mcp.launcher_unavailable";
 pub const MCP_OAUTH_UNWIRED: &str = "mcp.oauth_unwired";
 pub const MCP_UPGRADE_UNWIRED: &str = "mcp.upgrade_unwired";
+/// The server's transport or credentials make native OAuth inapplicable (Go
+/// `ErrMCPSignInIneligible`, projected at refuseMCPSignIn).
+pub const MCP_SIGNIN_INELIGIBLE: &str = "mcp.signin_ineligible";
+/// The browser callback never came back inside the sign-in bound (Go answers
+/// `context.DeadlineExceeded` at refuseMCPSignIn).
+pub const MCP_SIGNIN_TIMED_OUT: &str = "mcp.signin_timed_out";
+/// Nobody has agreed to be sent to the authorization host yet; the ask names
+/// the host and the browser stays shut until the answer comes back (the
+/// two-phase shape of Go's blocking consent card).
+pub const MCP_SIGNIN_CONSENT_REQUIRED: &str = "mcp.signin_consent_required";
+/// The user refused to be sent to the authorization host (Go `refuseMCPSignIn`
+/// answers `mcp.signin_declined` with a conflict).
+pub const MCP_SIGNIN_DECLINED: &str = "mcp.signin_declined";
 pub const MCP_NO_HELD_TOOLS: &str = "mcp.no_held_tools";
 pub const MCP_DIGEST_MISMATCH: &str = "mcp.digest_mismatch";
+/// The switch is persisted but the server would not start, and the durable
+/// state was put back (Go `ErrMCPUnavailable`, projected at catalog.go).
+pub const MCP_UNAVAILABLE: &str = "mcp.unavailable";
+/// The switch is persisted and the durable state could not be put back either:
+/// persisted state disagreeing with the runtime (Go `ErrSwitchNotUndone`). Read
+/// before the failure it accompanies — the one outcome worth interrupting over.
+pub const MCP_SWITCH_NOT_UNDONE: &str = "mcp.switch_not_undone";
 pub const MCP_SCOPE_UNAVAILABLE: &str = "mcp.scope_unavailable";
 pub const MCP_OVERRIDE_UNAVAILABLE: &str = "mcp.override_unavailable";
 pub const MCP_ACTIVATION_FAILED: &str = "mcp.activation_failed";

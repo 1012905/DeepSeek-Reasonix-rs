@@ -8,10 +8,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use reasonix_ext::mcp::cache::{
     CachedSchema, CachedTool, load_cached_schema_for_spec, save_cached_schema, schema_cache_key,
 };
+use reasonix_ext::mcp::oauth::{ConsentAnswer, ConsentRefusal, OAuthError, SignInConsentGate};
+use reasonix_serve::boot::reasonix_config::capability_activation::{
+    ActivationScope, ActivationStore,
+};
 use reasonix_serve::boot::reasonix_config::plugin::{PluginEntry, PluginSource};
 use reasonix_serve::mcp_routes::{McpRuntime, McpRuntimeError, spec_from_entry};
 use serde_json::json;
 
+use super::signin_error;
 use crate::mcp_host::McpHostAssembly;
 use crate::mcp_runtime::McpRuntimeStore;
 
@@ -30,6 +35,16 @@ fn temp_tree(name: &str) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&state).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     (state, workspace)
+}
+
+/// The home root the state directory mirrors (`<home>/.reasonix/state`), so an
+/// activation record written in a test stays out of every other one.
+fn home_of(state: &std::path::Path) -> PathBuf {
+    state
+        .parent()
+        .and_then(|parent| parent.parent())
+        .expect("state mirrors its home")
+        .to_path_buf()
 }
 
 fn user_entry() -> PluginEntry {
@@ -110,7 +125,11 @@ fn a_fresh_install_registers_the_proxy_but_reports_zero_tools() {
 fn disabled_declarations_are_not_published() {
     let (state, root) = temp_tree("disabled");
     let host = Arc::new(McpHostAssembly::new());
-    let store = McpRuntimeStore::new(host.clone(), state);
+    let store = McpRuntimeStore::with_activation(
+        host.clone(),
+        state.clone(),
+        ActivationStore::new(&home_of(&state)),
+    );
     let mut entry = user_entry();
     entry.auto_start = Some(false);
 
@@ -118,6 +137,50 @@ fn disabled_declarations_are_not_published() {
     assert_eq!(live.state, "disabled");
     assert!(host.host().proxy("demo").is_none());
     assert!(store.live("demo").is_none());
+}
+
+/// The durable record governs activation, not the declaration's auto_start: a
+/// row the user enabled starts a declaration that asks to stay off, and a row
+/// the user disabled holds a declaration that asks to start.
+#[test]
+fn the_activation_record_governs_what_a_nonforced_activation_starts() {
+    let (state, root) = temp_tree("record-governs");
+    let host = Arc::new(McpHostAssembly::new());
+    let store = McpRuntimeStore::with_activation(
+        host.clone(),
+        state.clone(),
+        ActivationStore::new(&home_of(&state)),
+    );
+    let mut entry = user_entry();
+    entry.auto_start = Some(false);
+    let activation = ActivationStore::new(&home_of(&state));
+    activation
+        .set_mcp_enabled(
+            &entry,
+            &root.to_string_lossy(),
+            ActivationScope::Global,
+            true,
+        )
+        .expect("record the enable");
+
+    let live = store.activate(&entry, false, &root).expect("activation");
+    assert_eq!(live.state, "configured", "the record says on");
+    assert!(host.host().proxy("demo").is_some());
+
+    activation
+        .set_mcp_enabled(
+            &entry,
+            &root.to_string_lossy(),
+            ActivationScope::Global,
+            false,
+        )
+        .expect("record the disable");
+    let live = store.activate(&entry, false, &root).expect("activation");
+    assert_eq!(live.state, "disabled", "the record says off");
+    assert!(
+        store.live("demo").is_none(),
+        "the disabled row leaves the published catalogue"
+    );
 }
 
 #[test]
@@ -130,13 +193,53 @@ fn the_missing_machines_are_typed_refusals() {
         store.reconnect(&entry, &root).unwrap_err(),
         McpRuntimeError::NoLauncher
     );
+    // The composition's eligibility gate answers before any socket or browser
+    // work: a stdio server can never sign in (Go ErrMCPSignInIneligible). The
+    // panicking gate proves the ask never ran.
     assert_eq!(
-        store.signin(&entry, &root).unwrap_err(),
-        McpRuntimeError::NoOAuthDriver
+        store.signin(&entry, &root, &NeverAsked).unwrap_err(),
+        McpRuntimeError::SignInIneligible
     );
     assert_eq!(
         store.trust("demo", "sha").unwrap_err(),
         McpRuntimeError::NoHeldTools
+    );
+}
+
+#[test]
+fn a_server_with_explicit_credentials_never_signs_in() {
+    let (state, root) = temp_tree("auth-configured");
+    let store = McpRuntimeStore::new(Arc::new(McpHostAssembly::new()), state);
+    let mut entry = user_entry();
+    entry.kind = "http".to_owned();
+    entry.url = "https://mcp.example.test/mcp".to_owned();
+    entry
+        .headers
+        .insert("Authorization".to_owned(), "Bearer hand-set".to_owned());
+    // The native flow must not own a credential the user configured; the
+    // refusal is the request's own, before any socket or browser work.
+    assert_eq!(
+        store.signin(&entry, &root, &NeverAsked).unwrap_err(),
+        McpRuntimeError::SignInIneligible
+    );
+}
+
+struct NeverAsked;
+impl SignInConsentGate for NeverAsked {
+    fn consent(&self, _host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+        panic!("the consent gate must not be consulted before eligibility refuses");
+    }
+}
+
+#[test]
+fn signin_error_names_the_consent_classes() {
+    assert_eq!(
+        signin_error(OAuthError::ConsentRequired("auth.example.test".to_owned())),
+        McpRuntimeError::SignInConsentRequired("auth.example.test".to_owned())
+    );
+    assert_eq!(
+        signin_error(OAuthError::SignInDeclined),
+        McpRuntimeError::SignInDeclined
     );
 }
 

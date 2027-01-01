@@ -483,6 +483,7 @@ const SAID: Record<string, string> = {
   "mcp.digest_mismatch": "kernel.the_held_definitions_changed_since",
   "mcp.editing_disabled": "kernel.this_client_cannot_sign_in",
   "mcp.signin_declined": "kernel.you_did_not_agree_to",
+  "mcp.signin_consent_required": "kernel.nobody_has_agreed_to_the_sign",
   "mcp.signin_ineligible": "kernel.this_server_does_not_use",
   "observability.editing_disabled": "kernel.this_client_cannot_change_the_2",
   "observability.endpoint_invalid": "kernel.the_collector_address_must_be",

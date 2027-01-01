@@ -6,6 +6,8 @@
 //! source/owner disambiguator: a skill is switched by the name the user
 //! invokes, so the decision follows whichever file answers to that name here.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,7 +18,7 @@ use reasonix_core::{filelock, fileutil};
 
 use reasonix_contract::skill_name::skill_name_key;
 
-use crate::paths::{clean_path, reasonix_home_dir};
+use crate::paths::{clean_path, expand_vars_lookup, reasonix_home_dir};
 use crate::plugin::{PluginEntry, PluginSource};
 use crate::project_grants::path_fingerprint;
 
@@ -94,14 +96,18 @@ pub enum ActivationDecision {
     Undecided,
     Enabled,
     Disabled,
+    /// An enable recorded for a declaration the project no longer holds (Go
+    /// `ActivationChanged`): off, waiting like undecided, never started.
+    Changed,
 }
 
 impl ActivationDecision {
     /// Falls back to what the capability declares when nothing overrides it.
+    /// A `Changed` enable reads off: the agreement was for other bytes.
     pub fn decide(self, declared: bool) -> bool {
         match self {
             ActivationDecision::Enabled => true,
-            ActivationDecision::Disabled => false,
+            ActivationDecision::Disabled | ActivationDecision::Changed => false,
             ActivationDecision::Undecided => declared,
         }
     }
@@ -345,49 +351,38 @@ impl ActivationStore {
     /// The verdict governing `entry` in `root`, and whether it may start while
     /// undecided (Go `ServerDecision`). A repository-declared server answers
     /// `false` there: a clone chose its command, so nobody has agreed to it yet.
+    /// An enable recorded for other bytes of that declaration reads `Changed`.
     pub fn mcp_decision(
         &self,
         entry: &PluginEntry,
         root: &str,
     ) -> Result<(ActivationDecision, bool), ActivationError> {
-        let pinned = mcp_identity(entry).0;
         let file = self.load()?;
-        let row = deciding_row(
-            &file.overrides,
-            &mcp_override_for(entry, root, ActivationScope::Global),
-            root,
-            pinned,
-        );
-        Ok(match row {
-            Some(row) if row.enabled => (ActivationDecision::Enabled, declared_default_on(entry)),
-            Some(_) => (ActivationDecision::Disabled, declared_default_on(entry)),
-            None => (ActivationDecision::Undecided, declared_default_on(entry)),
-        })
+        Ok(mcp_decision_from(&file, entry, root))
     }
 
     /// Whether one MCP server is on in `root`, resolving its declaration only
     /// when no durable row answers for it (Go `IsEnabled`).
     pub fn mcp_enabled(&self, entry: &PluginEntry, root: &str) -> Result<bool, ActivationError> {
-        let (decision, default_on) = self.mcp_decision(entry, root)?;
-        Ok(match decision {
-            ActivationDecision::Enabled => true,
-            ActivationDecision::Disabled => false,
-            ActivationDecision::Undecided => default_on,
-        })
+        let file = self.load()?;
+        Ok(mcp_enabled_from(&file, entry, root))
     }
 
     /// A server that is off without the user having turned it off (Go
     /// `AwaitingDecision`): a surface that cannot tell those apart reports a
-    /// project's MCP as simply missing.
+    /// project's MCP as simply missing. A changed agreement waits like one.
     pub fn mcp_awaiting_decision(&self, entry: &PluginEntry, root: &str) -> bool {
         match self.mcp_decision(entry, root) {
+            Ok((ActivationDecision::Changed, _)) => true,
             Ok((ActivationDecision::Undecided, default_on)) => !default_on,
             Err(_) => !declared_default_on(entry),
             Ok(_) => false,
         }
     }
 
-    /// Records a durable MCP decision for `entry` at `scope`.
+    /// Records a durable MCP decision for `entry` at `scope`. Enabling a
+    /// repository-declared server records the declaration it was given for, as
+    /// it reads now (Go `SetServerEnabled`).
     pub fn set_mcp_enabled(
         &self,
         entry: &PluginEntry,
@@ -397,7 +392,47 @@ impl ActivationStore {
     ) -> Result<(), ActivationError> {
         let mut override_ = mcp_override_for(entry, root, scope);
         override_.enabled = enabled;
+        if mcp_identity(entry).0 && enabled {
+            return self.confirm_declaration(override_, &mcp_declaration_digest(entry, root));
+        }
         self.set_override(override_)
+    }
+
+    /// Records an enable for `digest` on the slot `override_` names (Go
+    /// `confirmDeclaration`). A project of the same repository that declares the
+    /// same name shares the slot, so the enable adds to what the user already
+    /// confirmed there instead of replacing it; disabling replaces the row and
+    /// clears the list.
+    fn confirm_declaration(
+        &self,
+        override_: ActivationOverride,
+        digest: &str,
+    ) -> Result<(), ActivationError> {
+        let override_ = normalize_override(override_);
+        if override_.name.is_empty() {
+            return Ok(());
+        }
+        self.update(|file| {
+            let mut confirmed: Vec<String> = Vec::new();
+            let key = override_key(&override_);
+            if let Some(prior) = file
+                .overrides
+                .iter()
+                .find(|row| override_key(row) == key)
+                .filter(|prior| prior.enabled)
+            {
+                confirmed = confirmed_declarations(prior);
+                confirmed.retain(|known| known != digest);
+            }
+            confirmed.push(digest.to_owned());
+            if confirmed.len() > MAX_CONFIRMED_DECLARATIONS {
+                confirmed.drain(0..confirmed.len() - MAX_CONFIRMED_DECLARATIONS);
+            }
+            let mut next = override_;
+            next.identity = digest.to_owned();
+            next.identities = confirmed;
+            upsert_override(&mut file.overrides, next);
+        })
     }
 
     /// Removes `entry`'s MCP decision at `scope`, restoring what it inherits.
@@ -437,6 +472,23 @@ impl ActivationStore {
             pinned,
         )
         .map(|row| row.scope))
+    }
+
+    /// The stored row for `entry` at `scope`, so a caller that must undo its own
+    /// write can put back exactly what was there (Go `ServerOverride`).
+    pub fn mcp_stored_row(
+        &self,
+        entry: &PluginEntry,
+        root: &str,
+        scope: ActivationScope,
+    ) -> Result<Option<ActivationOverride>, ActivationError> {
+        let file = self.load()?;
+        let key = override_key(&mcp_override_for(entry, root, scope));
+        Ok(file
+            .overrides
+            .iter()
+            .find(|row| override_key(row) == key)
+            .cloned())
     }
 
     /// One locked read-modify-write transaction.
@@ -648,6 +700,138 @@ fn mcp_identity(entry: &PluginEntry) -> (bool, String, String) {
 /// `auto_start` and re-enable exactly the servers the gate exists for.
 pub fn declared_default_on(entry: &PluginEntry) -> bool {
     !mcp_identity(entry).0 && entry.auto_start.unwrap_or(true)
+}
+
+/// The verdict one loaded store holds for `entry` in `root` (Go `ServerDecision`
+/// over a read), so callers resolving many servers answer from one load. An
+/// enabled repository row is `Changed` when its declaration digest is not one
+/// the user confirmed for these bytes.
+pub fn mcp_decision_from(
+    file: &ActivationFile,
+    entry: &PluginEntry,
+    root: &str,
+) -> (ActivationDecision, bool) {
+    let pinned = mcp_identity(entry).0;
+    let default_on = declared_default_on(entry);
+    let row = deciding_row(
+        &file.overrides,
+        &mcp_override_for(entry, root, ActivationScope::Global),
+        root,
+        pinned,
+    );
+    match row {
+        Some(row)
+            if row.enabled
+                && pinned
+                && !confirmed_declarations(&row).contains(&mcp_declaration_digest(entry, root)) =>
+        {
+            (ActivationDecision::Changed, default_on)
+        }
+        Some(row) if row.enabled => (ActivationDecision::Enabled, default_on),
+        Some(_) => (ActivationDecision::Disabled, default_on),
+        None => (ActivationDecision::Undecided, default_on),
+    }
+}
+
+/// Whether one loaded store holds `entry` on in `root` (Go `IsEnabled`): a
+/// `Changed` enable reads off, like a disable, until the user answers again.
+pub fn mcp_enabled_from(file: &ActivationFile, entry: &PluginEntry, root: &str) -> bool {
+    let (decision, default_on) = mcp_decision_from(file, entry, root);
+    decision.decide(default_on)
+}
+
+/// How many declarations one row remembers a yes for (Go
+/// `maxConfirmedDeclarations`): a row in a user file read at every launch, and
+/// eight projects declaring one name differently is already far past a real
+/// layout. Past the bound the oldest confirmation drops, which only asks about
+/// that project again.
+const MAX_CONFIRMED_DECLARATIONS: usize = 8;
+
+/// The declaration digests the user answered yes for on this row (Go
+/// `confirmedDeclarations`): the list a current build writes plus the single
+/// identity an older one did, so a file from before the list still reads.
+fn confirmed_declarations(row: &ActivationOverride) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for digest in row.identities.iter().chain(std::iter::once(&row.identity)) {
+        if !digest.is_empty() && !out.contains(digest) {
+            out.push(digest.clone());
+        }
+    }
+    out
+}
+
+/// What a declaration the repository controls reads as right now (Go
+/// `ProjectDeclarationDigest`, `activation_mcp_identity.go`): sha256 over the
+/// launch text plus the `.env` values it expands. The workspace-files leg has
+/// no Rust machinery and stays empty, so a Go-written row whose command named
+/// workspace files reads as changed once — off, which asks again.
+pub fn mcp_declaration_digest(entry: &PluginEntry, _root: &str) -> String {
+    let expansion = entry.expansion_env.clone().unwrap_or_default();
+    let dot_env = RefCell::new(BTreeMap::<String, String>::new());
+    let lookup = |name: &str| -> String {
+        let value = expansion.get(name).cloned().unwrap_or_default();
+        dot_env.borrow_mut().insert(name.to_owned(), value.clone());
+        value
+    };
+    expand_vars_lookup(&entry.command, &lookup);
+    expand_vars_lookup(&entry.url, &lookup);
+    for field in entry
+        .args
+        .iter()
+        .chain(entry.env.values())
+        .chain(entry.headers.values())
+    {
+        expand_vars_lookup(field, &lookup);
+    }
+
+    let payload = format!(
+        "{{\"Declaration\":{},\"DotEnv\":{},\"Files\":{{}}}}",
+        go_json(&DeclarationText {
+            kind: entry.kind.trim().to_lowercase(),
+            command: entry.command.as_str(),
+            url: entry.url.as_str(),
+            args: Some(entry.args.as_slice()).filter(|args| !args.is_empty()),
+            env: Some(&entry.env).filter(|env| !env.is_empty()),
+            headers: Some(&entry.headers).filter(|headers| !headers.is_empty()),
+        }),
+        go_json(&dot_env.into_inner()),
+    );
+    let sum = Sha256::digest(payload.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for byte in sum.iter() {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    hex
+}
+
+/// The launch part of the declaration as the file spells it (Go
+/// `declarationText`): field names and order are Go's JSON, so a digest a Go
+/// build wrote still matches. Empty lists and maps marshal as null there.
+#[derive(Serialize)]
+#[allow(non_snake_case)]
+struct DeclarationText<'a> {
+    #[serde(rename = "Type")]
+    kind: String,
+    #[serde(rename = "Command")]
+    command: &'a str,
+    #[serde(rename = "URL")]
+    url: &'a str,
+    #[serde(rename = "Args")]
+    args: Option<&'a [String]>,
+    #[serde(rename = "Env")]
+    env: Option<&'a BTreeMap<String, String>>,
+    #[serde(rename = "Headers")]
+    headers: Option<&'a BTreeMap<String, String>>,
+}
+
+/// Serializes like Go's `json.Marshal`, which HTML-escapes `<`, `>` and `&` in
+/// strings (serde_json does not), so digests stay byte-identical across a home
+/// a Go build wrote.
+fn go_json(value: &impl Serialize) -> String {
+    let text = serde_json::to_string(value).unwrap_or_default();
+    text.replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
 }
 
 /// The override identity for one MCP server at `scope`. A server declared by the

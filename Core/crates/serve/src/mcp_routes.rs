@@ -26,6 +26,9 @@ use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use reasonix_config::capability_activation::{
+    ActivationError, ActivationScope, ActivationStore, declared_default_on, mcp_enabled_from,
+};
 use reasonix_config::mcp::{InstallPluginError, validate_plugin};
 use reasonix_config::plugin::{PluginEntry, PluginSource, normalize_plugin_command_line};
 use reasonix_config::root_load::LoadForRootOptions;
@@ -34,6 +37,7 @@ use reasonix_config::{FlagOverrides, RootEnv};
 use reasonix_ext::mcp::cache::load_cached_schema_for_spec;
 use reasonix_ext::mcp::lifecycle::Spec;
 use reasonix_ext::mcp::naming::normalize_name;
+use reasonix_ext::mcp::oauth::{ConsentAnswer, ConsentRefusal, SignInConsentGate};
 use reasonix_ext::mcp::projection::literal_secret_risks;
 use reasonix_ext::mcp::toolpin::{HeldTool, tool_pins_follow, tool_pins_path};
 
@@ -87,8 +91,18 @@ pub enum McpRuntimeError {
     UnknownServer(String),
     /// This build has no process/HTTP dialer, so it cannot start a server.
     NoLauncher,
-    /// The OAuth browser/callback machine is not wired in this build.
-    NoOAuthDriver,
+    /// The server's transport or credentials make native OAuth inapplicable
+    /// (Go `ErrMCPSignInIneligible`).
+    SignInIneligible,
+    /// The browser callback never came back inside the sign-in bound (Go
+    /// answers `DeadlineExceeded`).
+    SignInTimedOut,
+    /// The authorization host has not been agreed to yet; the payload names it
+    /// (Go asks through a blocking consent card).
+    SignInConsentRequired(String),
+    /// The user refused to be sent to the authorization host (Go
+    /// `ErrMCPSignInDeclined`).
+    SignInDeclined,
     /// The host holds no withheld definitions for this server.
     NoHeldTools,
     /// The digest the user saw is not the digest the host holds.
@@ -103,7 +117,10 @@ impl McpRuntimeError {
             Self::NoRuntime => refuse::MCP_RUNTIME_UNAVAILABLE,
             Self::UnknownServer(_) => refuse::NOT_FOUND,
             Self::NoLauncher => refuse::MCP_LAUNCHER_UNAVAILABLE,
-            Self::NoOAuthDriver => refuse::MCP_OAUTH_UNWIRED,
+            Self::SignInIneligible => refuse::MCP_SIGNIN_INELIGIBLE,
+            Self::SignInTimedOut => refuse::MCP_SIGNIN_TIMED_OUT,
+            Self::SignInConsentRequired(_) => refuse::MCP_SIGNIN_CONSENT_REQUIRED,
+            Self::SignInDeclined => refuse::MCP_SIGNIN_DECLINED,
             Self::NoHeldTools => refuse::MCP_NO_HELD_TOOLS,
             Self::DigestMismatch => refuse::MCP_DIGEST_MISMATCH,
             Self::Failed(_) => refuse::MCP_RUNTIME_FAILED,
@@ -114,7 +131,10 @@ impl McpRuntimeError {
         match self {
             Self::UnknownServer(_) => StatusCode::NOT_FOUND,
             Self::DigestMismatch => StatusCode::CONFLICT,
-            Self::NoLauncher | Self::NoOAuthDriver | Self::NoRuntime => StatusCode::NOT_IMPLEMENTED,
+            Self::SignInIneligible => StatusCode::BAD_REQUEST,
+            Self::SignInTimedOut => StatusCode::GATEWAY_TIMEOUT,
+            Self::SignInConsentRequired(_) | Self::SignInDeclined => StatusCode::CONFLICT,
+            Self::NoLauncher | Self::NoRuntime => StatusCode::NOT_IMPLEMENTED,
             Self::NoHeldTools | Self::Failed(_) => StatusCode::BAD_GATEWAY,
         }
     }
@@ -127,10 +147,12 @@ impl McpRuntimeError {
                 "this build cannot start an MCP server: no process or HTTP launcher is wired"
                     .to_owned()
             }
-            Self::NoOAuthDriver => {
-                "this build cannot open account sign-in: no OAuth browser/callback driver is wired"
-                    .to_owned()
+            Self::SignInIneligible => "this MCP server does not use OAuth sign-in".to_owned(),
+            Self::SignInTimedOut => "sign-in was not completed in time".to_owned(),
+            Self::SignInConsentRequired(host) => {
+                format!("the authorization host {host} has not been agreed to for sign-in")
             }
+            Self::SignInDeclined => "sign-in was declined".to_owned(),
             Self::NoHeldTools => {
                 "this server holds no withheld tool definitions to approve".to_owned()
             }
@@ -172,8 +194,15 @@ pub trait McpRuntime: Send + Sync {
     /// Re-dials. No launcher means a typed refusal, never a fake `ready`.
     fn reconnect(&self, entry: &PluginEntry, root: &Path) -> Result<McpLive, McpRuntimeError>;
 
-    /// Runs the account sign-in machine.
-    fn signin(&self, entry: &PluginEntry, root: &Path) -> Result<McpLive, McpRuntimeError>;
+    /// Runs the account sign-in machine. `consent` is the ask's answer side:
+    /// the machine consults it only for a host the consent store does not
+    /// already remember, and the browser opens only after an answer.
+    fn signin(
+        &self,
+        entry: &PluginEntry,
+        root: &Path,
+        consent: &dyn SignInConsentGate,
+    ) -> Result<McpLive, McpRuntimeError>;
 
     /// Approves the held definitions bound to `digest`; returns their raw names.
     fn trust(&self, name: &str, digest: &str) -> Result<Vec<String>, McpRuntimeError>;
@@ -444,6 +473,10 @@ struct InstallView {
 #[derive(Debug, Deserialize)]
 struct NameRequest {
     name: String,
+    /// The host the user agreed to be sent to; absent until the ask is
+    /// answered (Go's card rides a blocking approval instead).
+    #[serde(default, rename = "consentHost")]
+    consent_host: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -560,10 +593,17 @@ fn catalog_blocking(
         ));
     }
     let config = load_effective(&state.binding, root);
+    // One activation read answers the whole list (Go `ConfiguredMCPServers`);
+    // an unread record falls back to what each declaration declares.
+    let activation = ActivationStore::new(&state.home).load();
+    let root_key = root.to_string_lossy().into_owned();
     let mut servers = Vec::with_capacity(config.plugins.len());
     for entry in &config.plugins {
         let live = state.runtime.as_ref().and_then(|rt| rt.live(&entry.name));
-        let enabled = entry.auto_start != Some(false);
+        let enabled = match &activation {
+            Ok(file) => mcp_enabled_from(file, entry, &root_key),
+            Err(_) => declared_default_on(entry),
+        };
         let remembered = live.as_ref().is_some_and(|live| live.remembered);
         let tools = match &live {
             Some(live) => live.tools,
@@ -939,17 +979,6 @@ fn install_blocking(state: &McpRouteState, body: InstallRequest) -> Result<Insta
     if !matches!(scope, "user" | "local" | "project") {
         return Err(refuse::bad_value("scope", &["user", "local", "project"]));
     }
-    if scope == "local" {
-        // Local means "declare globally, switch off everywhere but here". That
-        // switch is the per-project activation store, which this build does
-        // not have; writing a global `auto_start=false` would switch it off
-        // here too, which is the opposite of what the card promised.
-        return Err(coded(
-            StatusCode::NOT_IMPLEMENTED,
-            refuse::MCP_SCOPE_UNAVAILABLE,
-            "this build has no per-project activation store, so a local-only install cannot be represented honestly; choose user or project",
-        ));
-    }
     let source = if scope == "project" {
         PluginSource::ProjectConfig
     } else {
@@ -981,7 +1010,9 @@ fn install_blocking(state: &McpRouteState, body: InstallRequest) -> Result<Insta
         }
     };
 
-    if scope == "user" {
+    if scope == "project" {
+        install_project(state, entry.clone(), activation)?;
+    } else {
         let config = load_effective(&state.binding, &state.root);
         reasonix_config::mcp::install_user_plugin_for_root(
             &state.binding,
@@ -992,8 +1023,48 @@ fn install_blocking(state: &McpRouteState, body: InstallRequest) -> Result<Insta
             activation,
         )
         .map_err(map_install_error)?;
+    }
+
+    // The record the install promised: enabled, or for `local` declared
+    // globally but running only here (Go `persistMCPServer` +
+    // `confineMCPToThisProject`). A record that fails rolls the declaration
+    // back: a server present in config but missing from the record resolves by
+    // auto_start, not by the choice just made.
+    let store = ActivationStore::new(&state.home);
+    let root_key = state.root.to_string_lossy().into_owned();
+    let recorded = if scope == "local" {
+        store
+            .set_mcp_enabled(&entry, &root_key, ActivationScope::Global, false)
+            .and_then(|()| store.set_mcp_enabled(&entry, &root_key, ActivationScope::Project, true))
     } else {
-        install_project(state, entry.clone(), activation)?;
+        store.set_mcp_enabled(&entry, &root_key, ActivationScope::Global, true)
+    };
+    if let Err(err) = recorded {
+        let rollback = reasonix_config::mcp::remove_plugin_from_effective_source_for_root(
+            &state.binding,
+            &state.root,
+            std::slice::from_ref(&entry),
+            &entry.name,
+        )
+        .err();
+        let mut message = err.to_string();
+        if let Some(rollback) = rollback {
+            message.push_str(&format!(
+                "; rolling the declaration back failed: {rollback}"
+            ));
+        }
+        return Err(match err {
+            ActivationError::Unparsed { path, line } => {
+                let reason = refuse::Reason::unparsed_config(&path, &message)
+                    .with_param("line", Value::from(line));
+                refuse_response(StatusCode::CONFLICT, &reason)
+            }
+            _ => coded(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                refuse::ACTIVATION_UNAVAILABLE,
+                message,
+            ),
+        });
     }
 
     let live = outcome
@@ -1213,21 +1284,48 @@ async fn signin(State(state): State<McpRouteState>, request: Request) -> Respons
     if name.is_empty() {
         return refuse::missing_field("name");
     }
-    match tokio::task::spawn_blocking(move || signin_blocking(&state, &name)).await {
+    match tokio::task::spawn_blocking(move || signin_blocking(&state, &name, body.consent_host))
+        .await
+    {
         Ok(result) => result,
         Err(err) => internal_error(&format!("signin task ended: {err}")),
     }
 }
 
-fn signin_blocking(state: &McpRouteState, name: &str) -> Response {
+/// The consent answer the request carries — the two-phase shape of Go's
+/// blocking card: the frontend asks its user, then re-posts with the host the
+/// user agreed to. A request without an answer, or with one naming a host the
+/// flow did not discover, is the ask itself.
+struct RequestSignInConsent {
+    agreed: Option<String>,
+}
+
+impl SignInConsentGate for RequestSignInConsent {
+    fn consent(&self, host: &str) -> Result<ConsentAnswer, ConsentRefusal> {
+        match self
+            .agreed
+            .as_deref()
+            .map(str::trim)
+            .filter(|agreed| agreed.eq_ignore_ascii_case(host))
+        {
+            Some(_) => Ok(ConsentAnswer::AllowAndRemember),
+            None => Err(ConsentRefusal::NotAsked),
+        }
+    }
+}
+
+fn signin_blocking(state: &McpRouteState, name: &str, consent_host: Option<String>) -> Response {
     let config = load_effective(&state.binding, &state.root);
     let Some(entry) = config.plugins.iter().find(|plugin| plugin.name == name) else {
         return refuse::not_found("MCP server", name);
     };
     let Some(runtime) = state.runtime.as_ref() else {
-        return runtime_refusal(McpRuntimeError::NoOAuthDriver);
+        return runtime_refusal(McpRuntimeError::NoRuntime);
     };
-    match runtime.signin(entry, &state.root) {
+    let consent = RequestSignInConsent {
+        agreed: consent_host,
+    };
+    match runtime.signin(entry, &state.root, &consent) {
         Ok(live) => write_json(&json!({
             "name": name,
             "state": live.state,
@@ -1260,6 +1358,14 @@ async fn upgrade(State(state): State<McpRouteState>, request: Request) -> Respon
 }
 
 fn runtime_refusal(err: McpRuntimeError) -> Response {
+    // The ask has to name the host machine-readably: the frontend renders the
+    // consent card from it and re-posts it as consentHost.
+    if let McpRuntimeError::SignInConsentRequired(host) = &err {
+        return refuse::refuse_response(
+            err.status(),
+            &refuse::Reason::new(err.code(), err.message()).with_param("host", host.clone()),
+        );
+    }
     coded(err.status(), err.code(), err.message())
 }
 
@@ -1349,64 +1455,60 @@ fn enabled_blocking(state: &McpRouteState, body: EnabledRequest) -> Response {
     };
 
     if body.clear.unwrap_or(false) {
-        return clear_override(state, &root, &name, &config.plugins, &scope);
+        return clear_override(state, &root, &name, &current, &scope);
     }
     let Some(enabled) = body.enabled else {
         return refuse::missing_field("enabled");
     };
 
-    let mut next = current.clone();
-    next.auto_start = Some(enabled);
-    if scope == "project" {
-        // Keep the file that already declares it, so a `.mcp.json` server is
-        // switched in the file the merge reads last, not shadowed by a second
-        // copy in reasonix.toml.
-        if !current.source.is_project_scoped() {
-            next.source = PluginSource::ProjectConfig;
-        }
-    } else {
-        next.source = PluginSource::UserConfig;
+    let scope = ActivationScope::parse(&scope);
+    let store = ActivationStore::new(&state.home);
+    let root_key = root.to_string_lossy().into_owned();
+    // Read the row the switch replaces before writing it: the undo a failed
+    // start triggers must put back exactly what was there (Go reads prev first).
+    let prev = match store.mcp_stored_row(&current, &root_key, scope) {
+        Ok(prev) => prev,
+        Err(err) => return refuse::activation_refusal(&err),
+    };
+    if let Err(err) = store.set_mcp_enabled(&current, &root_key, scope, enabled) {
+        return refuse::activation_refusal(&err);
     }
-    if let Err(err) =
-        reasonix_config::mcp::upsert_plugin_in_source_for_root(&state.binding, &root, next.clone())
-    {
-        return map_source_error(err);
-    }
-    let applied = if enabled {
-        match state.runtime.as_ref() {
-            Some(runtime) => runtime.activate(&next, true, &root),
-            None => Err(McpRuntimeError::NoRuntime),
-        }
-    } else {
+    if !enabled {
         if let Some(runtime) = state.runtime.as_ref() {
             runtime.disconnect(&name);
         }
-        Ok(McpLive::state("disabled"))
+        return write_json(&EnabledView {
+            name,
+            enabled: Some(false),
+            clear: None,
+            scope: scope.as_str().to_owned(),
+            root: root.to_string_lossy().into_owned(),
+        });
+    }
+    let applied = match state.runtime.as_ref() {
+        Some(runtime) => runtime.activate(&current, true, &root),
+        None => Err(McpRuntimeError::NoRuntime),
     };
     if let Err(err) = applied {
-        let restore = reasonix_config::mcp::upsert_plugin_in_source_for_root(
-            &state.binding,
-            &root,
-            current.clone(),
-        )
-        .err();
-        let mut message = err.message();
-        if let Some(restore) = restore {
-            message.push_str(&format!(
-                "; restoring the previous declaration failed: {restore}"
-            ));
-        }
-        return coded(
-            StatusCode::BAD_GATEWAY,
-            refuse::MCP_ACTIVATION_FAILED,
-            message,
-        );
+        let undo = match prev {
+            Some(prior) => store.set_override(prior).err(),
+            None => store.clear_mcp(&current, &root_key, scope).err(),
+        };
+        let unavailable = format!("the server would not start: {}", err.message());
+        return match undo {
+            Some(undo) => coded(
+                StatusCode::CONFLICT,
+                refuse::MCP_SWITCH_NOT_UNDONE,
+                format!("{unavailable}; the durable switch could not be put back: {undo}"),
+            ),
+            None => coded(StatusCode::CONFLICT, refuse::MCP_UNAVAILABLE, unavailable),
+        };
     }
     write_json(&EnabledView {
         name,
-        enabled: Some(enabled),
+        enabled: Some(true),
         clear: None,
-        scope,
+        scope: scope.as_str().to_owned(),
         root: root.to_string_lossy().into_owned(),
     })
 }
@@ -1415,53 +1517,41 @@ fn clear_override(
     state: &McpRouteState,
     root: &Path,
     name: &str,
-    effective: &[PluginEntry],
+    current: &PluginEntry,
     scope: &str,
 ) -> Response {
     if scope != "project" {
         return refuse::bad_value("scope", &["project"]);
     }
-    let project = effective
-        .iter()
-        .find(|plugin| plugin.name == name && plugin.source.is_project_scoped());
-    let Some(project) = project else {
-        // Nothing local to clear: the declaration is already the inherited one.
-        return write_json(&EnabledView {
-            name: name.to_owned(),
-            enabled: None,
-            clear: Some(false),
-            scope: scope.to_owned(),
-            root: root.to_string_lossy().into_owned(),
-        });
+    // Dropping the project's exception returns the server to whatever the
+    // global layer and its own declaration say; the declaration itself stays.
+    let store = ActivationStore::new(&state.home);
+    if let Err(err) = store.clear_mcp(current, &root.to_string_lossy(), ActivationScope::Project) {
+        return refuse::activation_refusal(&err);
+    }
+    let enabled = match store.mcp_enabled(current, &root.to_string_lossy()) {
+        Ok(enabled) => enabled,
+        Err(err) => return refuse::activation_refusal(&err),
     };
-    let inherited = effective
-        .iter()
-        .find(|plugin| plugin.name == name && !plugin.source.is_project_scoped())
-        .cloned();
-    let Some(inherited) = inherited else {
+    if !enabled {
+        if let Some(runtime) = state.runtime.as_ref() {
+            runtime.disconnect(name);
+        }
+    } else if let Err(err) = state
+        .runtime
+        .as_ref()
+        .map(|runtime| runtime.activate(current, true, root))
+        .unwrap_or_else(|| Err(McpRuntimeError::NoRuntime))
+    {
         return coded(
             StatusCode::CONFLICT,
-            refuse::MCP_OVERRIDE_UNAVAILABLE,
-            "this project is the only declaration; clearing would remove the server, so remove it instead",
+            refuse::MCP_UNAVAILABLE,
+            format!("the server would not start: {}", err.message()),
         );
-    };
-    if let Err(err) = reasonix_config::mcp::remove_plugin_from_effective_source_for_root(
-        &state.binding,
-        root,
-        std::slice::from_ref(project),
-        name,
-    ) {
-        return map_source_error(err);
-    }
-    if let Some(runtime) = state.runtime.as_ref() {
-        runtime.disconnect(name);
-    }
-    if let Some(runtime) = state.runtime.as_ref() {
-        let _ = runtime.activate(&inherited, true, root);
     }
     write_json(&EnabledView {
         name: name.to_owned(),
-        enabled: Some(inherited.auto_start != Some(false)),
+        enabled: Some(enabled),
         clear: Some(true),
         scope: scope.to_owned(),
         root: root.to_string_lossy().into_owned(),

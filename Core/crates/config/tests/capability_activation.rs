@@ -5,8 +5,8 @@ use std::path::Path;
 
 use reasonix_config::capability_activation::{
     ActivationDecision, ActivationError, ActivationFile, ActivationScope, ActivationStore,
-    CapabilityKind, FILE_NAME, PATH_PREFIX, REPO_PREFIX, mcp_override_for, project_key,
-    skill_override_for,
+    CapabilityKind, FILE_NAME, PATH_PREFIX, REPO_PREFIX, mcp_declaration_digest, mcp_override_for,
+    project_key, skill_override_for,
 };
 use reasonix_config::plugin::{PluginEntry, PluginSource};
 use reasonix_config::project_grants::path_fingerprint;
@@ -504,4 +504,115 @@ fn a_package_server_row_names_the_package_that_owns_it() {
         .set_mcp_enabled(&first, &root, ActivationScope::Global, false)
         .expect("switch off");
     assert!(!store.mcp_enabled(&first, &root).expect("read"));
+}
+
+/// An enable the user gave for one declaration holds only for those bytes: a
+/// changed command reads `Changed` — off, waiting — until answered again, and
+/// the row stores the bytes that were agreed to.
+#[test]
+fn an_agreement_given_for_other_declaration_bytes_reads_changed() {
+    let home = tempfile::tempdir().expect("home");
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
+    let store = ActivationStore::new(home.path());
+    let entry = PluginEntry {
+        name: "demo".to_owned(),
+        command: "alpha".to_owned(),
+        source: PluginSource::ProjectMcpJson,
+        auto_start: Some(true),
+        ..Default::default()
+    };
+    store
+        .set_mcp_enabled(&entry, &root, ActivationScope::Project, true)
+        .expect("agree to alpha");
+
+    let file = store.load().expect("file");
+    let row = file
+        .overrides
+        .iter()
+        .find(|row| row.name == "demo")
+        .expect("row");
+    assert_eq!(
+        row.identity,
+        mcp_declaration_digest(&entry, &root),
+        "the row stores the declaration the yes was given for"
+    );
+
+    let changed = PluginEntry {
+        command: "beta".to_owned(),
+        ..entry.clone()
+    };
+    assert_eq!(
+        store.mcp_decision(&changed, &root).expect("decision").0,
+        ActivationDecision::Changed,
+        "an enable for alpha does not govern beta"
+    );
+    assert!(
+        !store.mcp_enabled(&changed, &root).expect("read"),
+        "a changed agreement reads off, never started"
+    );
+    assert!(
+        store.mcp_awaiting_decision(&changed, &root),
+        "beta waits like undecided, not like switched off"
+    );
+
+    store
+        .set_mcp_enabled(&changed, &root, ActivationScope::Project, true)
+        .expect("agree to beta");
+    assert_eq!(
+        store.mcp_decision(&changed, &root).expect("decision").0,
+        ActivationDecision::Enabled
+    );
+    assert!(
+        store.mcp_enabled(&entry, &root).expect("read"),
+        "the same slot keeps alpha's agreement: switching back asks nothing"
+    );
+}
+
+/// The slot remembers at most eight agreements (Go `maxConfirmedDeclarations`):
+/// past the bound the oldest drops, which only asks about that project again.
+#[test]
+fn a_row_remembers_at_most_the_last_eight_agreements() {
+    let home = tempfile::tempdir().expect("home");
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .to_string_lossy()
+        .into_owned();
+    let store = ActivationStore::new(home.path());
+    let mut first_digest = String::new();
+    for index in 0..9 {
+        let entry = PluginEntry {
+            name: "demo".to_owned(),
+            command: format!("cmd-{index}"),
+            source: PluginSource::ProjectMcpJson,
+            ..Default::default()
+        };
+        if index == 0 {
+            first_digest = mcp_declaration_digest(&entry, &root);
+        }
+        store
+            .set_mcp_enabled(&entry, &root, ActivationScope::Project, true)
+            .expect("agree");
+    }
+
+    let file = store.load().expect("file");
+    let row = file
+        .overrides
+        .iter()
+        .find(|row| row.name == "demo")
+        .expect("row");
+    assert_eq!(row.identities.len(), 8, "the bound is eight");
+    assert!(
+        !row.identities.contains(&first_digest),
+        "the oldest agreement drops, not the newest"
+    );
+    let latest = PluginEntry {
+        name: "demo".to_owned(),
+        command: "cmd-8".to_owned(),
+        source: PluginSource::ProjectMcpJson,
+        ..Default::default()
+    };
+    assert!(store.mcp_enabled(&latest, &root).expect("read"));
 }

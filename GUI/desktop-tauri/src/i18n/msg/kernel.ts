@@ -210,6 +210,7 @@ export const KERNEL: Messages = {
   "kernel.no_such_schedule_or_result": { zh: "找不到这个定时任务或结果", en: "No such schedule or result" },
   "kernel.no_usable_browser_was_found": { zh: "没有找到可用的浏览器。请安装 Chrome、Edge 或 Chromium，或在配置里用 [browser] executable 指定路径，新会话才会读到", en: "No usable browser was found. Install Chrome, Edge or Chromium, or set [browser] executable in the config; a new session reads it." },
   "kernel.no_usable_model_configuration": { zh: "没有可用的模型配置", en: "No usable model configuration" },
+  "kernel.nobody_has_agreed_to_the_sign": { zh: "还没有人同意前往登录站点 {host}；先询问用户，同意后重新发起登录", en: "Nobody has agreed to go to the sign-in site {host} yet; ask first, then re-post sign-in with the agreement" },
   "kernel.none_of_your_packages_has": { zh: "你的发布里没有这个包", en: "None of your packages has that name" },
   "kernel.not_using_a_proxy_turned": { zh: "不走代理（已关闭）", en: "Not using a proxy (turned off)" },
   "kernel.nothing_could_install_reasonix_on": { zh: "无法在 {host} 上安装 reasonix —— npm、上传、下载均已尝试。请先自行在该机器上安装，再重新连接", en: "Nothing could install reasonix on {host} — npm, upload and download were all tried. Install one there by hand, then connect again" },

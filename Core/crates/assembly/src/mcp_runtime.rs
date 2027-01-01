@@ -19,6 +19,7 @@ use reasonix_ext::mcp::cache::{CachedTool, load_cached_schema_for_spec};
 use reasonix_ext::mcp::catalog::{CatalogFailure, ToolCatalog, read_tool_catalog};
 use reasonix_ext::mcp::catalog_gate::{CatalogCell, CatalogRead, ToolListWatch};
 use reasonix_ext::mcp::lifecycle::Spec;
+use reasonix_ext::mcp::oauth::{self, AuthorizationRequest, OAuthError, SignInConsentGate};
 use reasonix_ext::mcp::proxy::HostedClient;
 use reasonix_ext::mcp::toolpin::{
     AcceptError, HeldTool, PinJudgment, accept_held_tools, judge_tool_pins, mcp_tool_digest,
@@ -26,9 +27,11 @@ use reasonix_ext::mcp::toolpin::{
 };
 use reasonix_ext::mcp::types::McpTool;
 
+use reasonix_serve::boot::reasonix_config::capability_activation::ActivationStore;
 use reasonix_serve::boot::reasonix_config::plugin::PluginEntry;
 use reasonix_serve::mcp_routes::{McpLive, McpRuntime, McpRuntimeError, spec_from_entry};
 
+use crate::mcp_dial::starts_when_dialed;
 use crate::mcp_host::McpHostAssembly;
 
 /// One declaration this store published. The watch's cell is the catalog the
@@ -54,6 +57,9 @@ pub struct McpRuntimeStore {
     /// The live dial, when the host has one. Absent, every redial stays the
     /// typed refusal it was; present, a reachable declaration redials for real.
     dial: Option<Arc<crate::mcp_dial::McpDial>>,
+    /// The activation record this store resolves non-forced activations
+    /// against; `new` and `with_dial` take the process home's.
+    activation: ActivationStore,
 }
 
 impl McpRuntimeStore {
@@ -64,6 +70,24 @@ impl McpRuntimeStore {
             generation: AtomicU64::new(1),
             entries: Mutex::new(BTreeMap::new()),
             dial: None,
+            activation: ActivationStore::process(),
+        }
+    }
+
+    /// Pointed at another home: test seams and embeddings that keep the record
+    /// somewhere of their own.
+    pub fn with_activation(
+        host: Arc<McpHostAssembly>,
+        state_dir: PathBuf,
+        activation: ActivationStore,
+    ) -> Self {
+        Self {
+            host,
+            state_dir,
+            generation: AtomicU64::new(1),
+            entries: Mutex::new(BTreeMap::new()),
+            dial: None,
+            activation,
         }
     }
 
@@ -81,6 +105,7 @@ impl McpRuntimeStore {
             generation: AtomicU64::new(1),
             entries: Mutex::new(BTreeMap::new()),
             dial: Some(dial),
+            activation: ActivationStore::process(),
         }
     }
 
@@ -173,6 +198,20 @@ fn empty_catalog() -> ToolCatalog {
 fn catalog_failure(failure: &CatalogFailure) -> String {
     match failure {
         CatalogFailure::Names(message) => message.clone(),
+    }
+}
+
+/// Go's two signin classes a caller must tell apart: a request that can
+/// never sign in, and everything the server's side said no to.
+fn signin_error(error: OAuthError) -> McpRuntimeError {
+    match error {
+        OAuthError::NotHttpTransport | OAuthError::ExplicitAuthConfigured => {
+            McpRuntimeError::SignInIneligible
+        }
+        OAuthError::CallbackTimeout => McpRuntimeError::SignInTimedOut,
+        OAuthError::ConsentRequired(host) => McpRuntimeError::SignInConsentRequired(host),
+        OAuthError::SignInDeclined => McpRuntimeError::SignInDeclined,
+        other => McpRuntimeError::Failed(other.to_string()),
     }
 }
 
@@ -271,7 +310,9 @@ impl McpRuntime for McpRuntimeStore {
         force_enable: bool,
         root: &Path,
     ) -> Result<McpLive, McpRuntimeError> {
-        if !force_enable && entry.auto_start == Some(false) {
+        // The activation record, not the declaration's auto_start, decides what
+        // a non-forced activation starts (Go registers through the same record).
+        if !force_enable && !starts_when_dialed(&self.activation, entry, &root.to_string_lossy()) {
             self.disconnect(&entry.name);
             return Ok(McpLive::state("disabled"));
         }
@@ -363,8 +404,25 @@ impl McpRuntime for McpRuntimeStore {
         })
     }
 
-    fn signin(&self, _entry: &PluginEntry, _root: &Path) -> Result<McpLive, McpRuntimeError> {
-        Err(McpRuntimeError::NoOAuthDriver)
+    fn signin(
+        &self,
+        entry: &PluginEntry,
+        root: &Path,
+        consent: &dyn SignInConsentGate,
+    ) -> Result<McpLive, McpRuntimeError> {
+        let spec = spec_from_entry(entry, root, &self.state_dir);
+        let request = AuthorizationRequest {
+            endpoint: spec.url.clone(),
+            transport: spec.transport.clone(),
+            headers: spec.headers.clone(),
+            env: spec.env.clone(),
+            state_dir: spec.state_dir.clone(),
+            ..AuthorizationRequest::default()
+        };
+        // Go authorizeAndReconnect: the stored token first, then the server
+        // reconnects with it. The gate runs before the browser opens.
+        oauth::authorize_in_production(&request, consent).map_err(signin_error)?;
+        self.reconnect(entry, root)
     }
 
     fn trust(&self, name: &str, digest: &str) -> Result<Vec<String>, McpRuntimeError> {
