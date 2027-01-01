@@ -30,7 +30,7 @@ use reasonix_session::hub::{
 };
 use reasonix_session::model::{OpenRuntimeRequest, RuntimeId};
 use reasonix_session::turns::TurnController;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt as _;
 
@@ -352,7 +352,7 @@ async fn a_priced_usage_event_reaches_the_status_body() {
             "sources",
             "workMs"
         ],
-        "cacheUnknown is omitempty (a split prompt reports none) and originalTotals never travels: {usage:?}"
+        "cacheUnknown is omitempty (a split prompt reports none) and a single-currency session carries no originalTotals buckets: {usage:?}"
     );
     assert_eq!(usage["requests"], 1);
     assert_eq!(usage["promptTokens"], 1500);
@@ -380,6 +380,59 @@ async fn a_priced_usage_event_reaches_the_status_body() {
         "a split prompt is not unknown: {cold}"
     );
     assert!(body["sessionCostQuote"].is_object(), "{body}");
+}
+
+/// A priced call the sink leaves attached: the quote rides into the ledger
+/// untouched, so a test can price two calls in different originals.
+fn emit_priced_usage(host: &Surface, amount: &str, currency: &str) {
+    use reasonix_contract::eventwire::usage::Usage;
+    use reasonix_contract::pricing::{CostQuote, Money};
+    let chained = reasonix_serve::sink::cost_quote_sink(host.broadcaster.clone(), None);
+    chained.emit(Event {
+        kind: "usage".to_owned(),
+        model_ref: "deepseek/deepseek-v4-flash".to_owned(),
+        usage: Some(Usage {
+            prompt_tokens: 900,
+            completion_tokens: 100,
+            source: String::new(),
+            cost_quote: Some(CostQuote {
+                original: Money {
+                    amount: amount.to_owned(),
+                    currency: currency.to_owned(),
+                },
+                ..CostQuote::default()
+            }),
+            ..Usage::default()
+        }),
+        ..Event::default()
+    });
+}
+
+/// The aggregate's per-currency buckets are the `originalTotals` the mirror
+/// names (ACP-016): one source's calls priced in two originals merge into
+/// buckets, and the status body carries them at the top level, sorted by code.
+#[tokio::test]
+async fn a_mixed_currency_session_reads_its_original_totals() {
+    let host = surface("status-usage-original-totals");
+    emit_priced_usage(&host, "0.12", "CNY");
+    emit_priced_usage(&host, "0.03", "USD");
+
+    let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["sessionUsage"]["originalTotals"],
+        json!([
+            {"amount": "0.12", "currency": "CNY"},
+            {"amount": "0.03", "currency": "USD"},
+        ]),
+        "the ledger's buckets are the totals, codes in order: {body}"
+    );
+    assert!(
+        body["sessionUsage"]["sources"][0]["cost"]["originalTotals"]
+            .as_array()
+            .is_some_and(|buckets| buckets.len() == 2),
+        "the source's merged quote carries the same buckets: {body}"
+    );
 }
 
 /// Go `CacheSplit` (quote.go:152): a request the endpoint did not split bills

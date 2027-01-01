@@ -219,6 +219,8 @@ fn one(
             currency: price.currency.clone(),
             source_url: price.source_url.clone(),
             checked: price.checked.clone(),
+            // The /models catalog never carries official (Go modelPrice, modelcaps.go).
+            official: false,
         });
 
     ModelEntryView {

@@ -78,6 +78,9 @@ pub(crate) struct ModelEffortView {
     pub supported_efforts: Vec<String>,
     #[serde(rename = "defaultEffort", skip_serializing_if = "String::is_empty")]
     pub default_effort: String,
+    // Declared ladders never claim it; Go sets Official on inherited ones only.
+    #[serde(skip_serializing_if = "is_false")]
+    pub official: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -99,6 +102,9 @@ pub(crate) struct ModelPriceView {
     pub source_url: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub checked: String,
+    // True only where the card is the vendor's own table's (Go modelPricesOf).
+    #[serde(skip_serializing_if = "is_false")]
+    pub official: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -109,7 +115,7 @@ fn is_zero(value: &i64) -> bool {
     *value == 0
 }
 
-fn price_view(price: &Pricing) -> ModelPriceView {
+fn price_view(vendor: &str, model: &str, price: &Pricing) -> ModelPriceView {
     ModelPriceView {
         input: price.input,
         output: price.output,
@@ -117,6 +123,8 @@ fn price_view(price: &Pricing) -> ModelPriceView {
         currency: price.currency.clone(),
         source_url: price.source_url.clone(),
         checked: price.checked.clone(),
+        official: !vendor.is_empty()
+            && reasonix_config::pricing::is_known_official_pricing(vendor, model, Some(price)),
     }
 }
 
@@ -143,6 +151,7 @@ pub(crate) fn slot_has_key(credentials_path: &Path, slot: &str) -> bool {
 }
 
 pub(crate) fn view(entry: &ProviderEntry, current: &str, has_key: bool) -> ProviderView {
+    let vendor = reasonix_config::provider::official_provider_kind(entry);
     let mut model_efforts = BTreeMap::new();
     let mut model_protocols = BTreeMap::new();
     let mut model_limits = BTreeMap::new();
@@ -153,6 +162,7 @@ pub(crate) fn view(entry: &ProviderEntry, current: &str, has_key: bool) -> Provi
                 ModelEffortView {
                     supported_efforts: over.supported_efforts.clone(),
                     default_effort: over.default_effort.clone(),
+                    official: false,
                 },
             );
         }
@@ -202,10 +212,10 @@ pub(crate) fn view(entry: &ProviderEntry, current: &str, has_key: bool) -> Provi
         model_prices: entry
             .prices
             .iter()
-            .map(|(model, price)| (model.clone(), price_view(price)))
+            .map(|(model, price)| (model.clone(), price_view(&vendor, model, price)))
             .collect(),
         billing_mode: entry.provider_billing_mode(),
-        official_pricing: !reasonix_config::provider::official_provider_kind(entry).is_empty(),
+        official_pricing: !vendor.is_empty(),
     }
 }
 
@@ -263,6 +273,64 @@ mod tests {
         let json = serde_json::to_value(view(&entry(), "deepseek", true)).expect("serializes");
         let rendered = json.to_string();
         assert!(!rendered.contains("sk-never-echoed"), "{rendered}");
+    }
+
+    /// Go modelPricesOf: `official` is the card the vendor's own table
+    /// carries, judged per model; a declared effort ladder never claims it
+    /// (Go sets Official on inherited ladders only).
+    #[test]
+    fn a_vendor_table_price_reads_official_and_a_user_price_does_not() {
+        use reasonix_config::provider::ProviderModelOverride;
+
+        let mut official = entry();
+        let card = reasonix_config::pricing::deep_seek_official_prices_for_currency("USD")
+            .remove(reasonix_config::pricing::DEEPSEEK_PRO_MODEL)
+            .expect("the vendor table prices the pro model");
+        official.prices.insert(
+            reasonix_config::pricing::DEEPSEEK_PRO_MODEL.to_owned(),
+            card,
+        );
+        let json = serde_json::to_value(view(&official, "deepseek", true)).expect("serializes");
+        assert_eq!(json["officialPricing"], true, "{json}");
+        assert_eq!(
+            json["modelPrices"][reasonix_config::pricing::DEEPSEEK_PRO_MODEL]["official"],
+            true,
+            "{json}"
+        );
+
+        let mut user = entry();
+        user.prices.insert(
+            reasonix_config::pricing::DEEPSEEK_PRO_MODEL.to_owned(),
+            Pricing {
+                input: 1.0,
+                output: 2.0,
+                currency: "USD".to_owned(),
+                ..Pricing::default()
+            },
+        );
+        let json = serde_json::to_value(view(&user, "deepseek", true)).expect("serializes");
+        assert!(
+            json["modelPrices"][reasonix_config::pricing::DEEPSEEK_PRO_MODEL]
+                .get("official")
+                .is_none(),
+            "a price the vendor's table does not carry is the user's own: {json}"
+        );
+
+        let mut declared = official;
+        declared.model_overrides.insert(
+            reasonix_config::pricing::DEEPSEEK_PRO_MODEL.to_owned(),
+            ProviderModelOverride {
+                supported_efforts: vec!["standard".to_owned()],
+                ..ProviderModelOverride::default()
+            },
+        );
+        let json = serde_json::to_value(view(&declared, "deepseek", true)).expect("serializes");
+        assert!(
+            json["modelEfforts"][reasonix_config::pricing::DEEPSEEK_PRO_MODEL]
+                .get("official")
+                .is_none(),
+            "a declared ladder is not the vendor's contract: {json}"
+        );
     }
 
     #[test]
