@@ -203,17 +203,19 @@ async fn wrong_method() -> Response {
     crate::refuse::method_not_allowed()
 }
 
+/// The `/status` route state: the runtime's controller, the broadcaster the
+/// subagent statuses ride, and the config file the modes read resolves through.
+pub(crate) type StatusState = (
+    Option<Arc<TurnController>>,
+    Option<Arc<dyn BroadcasterHandle>>,
+    PathBuf,
+);
+
 /// Go reads the snapshot off the controller the runtime was built with. A
 /// runtime whose controller is the host's own has no kernel-side state to
 /// report, and answering zeros would read as an idle session rather than as
 /// this build not being the one that knows.
-async fn runtime_status(
-    State((ctrl, bc, config_path)): State<(
-        Option<Arc<TurnController>>,
-        Option<Arc<dyn BroadcasterHandle>>,
-        PathBuf,
-    )>,
-) -> Response {
+async fn runtime_status(State((ctrl, bc, config_path)): State<StatusState>) -> Response {
     let Some(ctrl) = ctrl else {
         return crate::refuse::http_error(
             StatusCode::INTERNAL_SERVER_ERROR,

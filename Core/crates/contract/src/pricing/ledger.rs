@@ -9,7 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
-use super::amount::{add_saturating, format_amount, normalize_currency, parse_amount, Amount, ZERO};
+use super::amount::{
+    Amount, ZERO, add_saturating, format_amount, normalize_currency, parse_amount,
+};
 use super::quote::{
     AGGREGATE_COMMON_VALUATION, AGGREGATE_CURRENCY_BUCKETS, AGGREGATE_SINGLE_CURRENCY,
     BASIS_IDENTITY, COVERAGE_COMPLETE, COVERAGE_INCOMPLETE, COVERAGE_NONE, COVERAGE_PARTIAL,
@@ -134,7 +136,10 @@ impl Ledger {
     pub fn entries_by_source(&self) -> BTreeMap<&str, Vec<&LedgerEntry>> {
         let mut grouped: BTreeMap<&str, Vec<&LedgerEntry>> = BTreeMap::new();
         for entry in self.entries.values() {
-            grouped.entry(entry.usage_source.as_str()).or_default().push(entry);
+            grouped
+                .entry(entry.usage_source.as_str())
+                .or_default()
+                .push(entry);
         }
         grouped
     }
@@ -511,16 +516,19 @@ impl Accumulator {
         self.out.complete = false;
         if !self.cost_facts_complete() {
             self.out.display_status = DISPLAY_UNAVAILABLE.to_owned();
-            self.out.incomplete_reason = first_non_empty(&self.out.incomplete_reason, "incomplete_cost_fact");
+            self.out.incomplete_reason =
+                first_non_empty(&self.out.incomplete_reason, "incomplete_cost_fact");
         } else if self.original_complete && !self.original_currency.is_empty() {
             self.out.selected = Some(self.out.original.clone());
             self.out.display_status = DISPLAY_FALLBACK_ORIGINAL.to_owned();
             self.out.aggregate_mode = AGGREGATE_SINGLE_CURRENCY.to_owned();
-            self.out.incomplete_reason = first_non_empty(&self.out.incomplete_reason, "display_unavailable");
+            self.out.incomplete_reason =
+                first_non_empty(&self.out.incomplete_reason, "display_unavailable");
         } else {
             self.out.display_status = DISPLAY_BUCKETED.to_owned();
             self.out.aggregate_mode = AGGREGATE_CURRENCY_BUCKETS.to_owned();
-            self.out.incomplete_reason = first_non_empty(&self.out.incomplete_reason, "currency_buckets");
+            self.out.incomplete_reason =
+                first_non_empty(&self.out.incomplete_reason, "currency_buckets");
         }
         self.out
     }
@@ -620,9 +628,7 @@ pub fn fold_coverage(a: &str, b: &str) -> String {
     let b = coverage_or_none(b);
     if a == COVERAGE_NONE {
         b
-    } else if b == COVERAGE_NONE {
-        a
-    } else if a == b {
+    } else if b == COVERAGE_NONE || a == b {
         a
     } else {
         COVERAGE_PARTIAL.to_owned()
@@ -683,7 +689,10 @@ mod tests {
     #[test]
     fn a_model_switch_stays_two_entries() {
         let mut ledger = Ledger::default();
-        ledger.add(quote("1", "USD", "openai/gpt-6", "executor"), &tokens(100, 10, 60, 40));
+        ledger.add(
+            quote("1", "USD", "openai/gpt-6", "executor"),
+            &tokens(100, 10, 60, 40),
+        );
         ledger.add(
             quote("2", "USD", "openai/gpt-5.6", "executor"),
             &tokens(200, 20, 80, 120),
@@ -703,7 +712,10 @@ mod tests {
         priced.valuations.insert(
             "USD".to_owned(),
             Valuation {
-                money: Money { amount: "1.5".to_owned(), currency: "USD".to_owned() },
+                money: Money {
+                    amount: "1.5".to_owned(),
+                    currency: "USD".to_owned(),
+                },
                 basis: BASIS_IDENTITY.to_owned(),
                 ..Valuation::default()
             },
@@ -711,11 +723,17 @@ mod tests {
         ledger.add(priced.clone(), &tokens(100, 10, 60, 40));
         ledger.add(priced, &tokens(50, 5, 30, 20));
         let rows = ledger.entries_by_source();
-        let row = rows.get("executor").and_then(|rows| rows.first()).expect("one row");
+        let row = rows
+            .get("executor")
+            .and_then(|rows| rows.first())
+            .expect("one row");
         assert_eq!(row.request_count, 2);
         assert_eq!(row.prompt_tokens, 150);
         assert_eq!(row.quote.original.amount, "3");
-        assert_eq!(row.quote.valuations.get("USD").expect("usd").money.amount, "3");
+        assert_eq!(
+            row.quote.valuations.get("USD").expect("usd").money.amount,
+            "3"
+        );
     }
 
     // Mixed currencies cannot be one number: the entry falls into per-currency
@@ -723,8 +741,14 @@ mod tests {
     #[test]
     fn mixed_currencies_bucket_the_entry() {
         let mut ledger = Ledger::default();
-        ledger.add(quote("1", "USD", "openai/gpt-6", "executor"), &tokens(100, 10, 0, 100));
-        ledger.add(quote("2", "CNY", "openai/gpt-6", "executor"), &tokens(100, 10, 0, 100));
+        ledger.add(
+            quote("1", "USD", "openai/gpt-6", "executor"),
+            &tokens(100, 10, 0, 100),
+        );
+        ledger.add(
+            quote("2", "CNY", "openai/gpt-6", "executor"),
+            &tokens(100, 10, 0, 100),
+        );
         let row = ledger
             .entries_by_source()
             .get("executor")

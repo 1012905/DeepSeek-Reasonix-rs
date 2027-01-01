@@ -53,7 +53,7 @@ pub fn request_modes(entry: &ProviderEntry) -> Vec<ModelMode> {
         .filter(|decl| {
             decl.kinds.contains(&entry.kind.as_str()) && served_by_vendor(entry, &decl.vendor)
         })
-        .map(|decl| decl.mode.clone())
+        .map(|decl| decl.mode)
         .collect()
 }
 
