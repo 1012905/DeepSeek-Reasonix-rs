@@ -17,8 +17,12 @@ use bytes::Bytes;
 
 use reasonix_contract::event::Kind;
 use reasonix_contract::eventwire::event::Event;
+use reasonix_contract::pricing::{
+    LEDGER_SOURCE_EXECUTOR, Ledger, UsageTokens, aggregate_quotes, ledger_source,
+};
+use reasonix_contract::pricing::amount::normalize_currency;
 use reasonix_session::controller::BroadcasterHandle;
-use reasonix_session::fanout::FrameQueue;
+use reasonix_session::fanout::{ColdStartRow, FrameQueue, SessionUsageState, SourceUsageRow};
 
 /// Bytes, not frames: frames here span three orders of magnitude, so a count
 /// bounds nothing anyone cares about. 8MiB holds a whole session of
@@ -184,6 +188,17 @@ impl Subscriber {
     }
 }
 
+/// Go broadcaster.go's usage half: the occurrence ledger the status read
+/// aggregates from, the display currency the session pinned by notice, the
+/// answered work time, and the opening executor request.
+#[derive(Default)]
+struct UsageState {
+    ledger: Ledger,
+    display_currency: String,
+    work_ms: i64,
+    cold_start: Option<ColdStartRow>,
+}
+
 /// The broadcaster state guarded by one short-critical-section mutex. The
 /// `Arc` wrapper lets a `Subscription` keep this state alive past its
 /// broadcaster handle, so dropping a subscriber can never touch freed memory.
@@ -194,6 +209,7 @@ struct Inner {
     replay: ReplayLog,
     initial_notices_replayed: bool,
     on_tree_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    usage: UsageState,
 }
 
 /// The event fan-out one runtime's controller emits into. Seq is
@@ -215,6 +231,7 @@ impl Broadcaster {
                 replay: ReplayLog::default(),
                 initial_notices_replayed: false,
                 on_tree_changed: None,
+                usage: UsageState::default(),
             })),
         }
     }
@@ -240,6 +257,43 @@ impl Broadcaster {
             let kind = wire.kind.clone();
             inner.replay.add(seq, kind, data.clone());
         }
+        let kind = Kind::from_wire_name(&wire.kind);
+        // Go Emit's usage half (broadcaster.go:142-165): pin the display
+        // currency the session chose by notice, keep the answered work time,
+        // and file the quote in the ledger the status read aggregates from.
+        if kind == Some(Kind::Notice) && wire.code == "display_currency" {
+            inner.usage.display_currency = normalize_currency(&wire.detail);
+        }
+        if kind == Some(Kind::TurnDone) && wire.work_duration_ms > 0 {
+            inner.usage.work_ms += wire.work_duration_ms;
+        }
+        if let (Some(Kind::Usage), Some(u)) = (kind, wire.usage.as_ref())
+            && let Some(quote) = u.cost_quote.clone()
+        {
+            // The wire usage carries no cache-write split, so the ledger sees
+            // exactly what the endpoint reported on this event.
+            let tokens = UsageTokens {
+                prompt_tokens: u.prompt_tokens,
+                completion_tokens: u.completion_tokens,
+                cache_hit_tokens: u.cache_hit_tokens,
+                cache_miss_tokens: u.cache_miss_tokens,
+                cache_write_tokens: 0,
+                cache_write_billed_tokens: 0,
+                estimated: u.estimated,
+            };
+            let opening = inner.usage.cold_start.is_none()
+                && ledger_source(&quote) == LEDGER_SOURCE_EXECUTOR;
+            inner.usage.ledger.add(quote, &tokens);
+            if opening {
+                let (hit, miss, unknown) = tokens.cache_split();
+                inner.usage.cold_start = Some(ColdStartRow {
+                    prompt_tokens: tokens.prompt_tokens,
+                    cache_hit_tokens: hit,
+                    cache_miss_tokens: miss,
+                    cache_unknown_tokens: unknown,
+                });
+            }
+        }
         for sub in inner.subs.values() {
             sub.push(
                 Frame {
@@ -253,7 +307,6 @@ impl Broadcaster {
         // a peer message or a turn boundary re-opens what the session list
         // says, without any frame a person would see.
         let observer = inner.on_tree_changed.clone();
-        let kind = Kind::from_wire_name(&wire.kind);
         let code = wire.code.as_str();
         drop(inner);
         if let Some(observer) = observer
@@ -416,6 +469,12 @@ impl Broadcaster {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.replay.reset();
         inner.initial_notices_replayed = false;
+        // Go ResetSession (broadcaster.go:87-89): the usage totals are "since
+        // this session was opened in this run"; the pinned display currency is
+        // a stored valuation binding and outlives the switch.
+        inner.usage.ledger = Ledger::default();
+        inner.usage.work_ms = 0;
+        inner.usage.cold_start = None;
     }
 
     /// Go `observeTree`: the callback a hub pins so tree-relevant frames
@@ -456,6 +515,47 @@ impl BroadcasterHandle for Broadcaster {
 
     fn replay(&self, after: i64) -> (Vec<Bytes>, bool) {
         Broadcaster::replay(self, after)
+    }
+
+    /// Go `Broadcaster.SessionUsage` (session_usage.go:60): totals by source
+    /// under one lock hold, each source's quotes aggregated to the pinned
+    /// display currency, plus the session's own aggregate quote.
+    fn session_usage(&self) -> SessionUsageState {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let usage = &inner.usage;
+        let mut state = SessionUsageState {
+            work_ms: usage.work_ms,
+            sources: Vec::new(),
+            cold_start: usage.cold_start.clone(),
+            cost_quote: usage.ledger.total(&usage.display_currency),
+        };
+        for (name, entries) in usage.ledger.entries_by_source() {
+            let (mut requests, mut prompt, mut completion) = (0i64, 0i64, 0i64);
+            let (mut hit, mut miss, mut unknown) = (0i64, 0i64, 0i64);
+            let mut quotes: Vec<_> = Vec::with_capacity(entries.len());
+            for entry in entries {
+                requests += entry.request_count;
+                prompt += entry.prompt_tokens;
+                completion += entry.completion_tokens;
+                hit += entry.cache_hit_tokens;
+                miss += entry.cache_miss_tokens;
+                unknown += entry.cache_unknown_tokens;
+                quotes.push(entry.quote.clone());
+            }
+            quotes.sort_by(|a, b| a.model_ref.cmp(&b.model_ref));
+            let cost = aggregate_quotes(&quotes, &usage.display_currency);
+            state.sources.push(SourceUsageRow {
+                source: name.to_owned(),
+                requests,
+                prompt_tokens: prompt,
+                completion_tokens: completion,
+                cache_hit_tokens: hit,
+                cache_miss_tokens: miss,
+                cache_unknown_tokens: unknown,
+                cost,
+            });
+        }
+        state
     }
 }
 

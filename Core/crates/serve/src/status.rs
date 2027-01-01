@@ -16,12 +16,14 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get;
+use reasonix_contract::pricing::CostQuote;
+use reasonix_session::controller::{BroadcasterHandle, Controller};
+use reasonix_session::fanout::SessionUsageState;
 use reasonix_session::goal::GoalState;
 use reasonix_state::store::session_goal_state;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use reasonix_session::controller::Controller;
 use reasonix_session::turns::TurnController;
 use reasonix_tools::builtin::jobs::View;
 
@@ -104,8 +106,8 @@ pub struct StatusSnapshot {
     pub vision: Option<bool>,
     pub vision_declared: Option<bool>,
     pub modes: Option<Value>,
-    pub session_cost_quote: Option<Value>,
-    pub session_usage: Option<Value>,
+    pub session_cost_quote: Option<CostQuote>,
+    pub session_usage: Option<SessionUsage>,
     pub jobs: Option<Value>,
     pub ended_jobs: Option<Value>,
     pub tariff: Option<Value>,
@@ -163,8 +165,8 @@ impl StatusSnapshot {
             ("vision", self.vision.map(|v| json!(v))),
             ("visionDeclared", self.vision_declared.map(|v| json!(v))),
             ("modes", self.modes.clone()),
-            ("sessionCostQuote", self.session_cost_quote.clone()),
-            ("sessionUsage", self.session_usage.clone()),
+            ("sessionCostQuote", self.session_cost_quote.as_ref().map(|v| json!(v))),
+            ("sessionUsage", self.session_usage.as_ref().map(|v| json!(v))),
             ("jobs", self.jobs.clone()),
             ("endedJobs", self.ended_jobs.clone()),
             ("tariff", self.tariff.clone()),
@@ -175,13 +177,16 @@ impl StatusSnapshot {
 /// The per-runtime `/status` (Go `routes.go:89`, mounted inside
 /// `Server.routes()`; the hub-level path falls through to the first local
 /// runtime exactly as Go's `routeDefault` does).
-pub(crate) fn status_routes(ctrl: Option<Arc<TurnController>>) -> Router {
+pub(crate) fn status_routes(
+    ctrl: Option<Arc<TurnController>>,
+    bc: Option<Arc<dyn BroadcasterHandle>>,
+) -> Router {
     Router::new()
         .route("/status", get(runtime_status).fallback(wrong_method))
         // Go wraps both `/status` and `/rt/{id}/status` in `routine()`: the
         // four-times-a-second poll stays out of the INFO log on success.
         .route_layer(axum::middleware::from_fn(crate::router::routine_middleware))
-        .with_state(ctrl)
+        .with_state((ctrl, bc))
 }
 
 async fn wrong_method() -> Response {
@@ -192,16 +197,22 @@ async fn wrong_method() -> Response {
 /// runtime whose controller is the host's own has no kernel-side state to
 /// report, and answering zeros would read as an idle session rather than as
 /// this build not being the one that knows.
-async fn runtime_status(State(ctrl): State<Option<Arc<TurnController>>>) -> Response {
+async fn runtime_status(
+    State((ctrl, bc)): State<(
+        Option<Arc<TurnController>>,
+        Option<Arc<dyn BroadcasterHandle>>,
+    )>,
+) -> Response {
     let Some(ctrl) = ctrl else {
         return crate::refuse::http_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "session status is not part of this build",
         );
     };
-    // The goal sidecar is blocking file I/O on the poll path (§10.3); the
-    // four-times-a-second read must not hold the runtime's executor on it.
-    match tokio::task::spawn_blocking(move || snapshot_of(&ctrl)).await {
+    // The goal sidecar and the usage grouping are blocking reads on the poll
+    // path (§10.3); the four-times-a-second read must not hold the runtime's
+    // executor on them.
+    match tokio::task::spawn_blocking(move || snapshot_of(&ctrl, bc.as_ref())).await {
         Ok(snapshot) => write_json(&snapshot.body()),
         Err(_) => crate::refuse::http_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -210,11 +221,19 @@ async fn runtime_status(State(ctrl): State<Option<Arc<TurnController>>>) -> Resp
     }
 }
 
-/// The kernel-owned half of the snapshot. Settings, usage and tariff are their
-/// owners' rows and stay absent here; the job arrays are the bound table's reads,
-/// each written only where that surface has a row.
-fn snapshot_of(ctrl: &Arc<TurnController>) -> StatusSnapshot {
+/// The kernel-owned half of the snapshot. Settings, effort and tariff are
+/// their owners' rows and stay absent here; the job arrays are the bound
+/// table's reads, each written only where that surface has a row. The usage
+/// pair is unconditional like Go's map: a runtime without a broadcaster
+/// handle answers the same zero a fresh Go session does.
+fn snapshot_of(
+    ctrl: &Arc<TurnController>,
+    bc: Option<&Arc<dyn BroadcasterHandle>>,
+) -> StatusSnapshot {
     let (jobs, ended_jobs) = job_arrays(ctrl);
+    let usage = bc
+        .map(|b| b.session_usage())
+        .unwrap_or_else(SessionUsageState::empty);
     StatusSnapshot {
         label: ctrl.label().to_owned(),
         turn_in_flight: ctrl.turn_in_flight(),
@@ -223,10 +242,53 @@ fn snapshot_of(ctrl: &Arc<TurnController>) -> StatusSnapshot {
         workspace_root: ctrl.workspace_root(),
         session_path: ctrl.session_path(),
         goal_runtime: goal_runtime_of(ctrl),
+        session_cost_quote: Some(usage.cost_quote.clone()),
+        session_usage: Some(usage_view(&usage)),
         jobs,
         ended_jobs,
         ..StatusSnapshot::default()
     }
+}
+
+/// Projects the handle's usage state into the wire views (Go
+/// `Broadcaster.SessionUsage`): the top-level totals are the sums over the
+/// sources, which is how Go builds them too.
+fn usage_view(state: &SessionUsageState) -> SessionUsage {
+    let mut view = SessionUsage {
+        requests: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        cache_hit: 0,
+        cache_miss: 0,
+        cache_unknown: 0,
+        work_ms: state.work_ms,
+        sources: Vec::with_capacity(state.sources.len()),
+        cold_start: state.cold_start.as_ref().map(|c| ColdStartUsage {
+            prompt_tokens: c.prompt_tokens,
+            cache_hit: c.cache_hit_tokens,
+            cache_miss: c.cache_miss_tokens,
+            cache_unknown: c.cache_unknown_tokens,
+        }),
+    };
+    for row in &state.sources {
+        view.requests += row.requests;
+        view.prompt_tokens += row.prompt_tokens;
+        view.completion_tokens += row.completion_tokens;
+        view.cache_hit += row.cache_hit_tokens;
+        view.cache_miss += row.cache_miss_tokens;
+        view.cache_unknown += row.cache_unknown_tokens;
+        view.sources.push(SourceUsage {
+            source: row.source.clone(),
+            requests: row.requests,
+            prompt_tokens: row.prompt_tokens,
+            completion_tokens: row.completion_tokens,
+            cache_hit: row.cache_hit_tokens,
+            cache_miss: row.cache_miss_tokens,
+            cache_unknown: row.cache_unknown_tokens,
+            cost: row.cost.clone(),
+        });
+    }
+    view
 }
 
 /// Go `goalRuntime()` (settings.go:391-397): the view exists only under a
@@ -266,7 +328,7 @@ fn goal_view_of(state: &GoalState) -> GoalRuntimeView {
 /// `json:"-"` on the view, so they stay off the wire here too.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct GoalRuntimeView {
+pub struct GoalRuntimeView {
     turns_used: i64,
     tokens_used: i64,
     requests_used: i64,
@@ -276,6 +338,60 @@ struct GoalRuntimeView {
     last_reason: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     stop_cause: String,
+}
+
+/// Go `SessionUsage` (session_usage.go:20): the session's usage grouped by
+/// source, plus the aggregate quote the cost total is. Both keys are
+/// unconditional on Go's map, so a fresh session reports its zero, and
+/// `sources` is `[]` rather than absent when nothing has been spent yet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionUsage {
+    requests: i64,
+    prompt_tokens: i64,
+    completion_tokens: i64,
+    cache_hit: i64,
+    cache_miss: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    cache_unknown: i64,
+    work_ms: i64,
+    sources: Vec<SourceUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cold_start: Option<ColdStartUsage>,
+}
+
+/// Go `SourceUsage` (session_usage.go:12): one usage source's spend since the
+/// session was opened in this run, its cost already aggregated to the
+/// session's display currency.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceUsage {
+    source: String,
+    requests: i64,
+    prompt_tokens: i64,
+    completion_tokens: i64,
+    cache_hit: i64,
+    cache_miss: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    cache_unknown: i64,
+    cost: CostQuote,
+}
+
+/// Go `ColdStartUsage` (session_usage.go:44): the session's opening executor
+/// request, split the way the ledger split it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColdStartUsage {
+    prompt_tokens: i64,
+    cache_hit: i64,
+    cache_miss: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    cache_unknown: i64,
+}
+
+/// Go's `omitempty` on an int: zero is absent from the wire, not written.
+fn is_zero(v: &i64) -> bool {
+    *v == 0
 }
 
 /// Go `jobs.View` in the names `port/session.ts`'s `JobEntry` reads: the four
@@ -380,13 +496,18 @@ mod tests {
         })
     }
 
-    async fn drive(ctrl: Option<Arc<TurnController>>, method: Method, path: &str) -> Response {
+    async fn drive(
+        ctrl: Option<Arc<TurnController>>,
+        bc: Option<Arc<dyn BroadcasterHandle>>,
+        method: Method,
+        path: &str,
+    ) -> Response {
         let request = axum::extract::Request::builder()
             .method(method)
             .uri(path)
             .body(Body::empty())
             .unwrap();
-        status_routes(ctrl)
+        status_routes(ctrl, bc)
             .oneshot(request)
             .await
             .expect("router call")
@@ -443,6 +564,60 @@ mod tests {
             "a present null is not an absent key"
         );
         assert_eq!(body.len(), FIXED_KEYS.len() + 3, "nothing else arrives");
+    }
+
+    #[test]
+    fn the_usage_views_answer_in_go_s_names() {
+        let state = SessionUsageState {
+            work_ms: 4200,
+            sources: vec![reasonix_session::fanout::SourceUsageRow {
+                source: "executor".to_owned(),
+                requests: 2,
+                prompt_tokens: 1500,
+                completion_tokens: 300,
+                cache_hit_tokens: 1100,
+                cache_miss_tokens: 400,
+                cache_unknown_tokens: 0,
+                cost: CostQuote::default(),
+            }],
+            cold_start: Some(reasonix_session::fanout::ColdStartRow {
+                prompt_tokens: 1500,
+                cache_hit_tokens: 0,
+                cache_miss_tokens: 1500,
+                cache_unknown_tokens: 1500,
+            }),
+            cost_quote: CostQuote::default(),
+        };
+        let body = json!(usage_view(&state));
+        let names: Vec<&str> = body
+            .as_object()
+            .expect("the view serialises to an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "cacheHit",
+                "cacheMiss",
+                "coldStart",
+                "completionTokens",
+                "promptTokens",
+                "requests",
+                "sources",
+                "workMs"
+            ],
+            "cacheUnknown is omitempty (zero absent), and the totals are the source sums"
+        );
+        assert_eq!(body["requests"], json!(2));
+        assert_eq!(body["promptTokens"], json!(1500));
+        assert_eq!(body["workMs"], json!(4200));
+        let source = &body["sources"][0];
+        assert_eq!(source["source"], json!("executor"));
+        assert_eq!(source["cacheUnknown"], json!(null), "zero is omitted");
+        let cold = &body["coldStart"];
+        assert_eq!(cold["cacheUnknown"], json!(1500));
+        assert_eq!(cold["cacheHit"], json!(0), "a written zero is an answer");
     }
 
     #[test]
@@ -503,7 +678,8 @@ mod tests {
     #[tokio::test]
     async fn the_route_answers_the_controllers_own_state() {
         let ctrl = controller("deepseek-chat", "/work/root");
-        let (status, json, raw) = json_of(drive(Some(ctrl), Method::GET, "/status").await).await;
+        let (status, json, raw) =
+            json_of(drive(Some(ctrl), None, Method::GET, "/status").await).await;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert!(raw.ends_with('\n'), "writeJSON terminates the body");
         assert_eq!(json["label"], "deepseek-chat");
@@ -512,15 +688,25 @@ mod tests {
         assert_eq!(json["busy"], false);
         assert_eq!(json["sessionPath"], "");
         assert_eq!(json["cwd"], "");
-        assert_eq!(json.as_object().map(|m| m.len()), Some(FIXED_KEYS.len()));
+        // Go writes both usage keys unconditionally; a handle-less runtime
+        // answers the same zero a fresh Go session does.
+        assert!(
+            json["sessionUsage"].is_object() && json["sessionCostQuote"].is_object(),
+            "the usage pair is unconditional, not absent"
+        );
+        assert_eq!(json["sessionUsage"]["sources"], json!([]));
+        assert_eq!(json["sessionUsage"]["workMs"], json!(0));
+        assert_eq!(json.as_object().map(|m| m.len()), Some(FIXED_KEYS.len() + 2));
     }
 
     #[tokio::test]
     async fn an_admitted_turn_marks_both_running_keys() {
         let ctrl = controller("deepseek-chat", "/work/root");
-        let (_, idle, _) = json_of(drive(Some(ctrl.clone()), Method::GET, "/status").await).await;
+        let (_, idle, _) =
+            json_of(drive(Some(ctrl.clone()), None, Method::GET, "/status").await).await;
         assert!(ctrl.try_admit());
-        let (_, active, _) = json_of(drive(Some(ctrl), Method::GET, "/status").await).await;
+        let (_, active, _) =
+            json_of(drive(Some(ctrl), None, Method::GET, "/status").await).await;
         assert_eq!(idle["running"], false);
         assert_eq!(active["running"], true);
         assert_eq!(active["busy"], true);
@@ -543,14 +729,14 @@ mod tests {
     #[tokio::test]
     async fn a_post_to_status_is_a_typed_method_refusal() {
         let (status, json, _) =
-            json_of(drive(Some(controller("l", "/r")), Method::POST, "/status").await).await;
+            json_of(drive(Some(controller("l", "/r")), None, Method::POST, "/status").await).await;
         assert_eq!(status, axum::http::StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(json["code"], crate::refuse::METHOD_NOT_ALLOWED);
     }
 
     #[tokio::test]
     async fn a_host_owned_runtime_refuses_rather_than_reporting_zeros() {
-        let response = drive(None, Method::GET, "/status").await;
+        let response = drive(None, None, Method::GET, "/status").await;
         assert_eq!(
             response.status(),
             axum::http::StatusCode::INTERNAL_SERVER_ERROR

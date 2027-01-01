@@ -24,6 +24,7 @@ use reasonix_serve::broadcaster::Broadcaster;
 use reasonix_serve::gate::TOKEN_COOKIE;
 use reasonix_serve::host_grants::HostGrants;
 use reasonix_serve::router::{RouterConfig, build_router_with_token_mode};
+use reasonix_serve::sink::Sink as _;
 use reasonix_session::hub::{
     Hub, HubOptions, HubPaths, ProviderPosture, RuntimeKit, RuntimeKitFactory, RuntimeSpec,
 };
@@ -45,12 +46,26 @@ impl Sink for NullSink {
     fn record_memory_recall(&self, _audit: MemoryRecallAudit) {}
 }
 
-struct TestKit;
+struct TestKit {
+    /// The broadcaster the runtime took, so a test drives the same fan-out
+    /// the status route reads through the real quote-sink chain.
+    minted: Arc<std::sync::OnceLock<Arc<Broadcaster>>>,
+}
+
+impl TestKit {
+    fn new() -> Self {
+        Self {
+            minted: Arc::new(std::sync::OnceLock::new()),
+        }
+    }
+}
 
 impl RuntimeKitFactory for TestKit {
     fn kit(&self) -> RuntimeKit {
+        let broadcaster = Arc::new(Broadcaster::new());
+        let _ = self.minted.set(broadcaster.clone());
         RuntimeKit {
-            broadcaster: Arc::new(Broadcaster::new()),
+            broadcaster,
             sink: Arc::new(NullSink),
             approval: None,
         }
@@ -69,10 +84,13 @@ fn scratch(name: &str) -> TempDir {
 struct Surface {
     app: Router,
     hub: Arc<Hub>,
-    ctrl: Arc<TurnController>,
+    _ctrl: Arc<TurnController>,
+    /// The broadcaster this runtime's kit minted — the concrete end of the
+    /// real sink chain a usage event rides.
+    broadcaster: Arc<Broadcaster>,
     /// The user config the appearance route reads; the modes producer
     /// resolves the runtime's provider entry from it.
-    config_path: PathBuf,
+    _config_path: PathBuf,
     session_path: PathBuf,
     _scratch: TempDir,
 }
@@ -90,6 +108,7 @@ fn surface(name: &str) -> Surface {
     let config_path = scratch.path().join("config.toml");
     std::fs::write(&config_path, "").expect("write the empty config fixture");
     let session_path = state.join(TRANSCRIPT);
+    let kit = Arc::new(TestKit::new());
     let hub = Arc::new(Hub::with_options(
         HubPaths {
             state_root: state.clone(),
@@ -101,7 +120,7 @@ fn surface(name: &str) -> Surface {
                 workspace_root: root.clone(),
                 ..RuntimeSpec::default()
             },
-            kit: Arc::new(TestKit),
+            kit: kit.clone(),
             extension_surfaces: None,
             legacy_migration: None,
             legacy_listings: None,
@@ -133,8 +152,13 @@ fn surface(name: &str) -> Surface {
             true,
         ),
         hub,
-        ctrl,
-        config_path,
+        _ctrl: ctrl,
+        broadcaster: kit
+            .minted
+            .get()
+            .expect("the runtime took the minted broadcaster")
+            .clone(),
+        _config_path: config_path,
         session_path,
         _scratch: scratch,
     }
@@ -246,4 +270,136 @@ async fn an_empty_goal_text_writes_no_goalruntime_key() {
     let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.get("goalRuntime").is_none(), "{body}");
+}
+
+/// Emits one usage event through the real sink chain — boot wraps the
+/// broadcaster in the quote sink before emitters ever see it — and answers
+/// the status body. `source` files the quote under a named usage source.
+fn emit_usage(
+    host: &Surface,
+    source: &str,
+    prompt: i64,
+    completion: i64,
+    hit: i64,
+    miss: i64,
+) {
+    use reasonix_contract::eventwire::usage::Usage;
+    let chained = reasonix_serve::sink::cost_quote_sink(host.broadcaster.clone(), None);
+    chained.emit(Event {
+        kind: "usage".to_owned(),
+        model_ref: "deepseek/deepseek-v4-flash".to_owned(),
+        usage: Some(Usage {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            cache_hit_tokens: hit,
+            cache_miss_tokens: miss,
+            source: source.to_owned(),
+            ..Usage::default()
+        }),
+        ..Event::default()
+    });
+}
+
+/// Go settings.go:265-266 writes the usage pair unconditionally, and a usage
+/// event priced by the quote sink reaches it: the row carries the split
+/// totals in Go's names, its cost fact, and the opening executor request as
+/// `coldStart`.
+#[tokio::test]
+async fn a_priced_usage_event_reaches_the_status_body() {
+    let host = surface("status-usage-quote");
+    emit_usage(&host, "", 1500, 300, 1100, 400);
+
+    let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let usage = body["sessionUsage"].as_object().expect("usage object");
+    let mut names: Vec<&str> = usage.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        vec![
+            "cacheHit",
+            "cacheMiss",
+            "coldStart",
+            "completionTokens",
+            "promptTokens",
+            "requests",
+            "sources",
+            "workMs"
+        ],
+        "cacheUnknown is omitempty (a split prompt reports none) and originalTotals never travels: {usage:?}"
+    );
+    assert_eq!(usage["requests"], 1);
+    assert_eq!(usage["promptTokens"], 1500);
+    assert_eq!(usage["completionTokens"], 300);
+    assert_eq!(usage["cacheHit"], 1100);
+    assert_eq!(usage["cacheMiss"], 400);
+    let source = &usage["sources"][0];
+    assert_eq!(source["source"], "executor", "an unnamed source files under executor");
+    assert_eq!(source["requests"], 1);
+    assert_eq!(source["promptTokens"], 1500);
+    let cost = source["cost"].as_object().expect("the cost fact");
+    assert_eq!(cost["estimated"], true);
+    assert_eq!(cost["coverage"], "incomplete");
+    assert_eq!(cost["displayStatus"], "unavailable");
+    assert_eq!(cost["incompleteReason"], "no_price");
+    let cold = &usage["coldStart"];
+    assert_eq!(cold["promptTokens"], 1500);
+    assert_eq!(cold["cacheHit"], 1100);
+    assert_eq!(cold["cacheMiss"], 400);
+    assert!(
+        cold.get("cacheUnknown").is_none(),
+        "a split prompt is not unknown: {cold}"
+    );
+    assert!(body["sessionCostQuote"].is_object(), "{body}");
+}
+
+/// Go `CacheSplit` (quote.go:152): a request the endpoint did not split bills
+/// its whole prompt as a miss and reports it as unknown too, so a hit rate
+/// can leave it out.
+#[tokio::test]
+async fn an_unsplit_prompt_reports_itself_as_cache_unknown() {
+    let host = surface("status-usage-unsplit");
+    emit_usage(&host, "", 1500, 300, 0, 0);
+
+    let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let source = &body["sessionUsage"]["sources"][0];
+    assert_eq!(source["cacheMiss"], 1500);
+    assert_eq!(source["cacheUnknown"], 1500);
+    let cold = &body["sessionUsage"]["coldStart"];
+    assert_eq!(cold["cacheMiss"], 1500);
+    assert_eq!(cold["cacheUnknown"], 1500);
+}
+
+/// Go broadcaster.go:149 keeps the answered work time of the turns that gave
+/// a final answer; failed and cancelled turns add nothing (a zero
+/// `workDurationMs` is not kept either).
+#[tokio::test]
+async fn turn_done_work_time_accrues_into_sessionusage() {
+    let host = surface("status-usage-workms");
+    let chained = reasonix_serve::sink::cost_quote_sink(host.broadcaster.clone(), None);
+    chained.emit(Event {
+        kind: "turn_done".to_owned(),
+        work_duration_ms: 1500,
+        ..Event::default()
+    });
+    chained.emit(Event {
+        kind: "turn_done".to_owned(),
+        work_duration_ms: 900,
+        ..Event::default()
+    });
+    chained.emit(Event {
+        kind: "turn_done".to_owned(),
+        work_duration_ms: 0,
+        ..Event::default()
+    });
+
+    let (status, body) = ask(&host.app, &status_path(&host.hub)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sessionUsage"]["workMs"], 2400);
+    assert!(
+        body["sessionUsage"]["sources"].as_array().expect("sources").is_empty(),
+        "a turn with no priced call files no source row: {body}"
+    );
 }

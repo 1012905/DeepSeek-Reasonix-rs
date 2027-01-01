@@ -304,8 +304,9 @@ async fn a_table_with_no_rows_in_scope_writes_neither_key() {
     );
     assert_eq!(
         body.as_object().map(|m| m.len()),
-        Some(FIXED_KEYS.len()),
-        "the job family adds nothing to an idle runtime"
+        Some(FIXED_KEYS.len() + 2),
+        "the job family adds nothing to an idle runtime; the usage pair is \
+         unconditional (settings.go:265-266) and is the only extra"
     );
 }
 

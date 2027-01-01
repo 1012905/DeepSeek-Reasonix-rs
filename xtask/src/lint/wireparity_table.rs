@@ -2891,6 +2891,31 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/status"),
     },
+    // The usage rows ride the same status read; their producer is
+    // `usage_view` in status.rs over the broadcaster handle's grouped
+    // ledger, with the per-currency buckets off the wire.
+    ReadyPair {
+        go_file: "internal/frontend/serve/session_usage.go",
+        go_type: "SourceUsage",
+        ts_file: SESSION,
+        ts_type: "SourceUsage",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "SourceUsage",
+        reason: "one usage source's spend under the status read (GET /status), cost already aggregated",
+        fields: None,
+        emitter: route("/status"),
+    },
+    ReadyPair {
+        go_file: "internal/frontend/serve/session_usage.go",
+        go_type: "ColdStartUsage",
+        ts_file: SESSION,
+        ts_type: "ColdStartUsage",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "ColdStartUsage",
+        reason: "the session's opening executor request under the status read (GET /status)",
+        fields: None,
+        emitter: route("/status"),
+    },
     // The market browse pair (GET /market/packages, GET /market/packages/{handle}/{name}).
     ReadyPair {
         go_file: "internal/frontend/serve/market.go:44-47",
@@ -3115,23 +3140,21 @@ pub(crate) const PENDING: &[PendingRow] = &[
         ts_file: WIRE,
         ts_type: "AskAnswer",
     },
+    // The usage row (GET /status) is `usage_view` in status.rs over the
+    // broadcaster handle's grouped ledger; `originalTotals` stays pending: the
+    // TS mirror names the kernel's per-currency buckets, the Rust status body
+    // never writes the key, and a declared subset that drops it would read
+    // "no buckets" as "no divergence".
+    // The usage row (GET /status) is `usage_view` in status.rs over the
+    // broadcaster handle's grouped ledger; `originalTotals` stays pending: the
+    // TS mirror names the kernel's per-currency buckets, the Rust status body
+    // never writes the key, and a declared subset that drops it would read
+    // "no buckets" as "no divergence".
     PendingRow {
         go_file: "internal/frontend/serve/session_usage.go",
         go_type: "SessionUsage",
         ts_file: SESSION,
         ts_type: "SessionUsage",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/session_usage.go",
-        go_type: "SourceUsage",
-        ts_file: SESSION,
-        ts_type: "SourceUsage",
-    },
-    PendingRow {
-        go_file: "internal/frontend/serve/session_usage.go",
-        go_type: "ColdStartUsage",
-        ts_file: SESSION,
-        ts_type: "ColdStartUsage",
     },
     PendingRow {
         go_file: "internal/platform/browser/session.go",
