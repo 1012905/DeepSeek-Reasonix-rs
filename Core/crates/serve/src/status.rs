@@ -8,6 +8,7 @@
 //! client can tell "no plan workflow" from "plan workflow, phase X".
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::Router;
@@ -15,6 +16,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get;
+use reasonix_session::goal::GoalState;
+use reasonix_state::store::session_goal_state;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -91,7 +94,7 @@ pub struct StatusSnapshot {
     pub cache_hit: i64,
     pub cache_miss: i64,
     pub agent_composition: Option<Value>,
-    pub goal_runtime: Option<Value>,
+    pub goal_runtime: Option<GoalRuntimeView>,
     pub decisions: Option<Value>,
     pub plan_phase: Option<String>,
     pub last_usage: Option<Value>,
@@ -147,7 +150,7 @@ impl StatusSnapshot {
     fn conditional(&self) -> [(&'static str, Option<Value>); 16] {
         [
             ("agentComposition", self.agent_composition.clone()),
-            ("goalRuntime", self.goal_runtime.clone()),
+            ("goalRuntime", self.goal_runtime.as_ref().map(|v| json!(v))),
             ("decisions", self.decisions.clone()),
             ("planPhase", self.plan_phase.as_ref().map(|v| json!(v))),
             ("lastUsage", self.last_usage.clone()),
@@ -196,7 +199,15 @@ async fn runtime_status(State(ctrl): State<Option<Arc<TurnController>>>) -> Resp
             "session status is not part of this build",
         );
     };
-    write_json(&snapshot_of(&ctrl).body())
+    // The goal sidecar is blocking file I/O on the poll path (§10.3); the
+    // four-times-a-second read must not hold the runtime's executor on it.
+    match tokio::task::spawn_blocking(move || snapshot_of(&ctrl)).await {
+        Ok(snapshot) => write_json(&snapshot.body()),
+        Err(_) => crate::refuse::http_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "session status read failed",
+        ),
+    }
 }
 
 /// The kernel-owned half of the snapshot. Settings, usage and tariff are their
@@ -211,10 +222,60 @@ fn snapshot_of(ctrl: &Arc<TurnController>) -> StatusSnapshot {
         cwd: ctrl.session_dir(),
         workspace_root: ctrl.workspace_root(),
         session_path: ctrl.session_path(),
+        goal_runtime: goal_runtime_of(ctrl),
         jobs,
         ended_jobs,
         ..StatusSnapshot::default()
     }
+}
+
+/// Go `goalRuntime()` (settings.go:391-397): the view exists only under a
+/// goal, and the goal text is what separates that arm from a finished run's
+/// zero counters.
+fn goal_runtime_of(ctrl: &Arc<TurnController>) -> Option<GoalRuntimeView> {
+    let path = session_goal_state(Path::new(&ctrl.session_path()));
+    let raw = std::fs::read(path).ok()?;
+    let state: GoalState = serde_json::from_slice(&raw).ok()?;
+    if state.goal.trim().is_empty() {
+        return None;
+    }
+    Some(goal_view_of(&state))
+}
+
+/// Go `runtimeView()` (goal_runtime_view.go:26): `lastReason` prefers the
+/// evaluator's word and falls through to the continuation's. The live FSM
+/// rides a later wave (SESS-051); the persisted sidecar is the goal state
+/// this build has.
+fn goal_view_of(state: &GoalState) -> GoalRuntimeView {
+    GoalRuntimeView {
+        turns_used: state.turns_used,
+        tokens_used: state.tokens_used,
+        requests_used: state.requests_used,
+        work_duration_ms: state.work_duration_ms,
+        no_progress_turns: state.no_progress_turns,
+        last_reason: if state.last_evaluator_reason.is_empty() {
+            state.last_continuation_reason.clone()
+        } else {
+            state.last_evaluator_reason.clone()
+        },
+        stop_cause: state.stop_cause.clone(),
+    }
+}
+
+/// Go `GoalRuntimeView` (goal_runtime_view.go:8): the budget limits are
+/// `json:"-"` on the view, so they stay off the wire here too.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GoalRuntimeView {
+    turns_used: i64,
+    tokens_used: i64,
+    requests_used: i64,
+    work_duration_ms: i64,
+    no_progress_turns: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    last_reason: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    stop_cause: String,
 }
 
 /// Go `jobs.View` in the names `port/session.ts`'s `JobEntry` reads: the four
@@ -393,6 +454,50 @@ mod tests {
         let body = snap.body();
         assert_eq!(body["bypass"], body["autoApproveTools"]);
         assert_eq!(body["bypass"], json!(true));
+    }
+
+    #[test]
+    fn the_goal_view_answers_in_go_s_seven_names() {
+        let view = GoalRuntimeView {
+            turns_used: 3,
+            tokens_used: 900,
+            requests_used: 4,
+            work_duration_ms: 1500,
+            no_progress_turns: 1,
+            last_reason: "kept going".to_owned(),
+            stop_cause: String::new(),
+        };
+        let body = json!(view);
+        let mut names: Vec<&str> = body
+            .as_object()
+            .expect("the view serialises to an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            vec![
+                "lastReason",
+                "noProgressTurns",
+                "requestsUsed",
+                "tokensUsed",
+                "turnsUsed",
+                "workDurationMs"
+            ],
+            "an empty stopCause is absent (goal_runtime_view.go omitempty), and the budget limits are json:\"-\""
+        );
+        assert_eq!(body["workDurationMs"], json!(1500));
+        assert_eq!(body["lastReason"], json!("kept going"));
+    }
+
+    #[test]
+    fn a_controller_with_no_goal_sidecar_omits_goalruntime() {
+        let ctrl = controller("deepseek-chat", "/work/root");
+        assert!(
+            goal_runtime_of(&ctrl).is_none(),
+            "no bound transcript, no goal state: the key is absent, not zero"
+        );
     }
 
     #[tokio::test]

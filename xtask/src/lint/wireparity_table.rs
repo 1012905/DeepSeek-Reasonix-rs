@@ -2877,6 +2877,20 @@ pub(crate) const READY: &[ReadyPair] = &[
         fields: None,
         emitter: route("/status"),
     },
+    // The goal view rides the same status read (GET /status); its producer is
+    // `goal_runtime_of` in status.rs over the goal sidecar the session crate
+    // persists, with the budget limits still off the wire.
+    ReadyPair {
+        go_file: "internal/session/control/goal_runtime_view.go",
+        go_type: "GoalRuntimeView",
+        ts_file: SESSION,
+        ts_type: "GoalRuntime",
+        rust_file: "Core/crates/serve/src/status.rs",
+        rust_type: "GoalRuntimeView",
+        reason: "the goal's counters and stop cause under the status read (GET /status)",
+        fields: None,
+        emitter: route("/status"),
+    },
     // The market browse pair (GET /market/packages, GET /market/packages/{handle}/{name}).
     ReadyPair {
         go_file: "internal/frontend/serve/market.go:44-47",
@@ -3100,15 +3114,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "AskAnswer",
         ts_file: WIRE,
         ts_type: "AskAnswer",
-    },
-    // The only goal-runtime shape the kernel serialises is the ACP extension's
-    // (acp/status.rs:44), a different boundary; no serve route answers this
-    // view, so the shell's mirror has no Rust producer to pair with.
-    PendingRow {
-        go_file: "internal/session/control/goal_runtime_view.go",
-        go_type: "GoalRuntimeView",
-        ts_file: SESSION,
-        ts_type: "GoalRuntime",
     },
     PendingRow {
         go_file: "internal/frontend/serve/session_usage.go",
