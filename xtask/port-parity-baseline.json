@@ -12,7 +12,6 @@
     "/backups/file/apply",
     "/backups/file/export",
     "/backups/file/preview",
-    "/commit",
     "/complete",
     "/drop",
     "/events/mux",
