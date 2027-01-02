@@ -37,11 +37,27 @@ pub(crate) struct RootScan<'a> {
 
 impl<'a> RootScan<'a> {
     pub(crate) fn on(a: &'a mut Analysis, root: u32) -> Self {
-        RootScan { a, roots: [root].into_iter().collect(), on_call: true, api_root: false, total: 0, handled: 0, consumed: HashSet::new() }
+        RootScan {
+            a,
+            roots: [root].into_iter().collect(),
+            on_call: true,
+            api_root: false,
+            total: 0,
+            handled: 0,
+            consumed: HashSet::new(),
+        }
     }
 
     pub(crate) fn api(a: &'a mut Analysis, root: u32) -> Self {
-        RootScan { a, roots: [root].into_iter().collect(), on_call: false, api_root: true, total: 0, handled: 0, consumed: HashSet::new() }
+        RootScan {
+            a,
+            roots: [root].into_iter().collect(),
+            on_call: false,
+            api_root: true,
+            total: 0,
+            handled: 0,
+            consumed: HashSet::new(),
+        }
     }
 
     pub(crate) fn escapes(&self) -> bool {
@@ -64,7 +80,9 @@ impl<'a> RootScan<'a> {
                 continue;
             }
             match &arena.nodes[binding].kind {
-                Kind::Ident { sym: Some(target), .. } => {
+                Kind::Ident {
+                    sym: Some(target), ..
+                } => {
                     let target = *target;
                     self.roots.insert(target);
                     // The right-hand side and the new name: two uses, both placed.
@@ -155,13 +173,26 @@ fn chain_of(arena: &Arena, start: NodeId) -> (Option<u32>, Vec<Segment>, Vec<Nod
     let mut here = start;
     loop {
         match &arena.nodes[here].kind {
-            Kind::Member { name, object, property } => {
+            Kind::Member {
+                name,
+                object,
+                property,
+            } => {
                 nodes.push(here);
                 let seg = match property {
-                    None => Segment { name: name.clone().unwrap_or_default(), dynamic: false },
+                    None => Segment {
+                        name: name.clone().unwrap_or_default(),
+                        dynamic: false,
+                    },
                     Some(sub) => match super::analyze::string_value(arena, *sub) {
-                        Some(name) => Segment { name, dynamic: false },
-                        None => Segment { name: String::new(), dynamic: true },
+                        Some(name) => Segment {
+                            name,
+                            dynamic: false,
+                        },
+                        None => Segment {
+                            name: String::new(),
+                            dynamic: true,
+                        },
                     },
                 };
                 segs.push(seg);

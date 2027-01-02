@@ -31,7 +31,10 @@ pub(crate) struct Tree {
 pub(crate) fn read(src: &[u8], limit: Duration) -> Result<Tree, Fail> {
     let mut reader = Reader::new(src, limit);
     reader.run()?;
-    Ok(Tree { arena: reader.arena, top: reader.top })
+    Ok(Tree {
+        arena: reader.arena,
+        top: reader.top,
+    })
 }
 
 pub(crate) struct Frame {
@@ -76,7 +79,7 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn budget(&mut self) -> Result<(), Fail> {
         self.ticks += 1;
-        if self.ticks % BUDGET_TOKENS != 0 {
+        if !self.ticks.is_multiple_of(BUDGET_TOKENS) {
             return Ok(());
         }
         if self.started.elapsed() > self.limit {
@@ -178,7 +181,10 @@ impl<'a> Reader<'a> {
     // ---- scopes ------------------------------------------------------------
 
     pub(crate) fn push_scope(&mut self, is_function: bool) {
-        self.frames.push(Frame { names: Vec::new(), is_function });
+        self.frames.push(Frame {
+            names: Vec::new(),
+            is_function,
+        });
     }
 
     pub(crate) fn pop_scope(&mut self) {
@@ -201,7 +207,13 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn resolve(&self, name: &str) -> Option<u32> {
-        self.frames.iter().rev().find_map(|f| f.names.iter().rev().find(|(n, _)| n == name).map(|(_, s)| *s))
+        self.frames.iter().rev().find_map(|f| {
+            f.names
+                .iter()
+                .rev()
+                .find(|(n, _)| n == name)
+                .map(|(_, s)| *s)
+        })
     }
 
     pub(crate) fn use_ident(&mut self) -> Result<NodeId, Fail> {
@@ -213,7 +225,13 @@ impl<'a> Reader<'a> {
     pub(crate) fn bind_ident(&mut self) -> Result<NodeId, Fail> {
         let name = self.ident()?;
         let sym = self.declare(&name);
-        Ok(self.node(Kind::Ident { name, sym: Some(sym) }, Vec::new()))
+        Ok(self.node(
+            Kind::Ident {
+                name,
+                sym: Some(sym),
+            },
+            Vec::new(),
+        ))
     }
 
     // ---- module ------------------------------------------------------------
@@ -401,7 +419,10 @@ impl<'a> Reader<'a> {
         let mut children = Vec::new();
         let mut iterated = false;
         if !self.at(";")? {
-            if matches!(self.peek_ident()?.as_deref(), Some("var") | Some("let") | Some("const")) {
+            if matches!(
+                self.peek_ident()?.as_deref(),
+                Some("var") | Some("let") | Some("const")
+            ) {
                 let decl = self.var_decl(false)?;
                 children.push(decl);
                 iterated = self.for_tail(&mut children, true)?;
@@ -510,7 +531,10 @@ impl<'a> Reader<'a> {
             } else {
                 None
             };
-            items.push(VarItem { binding: Some(binding), init });
+            items.push(VarItem {
+                binding: Some(binding),
+                init,
+            });
             if is_var && hoist {
                 self.hoist(binding);
             }
@@ -531,7 +555,12 @@ impl<'a> Reader<'a> {
         let Some(owner) = self.frames.iter().rposition(|f| f.is_function) else {
             return;
         };
-        let held = self.frames[owner].names.iter().rev().find(|(n, _)| *n == name).map(|(_, s)| *s);
+        let held = self.frames[owner]
+            .names
+            .iter()
+            .rev()
+            .find(|(n, _)| *n == name)
+            .map(|(_, s)| *s);
         let Some(held) = held else {
             self.frames[owner].names.push((name, sym.unwrap_or(0)));
             return;
@@ -556,7 +585,11 @@ impl<'a> Reader<'a> {
     /// The name, parameters and body of a function whose keyword is spent.
     pub(crate) fn function_decl_named(&mut self) -> Result<NodeId, Fail> {
         let _ = self.eat("*");
-        let name = if self.at("(")? { None } else { Some(self.ident()?) };
+        let name = if self.at("(")? {
+            None
+        } else {
+            Some(self.ident()?)
+        };
         self.function_rest(name)
     }
 
@@ -566,7 +599,13 @@ impl<'a> Reader<'a> {
         let mut children = Vec::new();
         let declared = if let Some(n) = &name {
             let sym = self.declare(n);
-            let id = self.node(Kind::Ident { name: n.clone(), sym: Some(sym) }, Vec::new());
+            let id = self.node(
+                Kind::Ident {
+                    name: n.clone(),
+                    sym: Some(sym),
+                },
+                Vec::new(),
+            );
             children.push(id);
             Some(id)
         } else {
@@ -658,7 +697,14 @@ impl<'a> Reader<'a> {
             let body = self.block()?;
             self.pop_scope();
             children.push(body);
-            return Ok(self.node(Kind::Function { name: None, params, body }, children));
+            return Ok(self.node(
+                Kind::Function {
+                    name: None,
+                    params,
+                    body,
+                },
+                children,
+            ));
         }
         if self.eat("=")? {
             children.push(self.assign_expr()?);
@@ -691,7 +737,9 @@ impl<'a> Reader<'a> {
             }
             match token.tok {
                 Tok::Punct("{") | Tok::Punct("[") | Tok::Punct("(") => depth += 1,
-                Tok::Punct("}") | Tok::Punct("]") | Tok::Punct(")") => depth = depth.saturating_sub(1),
+                Tok::Punct("}") | Tok::Punct("]") | Tok::Punct(")") => {
+                    depth = depth.saturating_sub(1)
+                }
                 _ => {}
             }
             self.take()?;
@@ -709,11 +757,13 @@ impl<'a> Reader<'a> {
         let mut spec = None;
         let mut decl = None;
         if default_item {
-            decl = Some(if self.kw("function")? || self.kw("class")? || self.async_is_decl()? {
-                self.statement()?
-            } else {
-                self.assign_expr()?
-            });
+            decl = Some(
+                if self.kw("function")? || self.kw("class")? || self.async_is_decl()? {
+                    self.statement()?
+                } else {
+                    self.assign_expr()?
+                },
+            );
         } else if self.eat("*")? {
             let _ = self.eat_kw("as");
             let _ = self.peek_ident()?;
@@ -730,7 +780,15 @@ impl<'a> Reader<'a> {
             let _ = self.semi();
         }
         let children = decl.into_iter().collect();
-        Ok(self.node(Kind::Export { spec, default_item, list, decl }, children))
+        Ok(self.node(
+            Kind::Export {
+                spec,
+                default_item,
+                list,
+                decl,
+            },
+            children,
+        ))
     }
 
     /// `{ a, b as c }`: the exported name and the local binding, in source order.
@@ -745,7 +803,11 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let name = self.property_name()?;
-            let binding = if self.eat_kw("as")? { self.property_name()? } else { name.clone() };
+            let binding = if self.eat_kw("as")? {
+                self.property_name()?
+            } else {
+                name.clone()
+            };
             out.push((name, binding));
         }
         Ok(out)
@@ -755,7 +817,10 @@ impl<'a> Reader<'a> {
     /// preview lists, quotes included.
     fn spec(&mut self) -> Option<String> {
         match self.peek().ok()? {
-            Token { tok: Tok::Str(value), .. } => {
+            Token {
+                tok: Tok::Str(value),
+                ..
+            } => {
                 let _ = self.take();
                 Some(value)
             }
@@ -841,7 +906,13 @@ impl<'a> Reader<'a> {
             } else if shorthand {
                 let n = name.ok_or(Fail::Syntax)?;
                 let sym = self.declare(&n);
-                self.node(Kind::Ident { name: n, sym: Some(sym) }, Vec::new())
+                self.node(
+                    Kind::Ident {
+                        name: n,
+                        sym: Some(sym),
+                    },
+                    Vec::new(),
+                )
             } else {
                 return Err(Fail::Syntax);
             };

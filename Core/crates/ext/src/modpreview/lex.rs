@@ -36,9 +36,10 @@ pub(crate) enum Chunk {
 
 /// Longest-match punctuator table: the scanner takes the first entry that fits.
 const PUNCTS: &[&str] = &[
-    ">>>=", "...", "===", "!==", ">>>", "**=", "<<=", ">>=", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&",
-    "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>", "{", "}", "(", ")",
-    "[", "]", ";", ",", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "?", ":", "=", ".", "@", "`", "#",
+    ">>>=", "...", "===", "!==", ">>>", "**=", "<<=", ">>=", "&&=", "||=", "??=", "=>", "==", "!=",
+    "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
+    "**", "<<", ">>", "{", "}", "(", ")", "[", "]", ";", ",", "<", ">", "+", "-", "*", "/", "%",
+    "&", "|", "^", "!", "~", "?", ":", "=", ".", "@", "`", "#",
 ];
 
 fn is_ident_start(c: u8) -> bool {
@@ -74,11 +75,18 @@ pub(crate) struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     pub(crate) fn new(src: &'a [u8]) -> Self {
-        Lexer { src, pos: 0, peeked: None }
+        Lexer {
+            src,
+            pos: 0,
+            peeked: None,
+        }
     }
 
     pub(crate) fn mark(&self) -> Mark {
-        Mark { pos: self.pos, peeked: self.peeked.clone() }
+        Mark {
+            pos: self.pos,
+            peeked: self.peeked.clone(),
+        }
     }
 
     pub(crate) fn reset(&mut self, m: Mark) {
@@ -96,7 +104,10 @@ impl<'a> Lexer<'a> {
         let mut nl = false;
         loop {
             match self.at(self.pos) {
-                Some(0xe2) if matches!(self.at(self.pos + 1), Some(0x80)) && matches!(self.at(self.pos + 2), Some(0xa8) | Some(0xa9)) => {
+                Some(0xe2)
+                    if matches!(self.at(self.pos + 1), Some(0x80))
+                        && matches!(self.at(self.pos + 2), Some(0xa8) | Some(0xa9)) =>
+                {
                     self.pos += 3;
                     nl = true;
                 }
@@ -154,21 +165,34 @@ impl<'a> Lexer<'a> {
             while self.at(self.pos).is_some_and(is_ident_part) {
                 self.pos += 1;
             }
-            let name = str::from_utf8(&self.src[start..self.pos]).unwrap_or("").to_owned();
-            return Ok(Token { tok: Tok::Ident(name), nl });
+            let name = str::from_utf8(&self.src[start..self.pos])
+                .unwrap_or("")
+                .to_owned();
+            return Ok(Token {
+                tok: Tok::Ident(name),
+                nl,
+            });
         }
-        if c.is_ascii_digit() || (c == b'.' && self.at(self.pos + 1).is_some_and(|d| d.is_ascii_digit())) {
+        if c.is_ascii_digit()
+            || (c == b'.' && self.at(self.pos + 1).is_some_and(|d| d.is_ascii_digit()))
+        {
             self.number()?;
             return Ok(Token { tok: Tok::Num, nl });
         }
         if c == b'\'' || c == b'"' {
             let value = self.quoted(c)?;
-            return Ok(Token { tok: Tok::Str(value), nl });
+            return Ok(Token {
+                tok: Tok::Str(value),
+                nl,
+            });
         }
         for p in PUNCTS {
             if self.matches(p) {
                 self.pos += p.len();
-                return Ok(Token { tok: Tok::Punct(p), nl });
+                return Ok(Token {
+                    tok: Tok::Punct(p),
+                    nl,
+                });
             }
         }
         Err(Fail::Syntax)
@@ -180,13 +204,15 @@ impl<'a> Lexer<'a> {
 
     fn number(&mut self) -> Result<(), Fail> {
         while let Some(c) = self.at(self.pos) {
-            if c.is_ascii_alphanumeric() || c == b'.' || c == b'_' {
-                self.pos += 1;
-            } else if (c == b'+' || c == b'-') && self.at(self.pos - 1).is_some_and(|p| p == b'e' || p == b'E') {
-                self.pos += 1;
-            } else {
+            let digit = c.is_ascii_alphanumeric() || c == b'.' || c == b'_';
+            let exponent_sign = (c == b'+' || c == b'-')
+                && self
+                    .at(self.pos - 1)
+                    .is_some_and(|p| p == b'e' || p == b'E');
+            if !digit && !exponent_sign {
                 break;
             }
+            self.pos += 1;
         }
         Ok(())
     }
@@ -266,7 +292,8 @@ impl<'a> Lexer<'a> {
             while self.at(self.pos).is_some_and(|c| c != b'}') {
                 self.pos += 1;
             }
-            let digits = str::from_utf8(&self.src[start..self.pos.min(self.src.len())]).unwrap_or("");
+            let digits =
+                str::from_utf8(&self.src[start..self.pos.min(self.src.len())]).unwrap_or("");
             self.pos += 1;
             let value = u32::from_str_radix(digits, 16).map_err(|_| Fail::Syntax)?;
             out.push(char::from_u32(value).unwrap_or('\u{fffd}'));
@@ -299,7 +326,10 @@ impl<'a> Lexer<'a> {
                 _ => {
                     let start = self.pos;
                     while let Some(x) = self.at(self.pos) {
-                        if x == b'`' || x == b'\\' || (x == b'$' && self.at(self.pos + 1) == Some(b'{')) {
+                        if x == b'`'
+                            || x == b'\\'
+                            || (x == b'$' && self.at(self.pos + 1) == Some(b'{'))
+                        {
                             break;
                         }
                         self.pos += 1;

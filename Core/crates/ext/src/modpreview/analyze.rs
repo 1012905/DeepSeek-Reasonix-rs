@@ -30,7 +30,12 @@ pub const FINDING_HOOK_UNRESOLVED: &str = "hook_unresolved";
 /// other literal event is reported in [`Preview::unserved`]. The module is parsed,
 /// never run, and the result is an aid: it carries `listed: false` plus a reason
 /// for a module it could not read.
-pub fn analyze(plugin: &str, module: &str, src: &[u8], served: Option<&BTreeSet<String>>) -> Preview {
+pub fn analyze(
+    plugin: &str,
+    module: &str,
+    src: &[u8],
+    served: Option<&BTreeSet<String>>,
+) -> Preview {
     analyze_with(plugin, module, src, served, PARSE_BUDGET)
 }
 
@@ -46,7 +51,7 @@ pub fn analyze_with(
         out: Preview {
             plugin: plugin.to_owned(),
             module: module.to_owned(),
-            sha256: hex_encode(&sum),
+            sha256: hex_encode(sum),
             ..Preview::default()
         },
         decls: HashMap::new(),
@@ -126,15 +131,17 @@ impl Analysis {
             _ => stmt,
         };
         match &arena.nodes[here].kind {
-            Kind::Function { name: Some(name), .. } => {
+            Kind::Function {
+                name: Some(name), ..
+            } => {
                 self.decls.insert(name.clone(), here);
             }
             Kind::VarDecl { items } => {
                 for item in items {
-                    if let (Some(binding), Some(init)) = (item.binding, item.init) {
-                        if let Some(name) = ident_name(arena, binding) {
-                            self.decls.insert(name, init);
-                        }
+                    if let (Some(binding), Some(init)) = (item.binding, item.init)
+                        && let Some(name) = ident_name(arena, binding)
+                    {
+                        self.decls.insert(name, init);
                     }
                 }
             }
@@ -144,7 +151,13 @@ impl Analysis {
 
     fn find_register(&self, arena: &Arena, top: &[NodeId]) -> Option<NodeId> {
         for stmt in top {
-            let Kind::Export { default_item, list, decl, .. } = &arena.nodes[*stmt].kind else {
+            let Kind::Export {
+                default_item,
+                list,
+                decl,
+                ..
+            } = &arena.nodes[*stmt].kind
+            else {
                 continue;
             };
             if let Some(d) = decl {
@@ -160,7 +173,9 @@ impl Analysis {
                             let (Some(binding), Some(init)) = (item.binding, item.init) else {
                                 continue;
                             };
-                            if ident_name(arena, binding).as_deref() == Some("register") && is_func(arena, init) {
+                            if ident_name(arena, binding).as_deref() == Some("register")
+                                && is_func(arena, init)
+                            {
                                 return Some(init);
                             }
                         }
@@ -176,10 +191,10 @@ impl Analysis {
                     if name.is_empty() {
                         continue;
                     }
-                    if let Some(id) = self.decls.get(name.as_str()).copied() {
-                        if is_func(arena, id) {
-                            return Some(id);
-                        }
+                    if let Some(id) = self.decls.get(name.as_str()).copied()
+                        && is_func(arena, id)
+                    {
+                        return Some(id);
                     }
                 }
             }
@@ -218,8 +233,14 @@ impl Analysis {
             return;
         };
         let event = match string_value(arena, *first) {
-            Some(name) => Event { name, dynamic: false },
-            None => Event { name: String::new(), dynamic: true },
+            Some(name) => Event {
+                name,
+                dynamic: false,
+            },
+            None => Event {
+                name: String::new(),
+                dynamic: true,
+            },
         };
         self.out.events.push(event);
         if args.len() < 2 {
@@ -279,7 +300,10 @@ impl Analysis {
         };
         for name in names.iter().flatten() {
             if !name.is_empty() {
-                self.add_call(Call { namespace: name.clone(), ..Call::default() });
+                self.add_call(Call {
+                    namespace: name.clone(),
+                    ..Call::default()
+                });
             }
         }
     }
@@ -292,18 +316,27 @@ impl Analysis {
 
     pub(crate) fn finding(&mut self, kind: &str) {
         if !self.out.findings.iter().any(|f| f.kind == kind) {
-            self.out.findings.push(Finding { kind: kind.to_owned() });
+            self.out.findings.push(Finding {
+                kind: kind.to_owned(),
+            });
         }
     }
 
     pub(crate) fn push_import(&mut self, spec: String, kind: &str) {
-        self.out.imports.push(Import { spec, kind: kind.to_owned() });
+        self.out.imports.push(Import {
+            spec,
+            kind: kind.to_owned(),
+        });
     }
 
     fn finish(&mut self, served: Option<&BTreeSet<String>>) {
-        self.out.events.sort_by(|x, y| x.dynamic.cmp(&y.dynamic).then_with(|| x.name.cmp(&y.name)));
+        self.out
+            .events
+            .sort_by(|x, y| x.dynamic.cmp(&y.dynamic).then_with(|| x.name.cmp(&y.name)));
         self.out.events.dedup_by(|a, b| a == b && !a.dynamic);
-        self.out.api.sort_by_key(|c| format!("{}.{}", c.namespace, c.method));
+        self.out
+            .api
+            .sort_by_key(|c| format!("{}.{}", c.namespace, c.method));
         self.out.imports.sort_by_key(|i| i.kind.clone() + &i.spec);
         self.out.imports.dedup();
         self.out.findings.sort_by(|x, y| x.kind.cmp(&y.kind));
@@ -330,7 +363,13 @@ fn session_use(api: &[Call]) -> Vec<String> {
             (c.namespace == "session" && (c.method == "messages" || c.method == "usage"))
                 || (c.namespace == "prompt" && c.method == "submit")
         })
-        .map(|c| if c.namespace == "prompt" { "submit".to_owned() } else { c.method.clone() })
+        .map(|c| {
+            if c.namespace == "prompt" {
+                "submit".to_owned()
+            } else {
+                c.method.clone()
+            }
+        })
         .collect();
     out.sort();
     out.dedup();

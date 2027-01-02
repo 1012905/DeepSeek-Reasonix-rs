@@ -14,14 +14,16 @@ fn operator(t: &Tok, no_in: bool) -> Option<(u8, bool)> {
         Tok::Punct("|") => Some((3, false)),
         Tok::Punct("^") => Some((4, false)),
         Tok::Punct("&") => Some((5, false)),
-        Tok::Punct("==") | Tok::Punct("!=") | Tok::Punct("===") | Tok::Punct("!==") => Some((6, false)),
+        Tok::Punct("==") | Tok::Punct("!=") | Tok::Punct("===") | Tok::Punct("!==") => {
+            Some((6, false))
+        }
         Tok::Punct("<") | Tok::Punct(">") | Tok::Punct("<=") | Tok::Punct(">=") => Some((7, false)),
         Tok::Punct("<<") | Tok::Punct(">>") | Tok::Punct(">>>") => Some((8, false)),
         Tok::Punct("+") | Tok::Punct("-") => Some((9, false)),
         Tok::Punct("*") | Tok::Punct("/") | Tok::Punct("%") => Some((10, false)),
         Tok::Punct("**") => Some((11, true)),
         Tok::Ident(n) if n == "instanceof" => Some((7, false)),
-        Tok::Ident(n) if n == "in" => Some((7, false)).filter(|_| !no_in),
+        Tok::Ident(n) if n == "in" => (!no_in).then_some((7, false)),
         _ => None,
     }
 }
@@ -50,7 +52,10 @@ fn assign_op(t: &Tok) -> bool {
 
 /// A word that names a value rather than a binding a module can alias.
 fn keyword_value(name: &str) -> bool {
-    matches!(name, "this" | "super" | "null" | "true" | "false" | "debugger")
+    matches!(
+        name,
+        "this" | "super" | "null" | "true" | "false" | "debugger"
+    )
 }
 
 impl Reader<'_> {
@@ -148,10 +153,7 @@ impl Reader<'_> {
 
     fn binary(&mut self, min: u8, no_in: bool) -> Result<NodeId, Fail> {
         let mut left = self.nest(|r| r.unary())?;
-        loop {
-            let Some((prec, right)) = operator(&self.peek()?.tok, no_in) else {
-                break;
-            };
+        while let Some((prec, right)) = operator(&self.peek()?.tok, no_in) {
             if prec < min {
                 break;
             }
@@ -208,7 +210,14 @@ impl Reader<'_> {
         loop {
             if self.eat(".")? {
                 let name = self.property_name()?;
-                head = self.node(Kind::Member { name: Some(name), object: head, property: None }, vec![head]);
+                head = self.node(
+                    Kind::Member {
+                        name: Some(name),
+                        object: head,
+                        property: None,
+                    },
+                    vec![head],
+                );
                 continue;
             }
             if self.eat("?.")? {
@@ -219,7 +228,11 @@ impl Reader<'_> {
                 let property = self.expression()?;
                 self.expect("]")?;
                 head = self.node(
-                    Kind::Member { name: None, object: head, property: Some(property) },
+                    Kind::Member {
+                        name: None,
+                        object: head,
+                        property: Some(property),
+                    },
                     vec![head, property],
                 );
                 continue;
@@ -255,10 +268,24 @@ impl Reader<'_> {
         if self.eat("[")? {
             let property = self.expression()?;
             self.expect("]")?;
-            return Ok(self.node(Kind::Member { name: None, object: head, property: Some(property) }, vec![head, property]));
+            return Ok(self.node(
+                Kind::Member {
+                    name: None,
+                    object: head,
+                    property: Some(property),
+                },
+                vec![head, property],
+            ));
         }
         let name = self.property_name()?;
-        Ok(self.node(Kind::Member { name: Some(name), object: head, property: None }, vec![head]))
+        Ok(self.node(
+            Kind::Member {
+                name: Some(name),
+                object: head,
+                property: None,
+            },
+            vec![head],
+        ))
     }
 
     /// The arguments of a call, up to and including the closing paren. Each is a
@@ -338,7 +365,13 @@ impl Reader<'_> {
             return Ok(self.node(Kind::Plain, Vec::new()));
         }
         self.expect("(")?;
-        let callee = self.node(Kind::Ident { name: "import".to_owned(), sym: None }, Vec::new());
+        let callee = self.node(
+            Kind::Ident {
+                name: "import".to_owned(),
+                sym: None,
+            },
+            Vec::new(),
+        );
         let mut children = vec![callee];
         let args = self.arguments(&mut children)?;
         Ok(self.node(Kind::Call { callee, args }, children))
@@ -385,25 +418,46 @@ impl Reader<'_> {
         let body = self.arrow_body(&mut children)?;
         self.pop_scope();
         let _ = is_async;
-        Ok(Some(self.node(Kind::Function { name: None, params, body }, children)))
+        Ok(Some(self.node(
+            Kind::Function {
+                name: None,
+                params,
+                body,
+            },
+            children,
+        )))
     }
 
     /// An arrow that reached its body with a single bare parameter.
     fn arrow_body_node(&mut self, name: String, mut children: Vec<NodeId>) -> Result<NodeId, Fail> {
         self.push_scope(true);
         let sym = self.declare(&name);
-        let target = self.node(Kind::Ident { name, sym: Some(sym) }, Vec::new());
+        let target = self.node(
+            Kind::Ident {
+                name,
+                sym: Some(sym),
+            },
+            Vec::new(),
+        );
         children.push(target);
         let body = self.arrow_body(&mut children)?;
         self.pop_scope();
         Ok(self.node(
-            Kind::Function { name: None, params: vec![target], body },
+            Kind::Function {
+                name: None,
+                params: vec![target],
+                body,
+            },
             children,
         ))
     }
 
     fn arrow_body(&mut self, children: &mut Vec<NodeId>) -> Result<NodeId, Fail> {
-        let body = if self.at("{")? { self.block()? } else { self.assign(false)? };
+        let body = if self.at("{")? {
+            self.block()?
+        } else {
+            self.assign(false)?
+        };
         children.push(body);
         Ok(body)
     }
@@ -445,7 +499,11 @@ impl Reader<'_> {
                 children.push(body);
                 continue;
             }
-            let value = if self.eat(":")? { self.assign(false)? } else { self.use_ident()? };
+            let value = if self.eat(":")? {
+                self.assign(false)?
+            } else {
+                self.use_ident()?
+            };
             children.push(value);
         }
         Ok(self.node(Kind::Plain, children))
@@ -462,7 +520,10 @@ impl Reader<'_> {
             let m = self.mark();
             let frames = self.frames.len();
             self.take()?;
-            if matches!(self.peek()?.tok, Tok::Punct(":") | Tok::Punct("(") | Tok::Punct(",") | Tok::Punct("}")) {
+            if matches!(
+                self.peek()?.tok,
+                Tok::Punct(":") | Tok::Punct("(") | Tok::Punct(",") | Tok::Punct("}")
+            ) {
                 self.rewind(m, frames);
                 break;
             }
@@ -489,7 +550,11 @@ impl Reader<'_> {
     /// A template literal. Only an untagged one with no substitution has a value
     /// the preview can name; the rest are run-time text.
     fn template(&mut self, tag: Option<NodeId>) -> Result<NodeId, Fail> {
-        let mut cooked = if tag.is_some() { None } else { Some(String::new()) };
+        let mut cooked = if tag.is_some() {
+            None
+        } else {
+            Some(String::new())
+        };
         let mut children = tag.into_iter().collect::<Vec<_>>();
         loop {
             let (text, end) = self.lex.template_chunk()?;

@@ -30,10 +30,8 @@ impl Scan for ModuleScan<'_> {
                 }
             }
             Kind::Call { callee, args } => self.call(arena, *callee, args),
-            Kind::New { callee, .. } => {
-                if is_named(arena, *callee, "Function") {
-                    self.a.finding(findings::FUNCTION_CTOR);
-                }
+            Kind::New { callee, .. } if is_named(arena, *callee, "Function") => {
+                self.a.finding(findings::FUNCTION_CTOR);
             }
             _ => {}
         }
@@ -63,7 +61,11 @@ fn is_named(arena: &Arena, id: NodeId, name: &str) -> bool {
         Kind::Ident { name: got, .. } => got == name,
         // A computed member's expression is the property, so `x[eval]()` reads as
         // a use of `eval` exactly as Go's DotExpr case reads its `Y`.
-        Kind::Member { name: key, property, .. } => match property {
+        Kind::Member {
+            name: key,
+            property,
+            ..
+        } => match property {
             Some(sub) => is_named(arena, *sub, name),
             None => key.as_deref() == Some(name),
         },
@@ -73,7 +75,9 @@ fn is_named(arena: &Arena, id: NodeId, name: &str) -> bool {
 }
 
 fn first_string(arena: &Arena, args: &[NodeId]) -> String {
-    args.first().and_then(|a| string_value(arena, *a)).unwrap_or_else(|| "(computed)".to_owned())
+    args.first()
+        .and_then(|a| string_value(arena, *a))
+        .unwrap_or_else(|| "(computed)".to_owned())
 }
 
 /// A re-export or import clause whose specifier the reader could not place is
