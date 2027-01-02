@@ -2,7 +2,8 @@
 //! `/git/commit`, `/git/commit/diff`, `/workspace/git`, `/workspace/branches`,
 //! and the writes `POST /changes/stage`, `POST /changes/discard`,
 //! `GET`+`POST /git/push`, `POST /workspace/branch/switch`, `POST /commit/propose`,
-//! beside the two listing reads `GET /git/repos`, `GET /workspace/git/log` — Go
+//! `POST /commit`, beside the two listing reads `GET /git/repos`,
+//! `GET /workspace/git/log` — Go
 //! `serve/changes.go`,
 //! `serve/branch.go`, `serve/git_push.go`, `serve/git_commit_detail.go` over the
 //! registrations in `serve/commit.go:15-30`. They ride the runtime mux, so both
@@ -27,7 +28,7 @@ use reasonix_config::project_grants::ProjectGrantStore;
 use reasonix_platform::git::Repo;
 use reasonix_platform::git::branches::{Branch, SwitchError};
 use reasonix_platform::git::commits::{CommitError, CommitFile};
-use reasonix_platform::git::gitcommit::WriteError;
+use reasonix_platform::git::gitcommit::{CommitOutcome, WriteError};
 use reasonix_platform::git::gitpush::{Plan, PushError};
 use reasonix_platform::git::status::{Change, ReadError};
 use reasonix_platform::git::summary::identity;
@@ -39,7 +40,9 @@ use serde::{Deserialize, Serialize};
 use crate::refuse::{
     self, BAD_VALUE, BRANCH_BAD_NAME, BRANCH_BAD_REQUEST, BRANCH_IN_USE, BRANCH_LOCAL_CHANGES,
     BRANCH_NO_REPOSITORY, BRANCH_SWITCH_FAILED, BRANCH_TURN_RUNNING, BRANCH_UNKNOWN,
-    COMMIT_GIT_FAILED, COMMIT_NO_REPOSITORY, COMMIT_NOTHING_STAGED, DISCARD_BAD_REQUEST,
+    COMMIT_BAD_REQUEST, COMMIT_EMPTY_MESSAGE, COMMIT_FAILED, COMMIT_GIT_FAILED,
+    COMMIT_IDENTITY_MISSING, COMMIT_MESSAGE_INVALID, COMMIT_MESSAGE_TOO_LONG, COMMIT_NO_REPOSITORY,
+    COMMIT_NOTHING_STAGED, COMMIT_SECRETS_STAGED, COMMIT_STAGED_CHANGED, DISCARD_BAD_REQUEST,
     DISCARD_FAILED, DISCARD_NOT_DISCARDABLE, DISCARD_TURN_RUNNING, DISCARD_UNKNOWN_PATH,
     GIT_HISTORY_FAILED, GIT_REPOS_FAILED, PUSH_AUTH_REQUIRED, PUSH_BAD_REQUEST, PUSH_DETACHED_HEAD,
     PUSH_FAILED, PUSH_GIT_FAILED, PUSH_NO_UPSTREAM, PUSH_NOTHING_TO_PUSH, PUSH_PLAN_CHANGED,
@@ -67,6 +70,10 @@ const STAGE_BODY: &str = "the request body is not a JSON stage request";
 const DISCARD_BODY: &str = "the request body is not a JSON discard request";
 const PUSH_BODY: &str = "the request body is not a JSON push request";
 const BRANCH_BODY: &str = "the request body is not a JSON branch switch";
+/// Go `commit.go:48`, whose cap `commit.go:47` is twice the message bound: a body
+/// that cannot hold a legal message has nothing to run and never reaches git.
+const COMMIT_BODY: &str = "the request body is not a JSON commit";
+const COMMIT_BODY_BYTES: usize = 2 * reasonix_platform::git::gitcommit::MAX_MESSAGE_BYTES;
 /// Go `commit.go:135`, `branch.go:76`: the running turn may hold this exact file.
 const DISCARD_RUNNING: &str = "a turn is running; it may be writing this file";
 const BRANCH_RUNNING: &str = "a turn is running; the branch cannot move under it";
@@ -120,6 +127,7 @@ pub(crate) fn git_routes(target: GitTarget) -> Router {
             "/commit/propose",
             post(commit_propose).fallback(wrong_method),
         )
+        .route("/commit", post(commit_staged).fallback(wrong_method))
         .with_state(target)
 }
 
@@ -470,6 +478,17 @@ struct StageBody {
     unstage: bool,
 }
 
+/// Go `control.CommitRequest` (`commit.go:53-59`): the confirmed message and the
+/// fingerprint of the set it was confirmed against, which the writer re-reads.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct CommitBody {
+    repo: String,
+    message: String,
+    fingerprint: String,
+    acknowledge_secrets: bool,
+}
+
 /// Go `control.DiscardRequest` (`discard.go:10-14`): one path, never a list.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -698,6 +717,70 @@ async fn commit_propose(
     match ctrl.propose_commit(&query.repo, None).await {
         Ok(proposal) => write_json(&proposal),
         Err(err) => propose_refusal(err),
+    }
+}
+
+// Go `s.commitStaged` (`commit.go:45-58`): the message and fingerprint come from
+// a set the person confirmed, and the writer re-reads the index before it moves.
+async fn commit_staged(State(target): State<GitTarget>, body: Body) -> Response {
+    let Ok(raw) = axum::body::to_bytes(body, COMMIT_BODY_BYTES).await else {
+        return fixed(StatusCode::BAD_REQUEST, COMMIT_BAD_REQUEST, COMMIT_BODY);
+    };
+    let Ok(req) = refuse::decode_json::<CommitBody>(&raw) else {
+        return fixed(StatusCode::BAD_REQUEST, COMMIT_BAD_REQUEST, COMMIT_BODY);
+    };
+    wrote(
+        tokio::task::spawn_blocking(move || {
+            let repo = match resolve(&target, &req.repo) {
+                Ok(repo) => repo,
+                Err(cause) => return refusal(cause),
+            };
+            let outcome: CommitOutcome = match reasonix_platform::git::gitcommit::commit(
+                &repo,
+                &req.message,
+                &req.fingerprint,
+                req.acknowledge_secrets,
+                None,
+            ) {
+                Ok(outcome) => outcome,
+                Err(err) => return commit_refusal(err),
+            };
+            write_json(&outcome)
+        })
+        .await,
+    )
+}
+
+/// Go `refuseCommit` (`commit.go:85-115`): one arm per `gitcommit::WriteError`
+/// variant. `UnknownPath` and `NotDiscardable` have no producer here — the writer
+/// takes no paths — and the cancel arm is absent because no deadline is passed.
+fn commit_refusal(err: WriteError) -> Response {
+    match &err {
+        WriteError::NoRepository => refused(StatusCode::CONFLICT, COMMIT_NO_REPOSITORY, &err),
+        WriteError::NothingStaged => refused(StatusCode::CONFLICT, COMMIT_NOTHING_STAGED, &err),
+        WriteError::StagedChanged => refused(StatusCode::CONFLICT, COMMIT_STAGED_CHANGED, &err),
+        WriteError::Sensitive { files, content } => refuse::refuse_response(
+            StatusCode::CONFLICT,
+            &Reason::with_detail(COMMIT_SECRETS_STAGED, err.to_string())
+                .with_param("files", files.clone())
+                .with_param("content", *content),
+        ),
+        WriteError::EmptyMessage => refused(StatusCode::BAD_REQUEST, COMMIT_EMPTY_MESSAGE, &err),
+        WriteError::MessageInvalid => {
+            refused(StatusCode::BAD_REQUEST, COMMIT_MESSAGE_INVALID, &err)
+        }
+        WriteError::MessageTooLong => refuse::refuse_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &Reason::with_detail(COMMIT_MESSAGE_TOO_LONG, err.to_string()).with_param(
+                "max_bytes",
+                reasonix_platform::git::gitcommit::MAX_MESSAGE_BYTES,
+            ),
+        ),
+        WriteError::IdentityMissing => refused(StatusCode::CONFLICT, COMMIT_IDENTITY_MISSING, &err),
+        WriteError::CommitFailed(_) => {
+            refused(StatusCode::INTERNAL_SERVER_ERROR, COMMIT_FAILED, &err)
+        }
+        other => refused(StatusCode::INTERNAL_SERVER_ERROR, COMMIT_GIT_FAILED, other),
     }
 }
 

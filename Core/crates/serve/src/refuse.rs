@@ -209,6 +209,16 @@ pub const COMMIT_NO_REPOSITORY: &str = "commit.no_repository";
 /// to HEAD has nothing to name, and anything else is git failing the read.
 pub const COMMIT_NOTHING_STAGED: &str = "commit.nothing_staged";
 pub const COMMIT_GIT_FAILED: &str = "commit.git_failed";
+/// Go `refuseCommit` (`commit.go:85-115`), the writer's half: each arm is one of
+/// `gitcommit::WriteError`'s variants, so no status is decided off a sentence.
+pub const COMMIT_BAD_REQUEST: &str = "commit.bad_request";
+pub const COMMIT_STAGED_CHANGED: &str = "commit.staged_changed";
+pub const COMMIT_SECRETS_STAGED: &str = "commit.secrets_staged";
+pub const COMMIT_EMPTY_MESSAGE: &str = "commit.empty_message";
+pub const COMMIT_MESSAGE_INVALID: &str = "commit.message_invalid";
+pub const COMMIT_MESSAGE_TOO_LONG: &str = "commit.message_too_long";
+pub const COMMIT_IDENTITY_MISSING: &str = "commit.identity_missing";
+pub const COMMIT_FAILED: &str = "commit.failed";
 pub const STAGE_BAD_REQUEST: &str = "stage.bad_request";
 pub const STAGE_UNKNOWN_PATH: &str = "stage.unknown_path";
 pub const STAGE_FAILED: &str = "stage.failed";

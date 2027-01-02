@@ -245,6 +245,7 @@ mod tests {
         "/workspace/git/log",
         "/workspace/branch/switch",
         "/commit/propose",
+        "/commit",
         "/submit",
         "/cancel",
         "/new",
