@@ -9,8 +9,8 @@
 
 use std::time::{Duration, Instant};
 
-use super::ast::{Arena, Kind, NodeId, Param, VarItem};
-use super::lex::{Chunk, Fail, Lexer, Mark, Tok, Token};
+use super::ast::{Arena, Kind, NodeId, VarItem};
+use super::lex::{Fail, Lexer, Mark, Tok, Token};
 
 /// Expression nesting the reader will follow. Past it the descent costs more
 /// stack than a caller is given, so a hostile module is refused rather than
@@ -86,7 +86,10 @@ impl<'a> Reader<'a> {
     }
 
     /// Runs a step at a bounded nesting depth.
-    fn nest<T>(&mut self, step: impl FnOnce(&mut Self) -> Result<T, Fail>) -> Result<T, Fail> {
+    pub(crate) fn nest<T>(
+        &mut self,
+        step: impl FnOnce(&mut Self) -> Result<T, Fail>,
+    ) -> Result<T, Fail> {
         if self.depth >= MAX_NESTING {
             return Err(Fail::TooDeep);
         }
@@ -315,7 +318,7 @@ impl<'a> Reader<'a> {
     }
 
     fn expr_or_label(&mut self) -> Result<NodeId, Fail> {
-        let Some(Tok::Ident(_)) = Some(self.peek()?) else {
+        let Tok::Ident(_) = self.peek()?.tok else {
             return self.expr_stmt();
         };
         let m = self.mark();
@@ -570,21 +573,20 @@ impl<'a> Reader<'a> {
             None
         };
         self.push_scope(true);
-        let (params, rest) = self.params(&mut children)?;
+        let params = self.params(&mut children)?;
         let body = self.block()?;
         self.pop_scope();
         children.push(body);
-        let id = self.node(Kind::Function { arrow: false, name, params, rest, body }, children);
+        let id = self.node(Kind::Function { name, params, body }, children);
         let _ = declared;
         Ok(id)
     }
 
     /// The parenthesised parameters. Each binding is a node of the function, so
     /// the walk reaches a use of a parameter the same way it reaches any other.
-    pub(crate) fn params(&mut self, children: &mut Vec<NodeId>) -> Result<(Vec<Param>, Option<NodeId>), Fail> {
+    pub(crate) fn params(&mut self, children: &mut Vec<NodeId>) -> Result<Vec<NodeId>, Fail> {
         self.expect("(")?;
         let mut params = Vec::new();
-        let mut rest = None;
         loop {
             if self.eat(")")? {
                 break;
@@ -593,23 +595,20 @@ impl<'a> Reader<'a> {
                 continue;
             }
             if self.eat("...")? {
+                // A rest element is bound but never a positional parameter.
                 let target = self.binding()?;
                 children.push(target);
-                rest = Some(target);
-            } else {
-                let target = self.binding()?;
-                children.push(target);
-                let default = if self.eat("=")? {
-                    let id = self.assign_expr()?;
-                    children.push(id);
-                    Some(id)
-                } else {
-                    None
-                };
-                params.push(Param { target, default });
+                continue;
             }
+            let target = self.binding()?;
+            children.push(target);
+            if self.eat("=")? {
+                let id = self.assign_expr()?;
+                children.push(id);
+            }
+            params.push(target);
         }
-        Ok((params, rest))
+        Ok(params)
     }
 
     fn class_decl(&mut self) -> Result<NodeId, Fail> {
@@ -655,11 +654,11 @@ impl<'a> Reader<'a> {
         }
         if self.at("(")? {
             self.push_scope(true);
-            let (params, rest) = self.params(&mut children)?;
+            let params = self.params(&mut children)?;
             let body = self.block()?;
             self.pop_scope();
             children.push(body);
-            return Ok(self.node(Kind::Function { arrow: false, name: None, params, rest, body }, children));
+            return Ok(self.node(Kind::Function { name: None, params, body }, children));
         }
         if self.eat("=")? {
             children.push(self.assign_expr()?);
@@ -795,7 +794,7 @@ impl<'a> Reader<'a> {
                 let inner = self.binding()?;
                 if self.eat("=")? {
                     let default = self.assign_expr()?;
-                    self.node(Kind::BindingDefault { target: inner, default }, vec![inner, default])
+                    self.node(Kind::BindingDefault, vec![inner, default])
                 } else {
                     inner
                 }
@@ -821,27 +820,36 @@ impl<'a> Reader<'a> {
                 children.push(self.node(Kind::RestBinding, vec![inner]));
                 continue;
             }
+            let mut shorthand = false;
             let name = if self.eat("[")? {
                 children.push(self.assign_expr()?);
                 self.expect("]")?;
                 None
             } else {
                 match self.take()?.tok {
-                    Tok::Ident(n) | Tok::Str(n) => Some(n),
+                    Tok::Ident(n) => {
+                        shorthand = true;
+                        Some(n)
+                    }
+                    Tok::Str(n) => Some(n),
                     _ => return Err(Fail::Syntax),
                 }
             };
-            names.push(name);
+            names.push(name.clone());
             let value = if self.eat(":")? {
                 self.binding()?
+            } else if shorthand {
+                let n = name.ok_or(Fail::Syntax)?;
+                let sym = self.declare(&n);
+                self.node(Kind::Ident { name: n, sym: Some(sym) }, Vec::new())
             } else {
-                let target = self.bind_ident()?;
-                if self.eat("=")? {
-                    let default = self.assign_expr()?;
-                    self.node(Kind::BindingDefault { target, default }, vec![target, default])
-                } else {
-                    target
-                }
+                return Err(Fail::Syntax);
+            };
+            let value = if self.eat("=")? {
+                let default = self.assign_expr()?;
+                self.node(Kind::BindingDefault, vec![value, default])
+            } else {
+                value
             };
             children.push(value);
         }

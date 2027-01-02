@@ -8,13 +8,6 @@
 
 pub(crate) type NodeId = usize;
 
-/// One parameter of a function: its binding, plus a default value when it has one.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Param {
-    pub(crate) target: NodeId,
-    pub(crate) default: Option<NodeId>,
-}
-
 /// One `let`/`const`/`var` declarator.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct VarItem {
@@ -42,13 +35,11 @@ pub(crate) enum Kind {
         items: Vec<VarItem>,
     },
     Function {
-        arrow: bool,
         /// The declared name of a function declaration, which is how an exported
-        /// handler is found by name.
+        /// handler is found by name. An arrow never has one.
         name: Option<String>,
-        params: Vec<Param>,
-        /// The `...rest` parameter, which is a binding like any other.
-        rest: Option<NodeId>,
+        /// Each binding pattern, in source order, including a `...rest` element.
+        params: Vec<NodeId>,
         /// The body node; for a concise arrow it is the expression itself.
         body: NodeId,
     },
@@ -79,7 +70,6 @@ pub(crate) enum Kind {
     },
     New {
         callee: NodeId,
-        args: Vec<NodeId>,
     },
     ObjectBinding {
         /// One entry per binding property: the literal key, or `None` when the key
@@ -88,10 +78,8 @@ pub(crate) enum Kind {
     },
     ArrayBinding,
     RestBinding,
-    BindingDefault {
-        target: NodeId,
-        default: NodeId,
-    },
+    /// A binding with a run-time default; both sides are children.
+    BindingDefault,
     Paren {
         inner: NodeId,
     },

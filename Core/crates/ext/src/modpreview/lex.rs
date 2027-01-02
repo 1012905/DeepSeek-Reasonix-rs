@@ -54,7 +54,7 @@ fn is_line_term(c: u8) -> bool {
 }
 
 fn is_ws(c: u8) -> bool {
-    c == b' ' || c == b'\t' || c == b'\v' || c == 0x0c || is_line_term(c)
+    c == b' ' || c == b'\t' || c == 0x0b || c == 0x0c || is_line_term(c)
 }
 
 /// A rewind point: the cursor and the token held from it, which together are the
@@ -84,12 +84,6 @@ impl<'a> Lexer<'a> {
     pub(crate) fn reset(&mut self, m: Mark) {
         self.pos = m.pos;
         self.peeked = m.peeked;
-    }
-
-    fn bump(&mut self) -> u8 {
-        let c = self.src[self.pos];
-        self.pos += 1;
-        c
     }
 
     fn at(&self, i: usize) -> Option<u8> {
@@ -163,7 +157,7 @@ impl<'a> Lexer<'a> {
             let name = str::from_utf8(&self.src[start..self.pos]).unwrap_or("").to_owned();
             return Ok(Token { tok: Tok::Ident(name), nl });
         }
-        if c.is_ascii_digit() || (c == b'.' && self.at(self.pos + 1).is_some_and(u8::is_ascii_digit)) {
+        if c.is_ascii_digit() || (c == b'.' && self.at(self.pos + 1).is_some_and(|d| d.is_ascii_digit())) {
             self.number()?;
             return Ok(Token { tok: Tok::Num, nl });
         }
@@ -357,7 +351,7 @@ impl<'a> Lexer<'a> {
     }
 
     pub(crate) fn at_punct(&mut self, p: &str) -> Result<bool, Fail> {
-        Ok(self.peek()?.tok == Tok::Punct(p))
+        Ok(matches!(self.peek()?.tok, Tok::Punct(q) if q == p))
     }
 
     pub(crate) fn eat_punct(&mut self, p: &str) -> Result<bool, Fail> {

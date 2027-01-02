@@ -16,5 +16,8 @@ mod rootscan;
 mod scan;
 pub mod types;
 
+#[cfg(test)]
+mod tests;
+
 pub use analyze::{FINDING_HOOK_UNRESOLVED, MAX_SOURCE_BYTES, PARSE_BUDGET, analyze, analyze_with};
 pub use types::{Call, Event, Finding, Import, Preview, findings, reasons};

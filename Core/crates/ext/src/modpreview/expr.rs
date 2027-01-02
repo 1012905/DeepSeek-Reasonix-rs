@@ -1,15 +1,9 @@
 //! The expression half of the reader: where every construct the scans look for
 //! lives, and which of them can be named without running the module.
 
-use super::ast::{Kind, NodeId, Param};
+use super::ast::{Kind, NodeId};
 use super::lex::{Chunk, Fail, Mark, Tok};
 use super::parse::Reader;
-
-/// One step of a member chain: a name, or a subscript the value of is not known.
-pub(crate) struct Segment {
-    pub(crate) name: String,
-    pub(crate) dynamic: bool,
-}
 
 /// Binary operators as (precedence, right-associative); a higher number binds
 /// tighter, and no operator at all ends the chain.
@@ -202,11 +196,10 @@ impl Reader<'_> {
         let target = self.primary()?;
         let callee = self.suffix(target, false)?;
         let mut children = vec![callee];
-        let mut args = Vec::new();
         if self.eat("(")? {
-            args = self.arguments(&mut children)?;
+            self.arguments(&mut children)?;
         }
-        Ok(self.node(Kind::New { callee, args }, children))
+        Ok(self.node(Kind::New { callee }, children))
     }
 
     /// The member and call chain that follows a value. `calls` is false inside
@@ -292,12 +285,19 @@ impl Reader<'_> {
     }
 
     fn primary_step(&mut self) -> Result<NodeId, Fail> {
+        let m = self.mark();
+        let frames = self.frames.len();
         let head = self.take()?.tok;
         match head {
             Tok::Str(value) => Ok(self.node(Kind::Str { value }, Vec::new())),
             Tok::Num => Ok(self.node(Kind::Plain, Vec::new())),
             Tok::Eof => Err(Fail::Syntax),
-            Tok::Punct("(") => self.paren_or_arrow(),
+            // A group and a parameter list share one prefix, so the open paren is
+            // handed back and read once the choice is made.
+            Tok::Punct("(") => {
+                self.rewind(m, frames);
+                self.paren_or_arrow()
+            }
             Tok::Punct("[") => self.array_literal(),
             Tok::Punct("{") => self.object_literal(),
             Tok::Punct("`") => self.template(None),
@@ -370,7 +370,7 @@ impl Reader<'_> {
         }
         let mut children = Vec::new();
         self.push_scope(true);
-        let (params, rest) = match self.params(&mut children) {
+        let params = match self.params(&mut children) {
             Ok(read) => read,
             Err(Fail::Syntax) => {
                 self.rewind(m, frames);
@@ -385,7 +385,7 @@ impl Reader<'_> {
         let body = self.arrow_body(&mut children)?;
         self.pop_scope();
         let _ = is_async;
-        Ok(Some(self.node(Kind::Function { arrow: true, name: None, params, rest, body }, children)))
+        Ok(Some(self.node(Kind::Function { name: None, params, body }, children)))
     }
 
     /// An arrow that reached its body with a single bare parameter.
@@ -397,7 +397,7 @@ impl Reader<'_> {
         let body = self.arrow_body(&mut children)?;
         self.pop_scope();
         Ok(self.node(
-            Kind::Function { arrow: true, name: None, params: vec![Param { target, default: None }], rest: None, body },
+            Kind::Function { name: None, params: vec![target], body },
             children,
         ))
     }
@@ -439,11 +439,10 @@ impl Reader<'_> {
             self.object_key(&mut children)?;
             if self.at("(")? {
                 self.push_scope(true);
-                let (params, rest) = self.params(&mut children)?;
+                self.params(&mut children)?;
                 let body = self.block()?;
                 self.pop_scope();
                 children.push(body);
-                let _ = (params, rest);
                 continue;
             }
             let value = if self.eat(":")? { self.assign(false)? } else { self.use_ident()? };

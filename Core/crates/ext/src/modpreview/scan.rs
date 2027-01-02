@@ -9,6 +9,8 @@ use super::types::findings;
 const STATIC: &str = "static";
 const REQUIRE: &str = "require";
 const DYNAMIC: &str = "dynamic";
+/// The call form of a dynamic import, whose callee is spelled unlike its kind.
+const IMPORT_CALL: &str = "import";
 
 pub(crate) struct ModuleScan<'a> {
     pub(crate) a: &'a mut Analysis,
@@ -47,7 +49,7 @@ impl ModuleScan<'_> {
         } else if is_named(arena, callee, REQUIRE) {
             let spec = first_string(arena, args);
             self.a.push_import(spec, REQUIRE);
-        } else if is_named(arena, callee, DYNAMIC) {
+        } else if is_named(arena, callee, IMPORT_CALL) {
             let spec = first_string(arena, args);
             self.a.push_import(spec, DYNAMIC);
         }

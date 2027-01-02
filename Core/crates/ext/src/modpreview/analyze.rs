@@ -52,7 +52,7 @@ pub fn analyze_with(
         decls: HashMap::new(),
         hooks: HashSet::new(),
     };
-    match extension(module) {
+    match extension(module).as_str() {
         ".js" | ".mjs" | ".cjs" => {}
         ".ts" | ".mts" | ".cts" => return refuse(a.out, reasons::TYPESCRIPT),
         _ => return refuse(a.out, reasons::UNSUPPORTED_MODULE),
@@ -348,7 +348,7 @@ fn signature(arena: &Arena, id: NodeId) -> Option<(Vec<NodeId>, NodeId)> {
     let Kind::Function { params, body, .. } = &arena.nodes[id].kind else {
         return None;
     };
-    Some((params.iter().map(|p| p.target).collect(), *body))
+    Some((params.clone(), *body))
 }
 
 /// The binding an identifier occurrence resolves to, which is the only identity a
