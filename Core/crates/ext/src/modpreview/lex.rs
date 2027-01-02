@@ -50,11 +50,20 @@ fn is_ident_part(c: u8) -> bool {
 }
 
 fn is_line_term(c: u8) -> bool {
-    c == b'\n' || c == b'\r' || c == 0x2028 || c == 0x2029
+    c == b'\n' || c == b'\r'
 }
 
 fn is_ws(c: u8) -> bool {
     c == b' ' || c == b'\t' || c == b'\v' || c == 0x0c || is_line_term(c)
+}
+
+/// A rewind point: the cursor and the token held from it, which together are the
+/// whole scanner state. Arrow parameters and parenthesised expressions share a
+/// prefix, so the parser reads one and gives it back.
+#[derive(Debug, Clone)]
+pub(crate) struct Mark {
+    pos: usize,
+    peeked: Option<Token>,
 }
 
 pub(crate) struct Lexer<'a> {
@@ -68,9 +77,13 @@ impl<'a> Lexer<'a> {
         Lexer { src, pos: 0, peeked: None }
     }
 
-    /// Byte offset of the next unread token, for the parser's work budget.
-    pub(crate) fn offset(&self) -> usize {
-        self.peeked.as_ref().map_or(self.pos, |_| self.pos)
+    pub(crate) fn mark(&self) -> Mark {
+        Mark { pos: self.pos, peeked: self.peeked.clone() }
+    }
+
+    pub(crate) fn reset(&mut self, m: Mark) {
+        self.pos = m.pos;
+        self.peeked = m.peeked;
     }
 
     fn bump(&mut self) -> u8 {
@@ -89,6 +102,10 @@ impl<'a> Lexer<'a> {
         let mut nl = false;
         loop {
             match self.at(self.pos) {
+                Some(0xe2) if matches!(self.at(self.pos + 1), Some(0x80)) && matches!(self.at(self.pos + 2), Some(0xa8) | Some(0xa9)) => {
+                    self.pos += 3;
+                    nl = true;
+                }
                 Some(c) if is_ws(c) => {
                     nl |= is_line_term(c);
                     self.pos += 1;
@@ -231,7 +248,6 @@ impl<'a> Lexer<'a> {
             b'x' => self.hex(2, out)?,
             b'u' => self.unicode_escape(out)?,
             b'\'' | b'"' | b'\\' => out.push(c as char),
-            _ if c.is_ascii_digit() => return Err(Fail::Syntax),
             x => out.push(x as char),
         }
         Ok(())
@@ -378,6 +394,14 @@ impl<'a> Lexer<'a> {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    pub(crate) fn expect_kw(&mut self, name: &str) -> Result<(), Fail> {
+        if self.eat_kw(name)? {
+            Ok(())
+        } else {
+            Err(Fail::Syntax)
+        }
     }
 
     pub(crate) fn read_ident(&mut self) -> Result<String, Fail> {
