@@ -2683,6 +2683,17 @@ pub(crate) const READY: &[ReadyPair] = &[
         emitter: route("/changes/stage"),
     },
     ReadyPair {
+        go_file: "internal/session/control/commit.go",
+        go_type: "CommitResult",
+        ts_file: WORKSPACE,
+        ts_type: "CommitResult",
+        rust_file: "Core/crates/platform/src/git/gitcommit.rs",
+        rust_type: "CommitOutcome",
+        reason: "the commit the writer recorded (POST /commit)",
+        fields: None,
+        emitter: route("/commit"),
+    },
+    ReadyPair {
         go_file: "internal/session/control/discard.go",
         go_type: "DiscardRequest",
         ts_file: WORKSPACE,
@@ -3434,12 +3445,6 @@ pub(crate) const PENDING: &[PendingRow] = &[
         go_type: "CommitRequest",
         ts_file: WORKSPACE,
         ts_type: "CommitRequest",
-    },
-    PendingRow {
-        go_file: "internal/session/control/commit.go",
-        go_type: "CommitResult",
-        ts_file: WORKSPACE,
-        ts_type: "CommitResult",
     },
     PendingRow {
         go_file: "internal/platform/gitcommit/gitcommit.go",

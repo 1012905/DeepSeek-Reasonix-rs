@@ -636,11 +636,13 @@ async fn a_detached_head_and_a_plain_folder_each_name_themselves() {
     .await;
     assert_eq!(status, 409, "{json}");
     assert_eq!(code(&json), "branch.no_repository", "{json}");
-    for path in ["/changes/stage", "/changes/discard"] {
+    for path in ["/changes/stage", "/changes/discard", "/commit"] {
         let body = if path.ends_with("stage") {
             json!({ "paths": ["README.md"] })
-        } else {
+        } else if path.ends_with("discard") {
             json!({ "path": "README.md" })
+        } else {
+            json!({ "message": "note", "fingerprint": "fp" })
         };
         for face in faces(path) {
             let (status, json) = post(&plain.app, &face, body.clone()).await;
@@ -917,7 +919,7 @@ async fn a_switch_that_would_overwrite_work_is_a_conflict() {
     );
 }
 
-/// The seven are new registrations on a family of GETs: a wrong verb answers the
+/// The eight are new registrations on a family of GETs: a wrong verb answers the
 /// frozen 405 envelope, and the two push verbs keep their own.
 #[tokio::test]
 async fn a_wrong_verb_answers_the_typed_envelope_on_the_new_routes() {
@@ -927,6 +929,7 @@ async fn a_wrong_verb_answers_the_typed_envelope_on_the_new_routes() {
         "/changes/discard",
         "/workspace/branch/switch",
         "/commit/propose",
+        "/commit",
     ] {
         for face in faces(path) {
             let (status, json) = get(&f.app, &face).await;
@@ -984,4 +987,143 @@ async fn a_proposal_reads_the_index_and_names_why_no_message_came() {
         );
     }
     assert_eq!(head(&f), before, "a proposal commits nothing");
+}
+
+/// `POST /commit` (Go `commit.go:45-58` over `refuseCommit:85-115`): the message
+/// arms answer before the index is read, the confirmation is re-read rather than
+/// trusted, and the hash in the body is the ref git holds once the write lands.
+#[tokio::test]
+async fn a_confirmed_commit_answers_every_arm_and_moves_the_ref() {
+    if !reasonix_platform::git::git_available() {
+        eprintln!("skipping: git is not installed");
+        return;
+    }
+    let bound = reasonix_platform::git::gitcommit::MAX_MESSAGE_BYTES;
+    let f = surface("tmpserve-gitwrite-commit", true);
+    let opened = head(&f);
+    for face in faces("/commit") {
+        let (status, json) = post_raw(&f.app, &face, "not json").await;
+        assert_eq!(status, 400, "{face}: {json}");
+        assert_eq!(code(&json), "commit.bad_request", "{face}: {json}");
+    }
+    let (status, json) = post(
+        &f.app,
+        "/commit",
+        json!({ "repo": "elsewhere", "message": "note", "fingerprint": "fp" }),
+    )
+    .await;
+    assert_eq!(status, 404, "{json}");
+    assert_eq!(code(&json), "git.repo_unknown", "{json}");
+    // Go bounds the body at twice the message bound, so an oversized read never
+    // reaches git and answers the decode arm rather than the 413.
+    let (status, json) = post(
+        &f.app,
+        "/commit",
+        json!({ "message": "a".repeat(2 * bound + 16), "fingerprint": "fp" }),
+    )
+    .await;
+    assert_eq!(status, 400, "{json}");
+    assert_eq!(code(&json), "commit.bad_request", "{json}");
+    for (message, want) in [
+        ("   ", "commit.empty_message"),
+        ("keep\u{200e}this", "commit.message_invalid"),
+    ] {
+        for face in faces("/commit") {
+            let (status, json) = post(
+                &f.app,
+                &face,
+                json!({ "message": message, "fingerprint": "fp" }),
+            )
+            .await;
+            assert_eq!(status, 400, "{face}: {json}");
+            assert_eq!(code(&json), want, "{face}: {json}");
+        }
+    }
+    for face in faces("/commit") {
+        let (status, json) = post(
+            &f.app,
+            &face,
+            json!({ "message": "a".repeat(bound + 1), "fingerprint": "fp" }),
+        )
+        .await;
+        assert_eq!(status, 413, "{face}: {json}");
+        assert_eq!(code(&json), "commit.message_too_long", "{face}: {json}");
+        // The Studio sentence interpolates the bound, so it has to be sent.
+        assert_eq!(json["params"]["max_bytes"], bound, "{json}");
+    }
+    let (status, json) = post(
+        &f.app,
+        "/commit",
+        json!({ "message": "note", "fingerprint": "fp" }),
+    )
+    .await;
+    assert_eq!(status, 409, "{json}");
+    assert_eq!(code(&json), "commit.nothing_staged", "{json}");
+
+    std::fs::write(Path::new(&f.workspace).join("notes.txt"), "created\n").expect("write note");
+    let (status, json) = post(&f.app, "/changes/stage", json!({ "paths": ["notes.txt"] })).await;
+    assert_eq!(status, 204, "{json}");
+    for face in faces("/commit") {
+        let (status, json) = post(
+            &f.app,
+            &face,
+            json!({ "message": "notes file", "fingerprint": "stale" }),
+        )
+        .await;
+        assert_eq!(status, 409, "{face}: {json}");
+        assert_eq!(code(&json), "commit.staged_changed", "{face}: {json}");
+    }
+    assert_eq!(head(&f), opened, "a refused commit moves nothing");
+
+    let (status, proposal) = post(&f.app, "/commit/propose", json!({})).await;
+    assert_eq!(status, 200, "{proposal}");
+    let fingerprint = proposal["fingerprint"].as_str().expect("fingerprint");
+    let (status, json) = post(
+        &f.app,
+        "/commit",
+        json!({ "message": "notes file", "fingerprint": fingerprint }),
+    )
+    .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["hash"], head(&f), "the body names git's own ref");
+    assert_eq!(json["subject"], "notes file", "{json}");
+
+    // A dotenv name warns on its own, and the acknowledgement is what releases it.
+    std::fs::write(Path::new(&f.workspace).join(".env"), "MODE=dev\n").expect("write env");
+    let (status, json) = post(&f.app, "/changes/stage", json!({ "paths": [".env"] })).await;
+    assert_eq!(status, 204, "{json}");
+    let (status, proposal) = post(&f.app, "/commit/propose", json!({})).await;
+    assert_eq!(status, 200, "{proposal}");
+    let fingerprint = proposal["fingerprint"]
+        .as_str()
+        .expect("fingerprint")
+        .to_owned();
+    let (status, json) = post(
+        &f.app,
+        "/commit",
+        json!({ "message": "env file", "fingerprint": fingerprint }),
+    )
+    .await;
+    assert_eq!(status, 409, "{json}");
+    assert_eq!(code(&json), "commit.secrets_staged", "{json}");
+    assert_eq!(json["params"]["files"][0], ".env", "{json}");
+    let before_ack = head(&f);
+    let (status, json) = post(
+        &f.app,
+        "/commit",
+        json!({
+            "message": "env file",
+            "fingerprint": fingerprint,
+            "acknowledgeSecrets": true,
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["hash"],
+        head(&f),
+        "the acknowledgement records the commit"
+    );
+    assert_ne!(head(&f), before_ack, "{json}");
+    assert_ne!(head(&f), opened, "both commits landed");
 }

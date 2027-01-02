@@ -863,6 +863,12 @@ pub(crate) static CENSUS: &[CensusEntry] = &[
         methods: &["POST"],
         path: "/commit/propose",
     },
+    // Go `commit.go:28`; `host_routes.go` names no `/commit`, so it stays ungated.
+    CensusEntry {
+        family: "git",
+        methods: &["POST"],
+        path: "/commit",
+    },
     // the pending queue (inbox.go:13-24): the manifest, the two intents that
     // admit a line, and the verbs that edit, move, re-read or take one back.
     CensusEntry {
@@ -1688,7 +1694,7 @@ mod tests {
                 });
         counts.sort_by_key(|(family, _)| *family);
         // The matrix this wave freezes: forty-five families, two hundred
-        // eighty-four mounted templates, each number the sum of the vec below.
+        // eighty-five mounted templates, each number the sum of the vec below.
         // New families land here as their runtime slices do.
         assert_eq!(
             counts,
@@ -1700,7 +1706,7 @@ mod tests {
                 ("commands", 14),
                 ("events", 2),
                 ("feedback", 7),
-                ("git", 13),
+                ("git", 14),
                 ("history", 4),
                 ("hooks", 2),
                 ("hub", 20),
@@ -2010,6 +2016,7 @@ mod tests {
             ("git", git.clone(), Method::POST, "/git/repos"),
             ("git", git.clone(), Method::POST, "/workspace/git/log"),
             ("git", git.clone(), Method::GET, "/commit/propose"),
+            ("git", git.clone(), Method::GET, "/commit"),
             ("git", git, Method::GET, "/workspace/branch/switch"),
             (
                 "readmodels",
