@@ -48,6 +48,10 @@ pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router 
             axum::routing::post(runtime_answer).fallback(wrong_method),
         )
         .route(
+            "/goal",
+            axum::routing::post(runtime_goal).fallback(wrong_method),
+        )
+        .route(
             "/rewind/commit",
             axum::routing::post(runtime_rewind_commit).fallback(wrong_method),
         )
@@ -401,6 +405,42 @@ pub(crate) async fn runtime_answer(
     } else {
         crate::refuse::not_found("ask", &body.id)
     }
+}
+
+/// The goal pane's one write (Go serve.go:633-649): an empty field clears, a
+/// set disables plan mode first the way the desktop does, and a set whose
+/// sidecar write fails still answers 204.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct GoalBody {
+    goal: String,
+}
+
+pub(crate) async fn runtime_goal(
+    State(ctrl): State<Option<Arc<TurnController>>>,
+    request: axum::extract::Request<Body>,
+) -> Response {
+    let raw = match axum::body::to_bytes(request.into_body(), crate::refuse::BODY_LIMIT).await {
+        Ok(raw) => raw,
+        Err(_) => return crate::refuse::bad_body(),
+    };
+    let Some(body) = parse_body::<GoalBody>(&raw) else {
+        return crate::refuse::bad_body();
+    };
+    let Some(ctrl) = ctrl else {
+        return not_in_this_build("goal control is not part of this build");
+    };
+    let machine = ctrl.goal();
+    let goal = body.goal.trim();
+    if !goal.is_empty() {
+        ctrl.set_plan_mode(false);
+    }
+    if let Some(state) = machine.set(goal, "") {
+        // Go `persistGoalState` (goal.go:807-812) drops the write error: the
+        // pane reads the machine through `/status`, never the sidecar's save.
+        let _ = machine.write_state(&state);
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// Go `s.rewindCommit` (rewind.go:48-66): commits a prepared plan through the
@@ -1043,6 +1083,7 @@ mod tests {
             .route("/new", axum::routing::post(runtime_new))
             .route("/approve", axum::routing::post(runtime_approve))
             .route("/answer", axum::routing::post(runtime_answer))
+            .route("/goal", axum::routing::post(runtime_goal))
             .route("/rewind/commit", axum::routing::post(runtime_rewind_commit))
             .with_state(ctrl)
     }
@@ -1838,5 +1879,59 @@ mod tests {
         assert_eq!(rewind_scope("both"), RewindScope::Both);
         assert_eq!(rewind_scope(""), RewindScope::Both);
         assert_eq!(rewind_scope("Code"), RewindScope::Both);
+    }
+
+    #[tokio::test]
+    async fn a_goal_set_runs_the_machine_and_disables_plan_mode() {
+        let ctrl = dead_controller();
+        ctrl.set_plan_mode(true);
+        assert!(ctrl.plan_mode());
+        let response = drive(
+            Some(ctrl.clone()),
+            "/goal",
+            br#"{"goal":"ship the parser"}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let machine = ctrl.goal();
+        assert!(machine.active());
+        assert_eq!(machine.snapshot().0, "ship the parser");
+        assert!(!ctrl.plan_mode());
+    }
+
+    #[tokio::test]
+    async fn an_empty_goal_field_clears_the_machine() {
+        let ctrl = dead_controller();
+        let first = drive(
+            Some(ctrl.clone()),
+            "/goal",
+            br#"{"goal":"ship the parser"}"#,
+        )
+        .await;
+        assert_eq!(first.status(), StatusCode::NO_CONTENT);
+        let second = drive(Some(ctrl.clone()), "/goal", br#"{"goal":"  "}"#).await;
+        assert_eq!(second.status(), StatusCode::NO_CONTENT);
+        let machine = ctrl.goal();
+        assert!(!machine.active());
+        assert_eq!(machine.snapshot().0, "");
+        assert_eq!(
+            machine.status_for_display(),
+            reasonix_session::goal::GOAL_STATUS_STOPPED
+        );
+    }
+
+    #[tokio::test]
+    async fn a_goal_body_that_does_not_decode_is_the_typed_bad_request() {
+        let response = drive(None, "/goal", b"not json").await;
+        let (status, json) = envelope_of(response).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], crate::refuse::BAD_BODY);
+    }
+
+    #[tokio::test]
+    async fn a_goal_set_without_a_controller_refuses_like_the_sibling_verbs() {
+        let response = drive(None, "/goal", br#"{"goal":"ship the parser"}"#).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(text_of(response).await.contains("goal control"));
     }
 }

@@ -19,7 +19,6 @@
     "/events/mux/:param/panes/:param",
     "/extensions/action",
     "/extensions/submit",
-    "/goal",
     "/host/open-with",
     "/market/install",
     "/market/plan",

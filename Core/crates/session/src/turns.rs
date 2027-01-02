@@ -232,6 +232,8 @@ pub struct TurnController {
     todos: Arc<crate::todo_state::TodoTracker>,
     /// The plan lifecycle this controller and its agent share (Go `c.planRuntime`).
     pub(crate) plan: Arc<crate::plan_mode::Runtime>,
+    /// The session goal FSM the goal pane's POST drives (Go `c.goals`).
+    goal: Arc<crate::goal::GoalMachine>,
     /// The provider-declared wallet `/balance` reads. `None` answers 204.
     /// Set at open time by the construction root (the provider entry it
     /// resolved), so the parts every test builds need not carry it.
@@ -391,6 +393,7 @@ impl TurnController {
             ))
         };
         let plan = Arc::new(crate::plan_mode::Runtime::new());
+        let goal = Arc::new(crate::goal::GoalMachine::new());
         let window = launch_window(
             &config,
             &workspace_root,
@@ -477,6 +480,7 @@ impl TurnController {
             registry,
             todos,
             plan,
+            goal,
             wallet: Mutex::new(None),
             provider_ref: Mutex::new(String::new()),
             unconfigured_provider: AtomicBool::new(false),
@@ -1885,6 +1889,7 @@ impl TurnController {
         // serves the plan the transcript recorded.
         self.todos.rebuild(&self.session.snapshot());
         self.restore_plan_mode(path);
+        self.goal.restore_from_state(std::path::Path::new(path));
         self.set_session_path(path);
         Ok(())
     }
@@ -1892,6 +1897,12 @@ impl TurnController {
     /// Replaces where new transcripts land (Go `SetSessionDir`).
     pub fn set_session_dir(&self, dir: &str) {
         *self.session_dir.lock().expect("dir lock") = dir.to_owned();
+    }
+
+    /// The goal machine this controller owns (Go `c.goals`): the goal pane's
+    /// POST drives it and the turn tail projects its snapshot.
+    pub fn goal(&self) -> &Arc<crate::goal::GoalMachine> {
+        &self.goal
     }
 
     /// Synchronous turn admission (Go: the `running` swap inside
