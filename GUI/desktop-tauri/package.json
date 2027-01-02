@@ -16,7 +16,7 @@
     "host": "node tools/build-host.mjs"
   },
   "dependencies": {
-    "@a2ui/web_core": "0.19.0",
+    "@a2ui/web_core": "0.19.1",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-css": "^6.3.1",
     "@codemirror/lang-go": "^6.0.1",
@@ -33,7 +33,7 @@
     "@codemirror/language": "^6.13.1",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.4",
+    "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "^1.2.5",
     "@noble/curves": "2.5.2",
     "@tauri-apps/api": "2.13.0",
@@ -45,7 +45,7 @@
     "dompurify": "^3.5.2",
     "exceljs": "4.4.0",
     "hast-util-sanitize": "5.0.2",
-    "katex": "^0.19.1",
+    "katex": "^0.19.4",
     "lucide-vue-next": "^1.0.0",
     "mdast-util-to-hast": "13.2.2",
     "papaparse": "^5.7.2",
@@ -77,8 +77,8 @@
     "jszip": "^3.10.1",
     "playwright": "^1.66.1",
     "typescript": "~6.0.3",
-    "vite": "^8.4.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.4.4"
+    "vue-tsc": "^3.4.5"
   }
 }
