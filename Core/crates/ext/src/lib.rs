@@ -40,6 +40,7 @@ pub mod mcp;
 pub mod mcpproxy;
 pub mod message_dedup;
 pub mod metrics;
+pub mod modpreview;
 pub mod protocolgen;
 pub mod provider;
 pub mod providerconv;
