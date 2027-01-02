@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use reasonix_config::{Config, ProviderEntry};
 use reasonix_contract::provider::{Answers, answers_for_kind, url_host};
 
+use crate::appearance::AppearanceRuntime;
 use crate::providers::listing::{ModelPriceView, slot_has_key};
 use crate::refuse::{
     self, MODEL_DECISION_ONLY, Reason, SETTINGS_SAVE_FAILED, SETTINGS_UNKNOWN_MODEL,
@@ -279,9 +280,15 @@ async fn set_model(State(state): State<RouterState>, request: Request<Body>) -> 
     if reference.is_empty() {
         return refuse::missing_field("ref");
     }
+    apply_model_reference(&state.appearance, reference)
+}
 
-    let (path, binding) = state.appearance.config_target();
-    let _guard = state.appearance.write_lock();
+/// The one machine-default write `POST /model` makes and the submit path's
+/// `/model <ref>` intercept makes (Go `settings_commands.go:17` reaches the
+/// same seam the route does; a second copy would be a second answer).
+pub(crate) fn apply_model_reference(appearance: &AppearanceRuntime, reference: &str) -> Response {
+    let (path, binding) = appearance.config_target();
+    let _guard = appearance.write_lock();
     let mut config = Config::load_for_edit(path);
     let Some(entry) = config.resolve_model(reference) else {
         return refuse_response(

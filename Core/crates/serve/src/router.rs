@@ -939,6 +939,7 @@ async fn route_runtime(State(state): State<RouterState>, request: Request) -> Re
         state.config_path.clone(),
         state.credentials_path.clone(),
         state.appearance.clone(),
+        state.plugins.clone(),
         state.terminals.clone(),
         state.worktrees.clone(),
         state.title.clone(),
@@ -1044,6 +1045,7 @@ pub(crate) fn runtime_routes(
     config_path: PathBuf,
     credentials: PathBuf,
     appearance: Arc<crate::appearance::AppearanceRuntime>,
+    plugins: Arc<crate::plugin_store::PluginRuntime>,
     terminals: Arc<PaneTerminals>,
     worktrees: Arc<crate::workspace_prepare::Worktrees>,
     title: Arc<crate::title_machine::TitleMachine>,
@@ -1158,13 +1160,15 @@ pub(crate) fn runtime_routes(
             home.clone(),
             runtime.root.clone(),
             ctrl.clone(),
-            appearance,
+            appearance.clone(),
             credentials,
         ))
         .merge(controller_routes(
             ctrl.clone(),
             bc.clone(),
             config_path.clone(),
+            appearance,
+            plugins,
         ))
         // The workspace file surface: each route reads this runtime's own folder,
         // so a pane's prefix never decides another runtime's files.
@@ -1232,12 +1236,18 @@ fn controller_routes(
     ctrl: Option<Arc<TurnController>>,
     bc: Option<Arc<dyn BroadcasterHandle>>,
     config_path: PathBuf,
+    appearance: Arc<crate::appearance::AppearanceRuntime>,
+    plugins: Arc<crate::plugin_store::PluginRuntime>,
 ) -> Router {
     // The panel's two spool verbs (Go peers.go:29-30), reading the directory
     // this runtime's open bound and started.
     crate::peers::peers_routes(ctrl.clone())
         .merge(crate::processes::running_work_routes(ctrl.clone()))
-        .merge(crate::commands::command_routes(ctrl.clone()))
+        .merge(crate::commands::command_routes(crate::commands::SubmitTarget {
+            ctrl: ctrl.clone(),
+            appearance,
+            plugins,
+        }))
         .merge(crate::tool_calls::tool_call_routes(ctrl.clone()))
         .merge(crate::history::history_routes(ctrl.clone()))
         .merge(crate::balance::balance_routes(ctrl.clone()))
@@ -1349,6 +1359,7 @@ async fn route_default(State(state): State<RouterState>, request: Request) -> Re
             state.config_path.clone(),
             state.credentials_path.clone(),
             state.appearance.clone(),
+            state.plugins.clone(),
             state.terminals.clone(),
             state.worktrees.clone(),
             state.title.clone(),

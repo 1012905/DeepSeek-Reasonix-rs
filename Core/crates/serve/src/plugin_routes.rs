@@ -189,7 +189,7 @@ async fn reload_extensions(State(state): State<RouterState>) -> Response {
 
 /// The reload's three answers. `Unwired` is the one host wiring this build has no
 /// reloader for, which is a fault in the launch rather than in the request.
-fn reload_refusal(err: ExtensionsReloadError) -> Response {
+pub(crate) fn reload_refusal(err: ExtensionsReloadError) -> Response {
     match err {
         ExtensionsReloadError::Busy => refuse::refuse_response(
             StatusCode::CONFLICT,

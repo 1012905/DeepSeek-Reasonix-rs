@@ -21,11 +21,28 @@ use reasonix_state::sessionstore::session::LoadError;
 
 use crate::refuse::{Reason, refuse_response};
 
+/// What the submit path reaches beyond the controller. The three rebuild verbs
+/// Go intercepts at the HTTP handler (`settings_commands.go:14`) share their
+/// writes with the mounted routes, so the mount carries the same handles those
+/// routes read: the user config target and the extension reloader.
+#[derive(Clone)]
+pub(crate) struct SubmitTarget {
+    pub(crate) ctrl: Option<Arc<TurnController>>,
+    pub(crate) appearance: Arc<crate::appearance::AppearanceRuntime>,
+    pub(crate) plugins: Arc<crate::plugin_store::PluginRuntime>,
+}
+
+impl axum::extract::FromRef<SubmitTarget> for Option<Arc<TurnController>> {
+    fn from_ref(target: &SubmitTarget) -> Self {
+        target.ctrl.clone()
+    }
+}
+
 /// The per-runtime command verbs (Go routes.go:29, 46-47, 63, 71-72, 82),
 /// mounted under a runtime's prefix by the hub router's dispatch. The
 /// controller is `None` for a host-adopted runtime whose write side is the
 /// host's own.
-pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router {
+pub(crate) fn command_routes(target: SubmitTarget) -> axum::Router {
     axum::Router::new()
         .route(
             "/submit",
@@ -77,7 +94,7 @@ pub(crate) fn command_routes(ctrl: Option<Arc<TurnController>>) -> axum::Router 
             "/rewind/file/commit",
             axum::routing::post(runtime_file_revert_commit).fallback(wrong_method),
         )
-        .with_state(ctrl)
+        .with_state(target)
 }
 
 /// The target of the two verbs that copy this runtime's transcript into its own
@@ -249,10 +266,10 @@ fn not_in_this_build(message: &str) -> Response {
 /// synchronous and the turn is spawned, so the response never waits on the
 /// model and a racing submit is refused by the controller's own swap.
 pub(crate) async fn runtime_submit(
-    State(ctrl): State<Option<Arc<TurnController>>>,
+    State(target): State<SubmitTarget>,
     request: axum::extract::Request<Body>,
 ) -> Response {
-    let Some(ctrl) = ctrl else {
+    let Some(ctrl) = target.ctrl.clone() else {
         return not_in_this_build("turn control is not part of this build");
     };
     // Go reads the first JSON value straight off the stream; the bounded
@@ -304,7 +321,7 @@ pub(crate) async fn runtime_submit(
         return not_in_this_build("shell execution is not part of this build");
     }
     if trimmed.starts_with('/') {
-        return crate::management::submit(&ctrl, trimmed);
+        return crate::management::submit(&target, trimmed).await;
     }
     if !ctrl.provider_configured() {
         // Go refuses at the turn boundary with 409 `provider.none_configured`;
@@ -1076,6 +1093,32 @@ mod tests {
         fn record_memory_recall(&self, _a: MemoryRecallAudit) {}
     }
 
+    /// The submit mount's two extra handles over a disposable home: a unit test
+    /// that drives another verb never reaches the config or the reloader.
+    fn submit_target(ctrl: Option<Arc<TurnController>>) -> SubmitTarget {
+        submit_target_at(ctrl, std::path::Path::new(""))
+    }
+
+    fn submit_target_at(ctrl: Option<Arc<TurnController>>, home: &Path) -> SubmitTarget {
+        let binding = reasonix_config::RootEnv::for_home(&home.to_string_lossy());
+        SubmitTarget {
+            ctrl,
+            appearance: Arc::new(crate::appearance::AppearanceRuntime::new(
+                binding.user_config_path(),
+                binding,
+                home.join("appearance"),
+                Arc::new(crate::appearance::KernelLanguage::new(
+                    "",
+                    Arc::new(|preference: &str| preference.to_owned()),
+                )),
+            )),
+            plugins: Arc::new(crate::plugin_store::PluginRuntime::new(
+                home.to_path_buf(),
+                None,
+            )),
+        }
+    }
+
     fn command_router(ctrl: Option<Arc<TurnController>>) -> axum::Router {
         axum::Router::new()
             .route("/submit", axum::routing::post(runtime_submit))
@@ -1085,7 +1128,7 @@ mod tests {
             .route("/answer", axum::routing::post(runtime_answer))
             .route("/goal", axum::routing::post(runtime_goal))
             .route("/rewind/commit", axum::routing::post(runtime_rewind_commit))
-            .with_state(ctrl)
+            .with_state(submit_target(ctrl))
     }
 
     async fn drive(ctrl: Option<Arc<TurnController>>, path: &str, raw: &[u8]) -> Response {
@@ -1613,7 +1656,7 @@ mod tests {
             .body(Body::from(raw.to_vec()))
             .unwrap();
         use tower::ServiceExt as _;
-        command_routes(ctrl)
+        command_routes(submit_target(ctrl))
             .oneshot(request)
             .await
             .expect("router call")

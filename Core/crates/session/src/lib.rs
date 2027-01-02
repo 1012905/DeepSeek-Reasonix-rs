@@ -37,6 +37,7 @@ mod memory_prompt_tests;
 mod memory_runtime;
 #[cfg(test)]
 mod memory_runtime_tests;
+pub mod notice;
 pub mod model;
 pub mod paths;
 pub mod peers;

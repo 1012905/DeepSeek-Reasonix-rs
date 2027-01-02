@@ -930,8 +930,19 @@ async fn save_effort(State(state): State<RouterState>, request: Request) -> Resp
     if level.is_empty() {
         return refuse::missing_field("effort");
     }
+    apply_effort_level(&ctrl, &state.appearance, level)
+}
+
+/// The one effort write `POST /effort` makes and the submit path's
+/// `/effort <level>` intercept makes: Go's `switchEffort`
+/// (`effort_switch.go:17`) is the single seam both its callers reach.
+pub(crate) fn apply_effort_level(
+    ctrl: &TurnController,
+    appearance: &crate::appearance::AppearanceRuntime,
+    level: &str,
+) -> Response {
     let reference = ctrl.model_ref();
-    let (path, binding) = state.appearance.config_target();
+    let (path, binding) = appearance.config_target();
     // Resolution reads the file the write below persists to: the entry the
     // session runs on is the one this pane can edit (effort_switch.go
     // resolves the runtime config; this build's pane seam owns the file).
@@ -985,7 +996,7 @@ async fn save_effort(State(state): State<RouterState>, request: Request) -> Resp
             ),
         );
     }
-    let _guard = state.appearance.write_lock();
+    let _guard = appearance.write_lock();
     let mut config = Config::load_for_edit(path);
     // applyEffortEdit: a provider the user config has no block for is
     // upserted from the resolved entry, then the effort lands on it.

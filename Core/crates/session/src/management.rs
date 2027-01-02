@@ -33,11 +33,18 @@ pub struct ManagementCommand<'a> {
     pub args: &'a str,
 }
 
+/// The line's command token and its argument tail — the split every slash
+/// dispatch reads, so a serve-layer token and a parsed verb cannot disagree
+/// about where the command word ends.
+pub fn command_token(input: &str) -> Option<(&str, &str)> {
+    let input = input.trim();
+    let end = input.find(char::is_whitespace).unwrap_or(input.len());
+    (!input.is_empty()).then(|| (&input[..end], input[end..].trim()))
+}
+
 impl<'a> ManagementCommand<'a> {
     pub fn parse(input: &'a str) -> Option<Self> {
-        let input = input.trim();
-        let end = input.find(char::is_whitespace).unwrap_or(input.len());
-        let name = &input[..end];
+        let (name, args) = command_token(input)?;
         let verb = match name {
             "/agent" | "/model" => ManagementVerb::Model,
             "/preset" | "/work-mode" | "/profile" => ManagementVerb::Preset,
@@ -66,7 +73,7 @@ impl<'a> ManagementCommand<'a> {
         Some(Self {
             verb,
             name,
-            args: input[end..].trim(),
+            args,
         })
     }
 
